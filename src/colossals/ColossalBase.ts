@@ -1,0 +1,845 @@
+import * as THREE from 'three';
+import colossalVertGlsl from '../shaders/colossal.vert.glsl';
+import colossalFragGlsl from '../shaders/colossal.frag.glsl';
+import colossalMistVertGlsl from '../shaders/colossalMist.vert.glsl';
+import colossalMistFragGlsl from '../shaders/colossalMist.frag.glsl';
+import type { SeedRNG } from '../core/SeedRNG';
+import type { SharedUniformsContext, SharedUniformsMap } from '../core/SharedUniforms';
+import type { TerrainData } from '../core/TerrainData';
+
+export type ColossalSpecies =
+  | 'island_turtle'
+  | 'sky_ray'
+  | 'tall_strider'
+  | 'deep_leviathan';
+
+export const ALL_COLOSSAL_SPECIES: readonly ColossalSpecies[] = [
+  'island_turtle',
+  'sky_ray',
+  'tall_strider',
+  'deep_leviathan'
+] as const;
+
+export type ColossalState =
+  | 'entering'
+  | 'roaming'
+  | 'gazing'
+  | 'departing'
+  | 'disposed';
+
+export interface ColossalSpawnContext {
+  id: string;
+  terrainData: TerrainData;
+  shared: SharedUniformsContext;
+  rng: SeedRNG;
+  playerPos: THREE.Vector3;
+  onRipple?: (x: number, z: number, strength: number) => void;
+  debugMode?: boolean;
+}
+
+export interface ColossalUniforms extends SharedUniformsMap {
+  uSpecies: THREE.IUniform<number>;
+  uAnimPhase: THREE.IUniform<number>;
+  uFadeAlpha: THREE.IUniform<number>;
+  uMistVeil: THREE.IUniform<number>;
+  uGlowHueMix: THREE.IUniform<number>;
+  uNeckGaze: THREE.IUniform<THREE.Vector4>;
+  uUseSpineSkin: THREE.IUniform<number>;
+  uSpinePos: THREE.IUniform<THREE.Vector3[]>;
+  uSpineQuat: THREE.IUniform<THREE.Vector4[]>;
+}
+
+export interface ColossalMistUniforms extends SharedUniformsMap {
+  uFadeAlpha: THREE.IUniform<number>;
+}
+
+export interface ColossalMaterialConfig {
+  speciesIndex: number;
+  glowHueMix?: number;
+  transparent?: boolean;
+  depthWrite?: boolean;
+  side?: THREE.Side;
+  renderOrder?: number;
+}
+
+export function clampNum(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+export function smoothstepNum(edge0: number, edge1: number, x: number): number {
+  if (edge1 <= edge0) {
+    return x >= edge1 ? 1.0 : 0.0;
+  }
+  const t = clampNum((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+
+export function wrapAngleRad(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2.0;
+  while (a < -Math.PI) a += Math.PI * 2.0;
+  return a;
+}
+
+export function lerpAngleRad(from: number, to: number, alpha: number): number {
+  return from + wrapAngleRad(to - from) * alpha;
+}
+
+export interface TubeSample {
+  x: number;
+  y: number;
+  z: number;
+  rx: number;
+  rz?: number;
+  zone?: number;
+  bio?: number;
+  ao?: number;
+  wave?: number;
+  ridgeAmp?: number;
+  ridgeFreq?: number;
+  twist?: number;
+}
+
+export class ColossalMeshBuilder {
+  public readonly positions: number[] = [];
+  public readonly uvs: number[] = [];
+  public readonly colossalData: number[] = [];
+  public readonly indices: number[] = [];
+
+  public addVertex(
+    x: number,
+    y: number,
+    z: number,
+    u: number,
+    v: number,
+    materialZone: number,
+    bioMask: number,
+    ao: number,
+    waveCoord: number
+  ): number {
+    const idx = this.positions.length / 3;
+    this.positions.push(x, y, z);
+    this.uvs.push(u, v);
+    this.colossalData.push(materialZone, bioMask, ao, waveCoord);
+    return idx;
+  }
+
+  public addTriangle(a: number, b: number, c: number): void {
+    this.indices.push(a, b, c);
+  }
+
+  public appendLoftedTube(
+    rings: number,
+    radialSegs: number,
+    sampleFn: (t: number) => TubeSample,
+    capStart = true,
+    capEnd = true
+  ): void {
+    const samples: TubeSample[] = [];
+    for (let r = 0; r <= rings; r++) {
+      samples.push(sampleFn(r / rings));
+    }
+
+    const baseVert = this.positions.length / 3;
+    const ringStride = radialSegs + 1;
+    const tangent = new THREE.Vector3();
+    const prevUp = new THREE.Vector3(0, 1, 0);
+    const side = new THREE.Vector3();
+    const binormal = new THREE.Vector3();
+
+    for (let r = 0; r <= rings; r++) {
+      const sCurr = samples[r];
+      const sPrev = samples[Math.max(0, r - 1)];
+      const sNext = samples[Math.min(rings, r + 1)];
+      tangent.set(sNext.x - sPrev.x, sNext.y - sPrev.y, sNext.z - sPrev.z);
+      if (tangent.lengthSq() < 1e-8) {
+        tangent.set(0, 1, 0);
+      } else {
+        tangent.normalize();
+      }
+
+      if (Math.abs(tangent.dot(prevUp)) > 0.96) {
+        prevUp.set(0, 0, Math.abs(tangent.z) < 0.9 ? 1 : 0);
+        if (prevUp.lengthSq() < 0.5) prevUp.set(1, 0, 0);
+      }
+
+      side.crossVectors(prevUp, tangent);
+      if (side.lengthSq() < 1e-8) {
+        side.set(1, 0, 0);
+      } else {
+        side.normalize();
+      }
+      binormal.crossVectors(tangent, side).normalize();
+      prevUp.copy(binormal);
+
+      const rx = Math.max(0.01, sCurr.rx);
+      const rz = Math.max(0.01, sCurr.rz ?? sCurr.rx);
+      const zone = sCurr.zone ?? 0.0;
+      const bio = sCurr.bio ?? 0.0;
+      const ao = sCurr.ao ?? 0.8;
+      const wave = sCurr.wave ?? 0.0;
+      const ridgeAmp = sCurr.ridgeAmp ?? 0.0;
+      const ridgeFreq = sCurr.ridgeFreq ?? 4.0;
+      const twist = sCurr.twist ?? 0.0;
+      const vCoord = r / rings;
+
+      for (let s = 0; s <= radialSegs; s++) {
+        const uCoord = s / radialSegs;
+        const theta = uCoord * Math.PI * 2.0;
+        const mod = 1.0 + ridgeAmp * Math.cos(theta * ridgeFreq + twist);
+        const cx = Math.cos(theta) * rx * mod;
+        const cy = Math.sin(theta) * rz * mod;
+
+        const vx = sCurr.x + side.x * cx + binormal.x * cy;
+        const vy = sCurr.y + side.y * cx + binormal.y * cy;
+        const vz = sCurr.z + side.z * cx + binormal.z * cy;
+        this.addVertex(vx, vy, vz, uCoord, vCoord, zone, bio, ao, wave);
+      }
+    }
+
+    for (let r = 0; r < rings; r++) {
+      for (let s = 0; s < radialSegs; s++) {
+        const i0 = baseVert + r * ringStride + s;
+        const i1 = i0 + 1;
+        const i2 = i0 + ringStride;
+        const i3 = i2 + 1;
+        this.addTriangle(i0, i1, i2);
+        this.addTriangle(i1, i3, i2);
+      }
+    }
+
+    if (capStart) {
+      const s0 = samples[0];
+      const centerIdx = this.addVertex(
+        s0.x,
+        s0.y,
+        s0.z,
+        0.5,
+        0.0,
+        s0.zone ?? 0.0,
+        s0.bio ?? 0.0,
+        (s0.ao ?? 0.8) * 0.9,
+        s0.wave ?? 0.0
+      );
+      for (let s = 0; s < radialSegs; s++) {
+        const i0 = baseVert + s;
+        const i1 = i0 + 1;
+        this.addTriangle(centerIdx, i1, i0);
+      }
+    }
+
+    if (capEnd) {
+      const sEnd = samples[rings];
+      const endBase = baseVert + rings * ringStride;
+      const centerIdx = this.addVertex(
+        sEnd.x,
+        sEnd.y,
+        sEnd.z,
+        0.5,
+        1.0,
+        sEnd.zone ?? 0.0,
+        sEnd.bio ?? 0.0,
+        sEnd.ao ?? 0.8,
+        sEnd.wave ?? 0.0
+      );
+      for (let s = 0; s < radialSegs; s++) {
+        const i0 = endBase + s;
+        const i1 = i0 + 1;
+        this.addTriangle(centerIdx, i0, i1);
+      }
+    }
+  }
+
+  public appendSculptedEllipsoid(
+    cx: number,
+    cy: number,
+    cz: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    latSegs: number,
+    lonSegs: number,
+    deformFn?: (
+      nx: number,
+      ny: number,
+      nz: number,
+      px: number,
+      py: number,
+      pz: number
+    ) => {
+      x: number;
+      y: number;
+      z: number;
+      zone?: number;
+      bio?: number;
+      ao?: number;
+      wave?: number;
+    }
+  ): void {
+    const baseVert = this.positions.length / 3;
+    const stride = lonSegs + 1;
+
+    for (let lat = 0; lat <= latSegs; lat++) {
+      const v = lat / latSegs;
+      const phi = v * Math.PI;
+      const sinPhi = Math.sin(phi);
+      const cosPhi = Math.cos(phi);
+
+      for (let lon = 0; lon <= lonSegs; lon++) {
+        const u = lon / lonSegs;
+        const theta = u * Math.PI * 2.0;
+        const nx = sinPhi * Math.cos(theta);
+        const ny = cosPhi;
+        const nz = sinPhi * Math.sin(theta);
+
+        let px = cx + nx * rx;
+        let py = cy + ny * ry;
+        let pz = cz + nz * rz;
+        let zone = 0.0;
+        let bio = 0.0;
+        let ao = 0.72 + 0.28 * clampNum(ny * 0.5 + 0.5, 0.0, 1.0);
+        let wave = 0.0;
+
+        if (deformFn) {
+          const d = deformFn(nx, ny, nz, px, py, pz);
+          px = d.x;
+          py = d.y;
+          pz = d.z;
+          if (d.zone !== undefined) zone = d.zone;
+          if (d.bio !== undefined) bio = d.bio;
+          if (d.ao !== undefined) ao = d.ao;
+          if (d.wave !== undefined) wave = d.wave;
+        }
+
+        this.addVertex(px, py, pz, u, v, zone, bio, ao, wave);
+      }
+    }
+
+    for (let lat = 0; lat < latSegs; lat++) {
+      for (let lon = 0; lon < lonSegs; lon++) {
+        const i0 = baseVert + lat * stride + lon;
+        const i1 = i0 + 1;
+        const i2 = i0 + stride;
+        const i3 = i2 + 1;
+        if (lat > 0) {
+          this.addTriangle(i0, i1, i2);
+        }
+        if (lat < latSegs - 1) {
+          this.addTriangle(i1, i3, i2);
+        }
+      }
+    }
+  }
+
+  public toBufferGeometry(): THREE.BufferGeometry {
+    const vertCount = this.positions.length / 3;
+    const posArr = new Float32Array(this.positions);
+    const uvArr = new Float32Array(this.uvs);
+    const metaArr = new Float32Array(this.colossalData);
+    const normArr = new Float32Array(vertCount * 3);
+
+    // Compute smooth welded normals across coincident vertices (seam-free organic shading)
+    const accum = new Map<string, [number, number, number]>();
+    const keys = new Array<string>(vertCount);
+    for (let i = 0; i < vertCount; i++) {
+      const p3 = i * 3;
+      const key = `${Math.round(posArr[p3] * 250)}:${Math.round(posArr[p3 + 1] * 250)}:${Math.round(posArr[p3 + 2] * 250)}`;
+      keys[i] = key;
+      if (!accum.has(key)) {
+        accum.set(key, [0, 0, 0]);
+      }
+    }
+
+    for (let i = 0; i + 2 < this.indices.length; i += 3) {
+      const a = this.indices[i];
+      const b = this.indices[i + 1];
+      const c = this.indices[i + 2];
+
+      const ax = posArr[a * 3];
+      const ay = posArr[a * 3 + 1];
+      const az = posArr[a * 3 + 2];
+
+      const e1x = posArr[b * 3] - ax;
+      const e1y = posArr[b * 3 + 1] - ay;
+      const e1z = posArr[b * 3 + 2] - az;
+
+      const e2x = posArr[c * 3] - ax;
+      const e2y = posArr[c * 3 + 1] - ay;
+      const e2z = posArr[c * 3 + 2] - az;
+
+      const fx = e1y * e2z - e1z * e2y;
+      const fy = e1z * e2x - e1x * e2z;
+      const fz = e1x * e2y - e1y * e2x;
+
+      const ba = accum.get(keys[a]);
+      if (ba) {
+        ba[0] += fx;
+        ba[1] += fy;
+        ba[2] += fz;
+      }
+      const bb = accum.get(keys[b]);
+      if (bb) {
+        bb[0] += fx;
+        bb[1] += fy;
+        bb[2] += fz;
+      }
+      const bc = accum.get(keys[c]);
+      if (bc) {
+        bc[0] += fx;
+        bc[1] += fy;
+        bc[2] += fz;
+      }
+    }
+
+    for (let i = 0; i < vertCount; i++) {
+      const bucket = accum.get(keys[i]);
+      if (bucket) {
+        const len = Math.hypot(bucket[0], bucket[1], bucket[2]);
+        if (len > 1e-6) {
+          normArr[i * 3] = bucket[0] / len;
+          normArr[i * 3 + 1] = bucket[1] / len;
+          normArr[i * 3 + 2] = bucket[2] / len;
+          continue;
+        }
+      }
+      normArr[i * 3] = 0;
+      normArr[i * 3 + 1] = 1;
+      normArr[i * 3 + 2] = 0;
+    }
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+    geom.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+    geom.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+    geom.setAttribute('aColossalData', new THREE.BufferAttribute(metaArr, 4));
+    geom.setIndex(this.indices);
+    geom.computeBoundingBox();
+    geom.computeBoundingSphere();
+    return geom;
+  }
+}
+
+const _ikDelta = new THREE.Vector3();
+const _ikDir = new THREE.Vector3();
+const _ikBend = new THREE.Vector3();
+
+/**
+ * Closed-form two-bone IK solver computing world-space knee joint position
+ * with zero NaN guards and knee bend hint.
+ */
+export function solveTwoBoneIK(
+  hipWorld: THREE.Vector3,
+  footWorld: THREE.Vector3,
+  l1: number,
+  l2: number,
+  bendHintDir: THREE.Vector3,
+  outKnee: THREE.Vector3
+): THREE.Vector3 {
+  _ikDelta.subVectors(footWorld, hipWorld);
+  const rawDist = _ikDelta.length();
+  const minDist = Math.max(0.25, Math.abs(l1 - l2) + 0.15);
+  const maxDist = Math.max(minDist + 0.1, l1 + l2 - 0.12);
+  const d = clampNum(rawDist, minDist, maxDist);
+
+  if (rawDist > 1e-5) {
+    _ikDir.copy(_ikDelta).divideScalar(rawDist);
+  } else {
+    _ikDir.set(0, -1, 0);
+  }
+
+  const cosAlpha = clampNum(
+    (l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d),
+    -0.995,
+    0.995
+  );
+  const sinAlpha = Math.sqrt(Math.max(0.0, 1.0 - cosAlpha * cosAlpha));
+
+  // Orthogonalize bendHintDir against _ikDir
+  const proj = bendHintDir.dot(_ikDir);
+  _ikBend.copy(bendHintDir).addScaledVector(_ikDir, -proj);
+  const bendLen = _ikBend.length();
+  if (bendLen > 1e-5) {
+    _ikBend.divideScalar(bendLen);
+  } else {
+    _ikBend.set(0, 0, 1);
+  }
+
+  outKnee
+    .copy(hipWorld)
+    .addScaledVector(_ikDir, l1 * cosAlpha)
+    .addScaledVector(_ikBend, l1 * sinAlpha);
+  return outKnee;
+}
+
+export function createColossalMaterial(
+  shared: SharedUniformsContext,
+  config: ColossalMaterialConfig
+): { material: THREE.ShaderMaterial; uniforms: ColossalUniforms } {
+  const defaultSpinePos: THREE.Vector3[] = [];
+  const defaultSpineQuat: THREE.Vector4[] = [];
+  for (let i = 0; i < 8; i++) {
+    defaultSpinePos.push(new THREE.Vector3(0, 0, 0));
+    defaultSpineQuat.push(new THREE.Vector4(0, 0, 0, 1));
+  }
+
+  const uniforms: ColossalUniforms = {
+    ...shared.uniforms,
+    uSpecies: { value: config.speciesIndex },
+    uAnimPhase: { value: 0.0 },
+    uFadeAlpha: { value: 1.0 },
+    uMistVeil: { value: 0.0 },
+    uGlowHueMix: { value: config.glowHueMix ?? 0.0 },
+    uNeckGaze: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uUseSpineSkin: { value: 0.0 },
+    uSpinePos: { value: defaultSpinePos },
+    uSpineQuat: { value: defaultSpineQuat }
+  };
+
+  const material = new THREE.ShaderMaterial({
+    vertexShader: colossalVertGlsl,
+    fragmentShader: colossalFragGlsl,
+    uniforms,
+    side: config.side ?? THREE.FrontSide,
+    transparent: config.transparent ?? false,
+    depthWrite: config.depthWrite ?? true
+  });
+
+  return { material, uniforms };
+}
+
+export function createColossalMistMaterial(
+  shared: SharedUniformsContext
+): { material: THREE.ShaderMaterial; uniforms: ColossalMistUniforms } {
+  const uniforms: ColossalMistUniforms = {
+    ...shared.uniforms,
+    uFadeAlpha: { value: 1.0 }
+  };
+
+  const material = new THREE.ShaderMaterial({
+    vertexShader: colossalMistVertGlsl,
+    fragmentShader: colossalMistFragGlsl,
+    uniforms,
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false
+  });
+
+  return { material, uniforms };
+}
+
+export abstract class ColossalBase {
+  public readonly id: string;
+  public readonly species: ColossalSpecies;
+  public readonly root: THREE.Group;
+  public readonly boundingRadius: number;
+
+  protected readonly terrainData: TerrainData;
+  protected readonly shared: SharedUniformsContext;
+  protected readonly rng: SeedRNG;
+  protected readonly onRipple?: (x: number, z: number, strength: number) => void;
+  protected readonly debugMode: boolean;
+
+  protected state: ColossalState = 'entering';
+  protected focused = false;
+  protected focusedDwellTime = 0;
+
+  protected gazeWeight = 0;
+  protected gazeYawOffset = 0;
+  protected gazePitchOffset = 0;
+  protected gazeHoldTimer = 0;
+  protected gazeReturning = false;
+  protected gazeCooldown = 14.0;
+  protected maxGazeYaw = 0.72;
+  protected maxGazePitch = 0.28;
+
+  protected roamingTimeRemaining = 120.0;
+  protected ageSeconds = 0.0;
+
+  protected readonly velocityVec = new THREE.Vector3();
+  private readonly prevWorldPos = new THREE.Vector3();
+  private hasPrevPos = false;
+
+  private readonly trackedGeometries = new Set<THREE.BufferGeometry>();
+  private readonly trackedMaterials = new Set<THREE.Material>();
+  private readonly trackedTextures = new Set<THREE.Texture>();
+
+  private readonly tmpHeadPos = new THREE.Vector3();
+  private readonly tmpFocusPos = new THREE.Vector3();
+  private readonly tmpToPlayer = new THREE.Vector3();
+
+  constructor(
+    context: ColossalSpawnContext,
+    species: ColossalSpecies,
+    boundingRadius: number
+  ) {
+    this.id = context.id;
+    this.species = species;
+    this.boundingRadius = boundingRadius;
+    this.terrainData = context.terrainData;
+    this.shared = context.shared;
+    this.rng = context.rng;
+    this.onRipple = context.onRipple;
+    this.debugMode = Boolean(context.debugMode);
+
+    this.root = new THREE.Group();
+    this.root.name = `colossal-${species}-${context.id}`;
+    this.gazeCooldown = this.rng.range(12.0, 24.0);
+  }
+
+  protected trackGeometry<T extends THREE.BufferGeometry>(geom: T): T {
+    this.trackedGeometries.add(geom);
+    return geom;
+  }
+
+  protected trackMaterial<T extends THREE.Material>(mat: T): T {
+    this.trackedMaterials.add(mat);
+    return mat;
+  }
+
+  protected trackTexture<T extends THREE.Texture>(tex: T): T {
+    this.trackedTextures.add(tex);
+    return tex;
+  }
+
+  public getState(): ColossalState {
+    return this.state;
+  }
+
+  public isDisposed(): boolean {
+    return this.state === 'disposed';
+  }
+
+  public isFocused(): boolean {
+    return this.focused;
+  }
+
+  public setFocused(focused: boolean): void {
+    if (this.focused !== focused) {
+      this.focused = focused;
+      if (!focused) {
+        this.focusedDwellTime = 0;
+      }
+    }
+  }
+
+  public getPosition(out = new THREE.Vector3()): THREE.Vector3 {
+    return out.copy(this.root.position);
+  }
+
+  public abstract getHeadPosition(out?: THREE.Vector3): THREE.Vector3;
+
+  public getFocusTargetPosition(out = new THREE.Vector3()): THREE.Vector3 {
+    return this.getHeadPosition(out);
+  }
+
+  public getVelocity(out = new THREE.Vector3()): THREE.Vector3 {
+    return out.copy(this.velocityVec);
+  }
+
+  public getSurfaceActivity(): number {
+    return 0.0;
+  }
+
+  protected getBodyForwardYaw(): number {
+    return this.root.rotation.y;
+  }
+
+  protected getBodyForwardPitch(): number {
+    return 0.0;
+  }
+
+  public triggerGaze(playerPos: THREE.Vector3, holdSeconds?: number): boolean {
+    if (
+      this.state === 'disposed' ||
+      this.state === 'departing' ||
+      this.state === 'entering'
+    ) {
+      return false;
+    }
+    this.state = 'gazing';
+    this.gazeReturning = false;
+    this.gazeHoldTimer =
+      holdSeconds !== undefined && Number.isFinite(holdSeconds)
+        ? clampNum(holdSeconds, 2.0, 14.0)
+        : this.rng.range(5.2, 8.2);
+    this.updateGazeTargets(playerPos, 0.016);
+    return true;
+  }
+
+  public beginDeparture(): void {
+    if (this.state === 'disposed' || this.state === 'departing') {
+      return;
+    }
+    this.state = 'departing';
+    this.gazeReturning = true;
+    this.onBeginDeparture();
+  }
+
+  protected onBeginDeparture(): void {
+    // Optional subclass hook
+  }
+
+  protected abstract onUpdateSpecies(
+    dt: number,
+    elapsedTime: number,
+    playerPos: THREE.Vector3
+  ): void;
+
+  public update(dt: number, elapsedTime: number, playerPos: THREE.Vector3): void {
+    if (this.state === 'disposed') {
+      return;
+    }
+    const safeDt = Number.isFinite(dt) ? clampNum(dt, 0.0, 0.1) : 1 / 60;
+    this.ageSeconds += safeDt;
+
+    this.updateGazeStateMachine(safeDt, playerPos);
+    this.onUpdateSpecies(safeDt, elapsedTime, playerPos);
+
+    if (this.hasPrevPos && safeDt > 1e-5) {
+      this.velocityVec
+        .subVectors(this.root.position, this.prevWorldPos)
+        .divideScalar(safeDt);
+    } else {
+      this.velocityVec.set(0, 0, 0);
+      this.hasPrevPos = true;
+    }
+    this.prevWorldPos.copy(this.root.position);
+  }
+
+  private updateGazeStateMachine(dt: number, playerPos: THREE.Vector3): void {
+    if (this.state === 'roaming') {
+      if (this.focused) {
+        this.focusedDwellTime += dt;
+      } else {
+        this.focusedDwellTime = Math.max(0, this.focusedDwellTime - dt * 0.6);
+      }
+
+      this.gazeCooldown = Math.max(0, this.gazeCooldown - dt);
+      if (this.gazeCooldown <= 0 && dt > 0) {
+        // Rare naturally (~0.032/s); ~5x higher when focused after contemplative dwell (~1.5s)
+        const rate =
+          this.focused && this.focusedDwellTime >= 1.5 ? 0.165 : 0.032;
+        const p = 1.0 - Math.exp(-rate * dt);
+        if (this.rng.next() < p) {
+          this.triggerGaze(playerPos, this.rng.range(5.4, 8.2));
+        }
+      }
+      const decay = 1.0 - Math.exp(-dt * 0.75);
+      this.gazeWeight += (0.0 - this.gazeWeight) * decay;
+      this.gazeYawOffset += (0.0 - this.gazeYawOffset) * decay;
+      this.gazePitchOffset += (0.0 - this.gazePitchOffset) * decay;
+      return;
+    }
+
+    if (this.state === 'gazing') {
+      if (!this.gazeReturning) {
+        this.updateGazeTargets(playerPos, dt);
+        const blendIn = 1.0 - Math.exp(-dt * 0.58);
+        this.gazeWeight += (1.0 - this.gazeWeight) * blendIn;
+        if (this.gazeWeight > 0.82) {
+          this.gazeHoldTimer -= dt;
+          if (this.gazeHoldTimer <= 0) {
+            this.gazeReturning = true;
+          }
+        }
+      } else {
+        const blendOut = 1.0 - Math.exp(-dt * 0.62);
+        this.gazeWeight += (0.0 - this.gazeWeight) * blendOut;
+        this.gazeYawOffset += (0.0 - this.gazeYawOffset) * blendOut;
+        this.gazePitchOffset += (0.0 - this.gazePitchOffset) * blendOut;
+        if (this.gazeWeight < 0.02) {
+          this.gazeWeight = 0;
+          this.gazeYawOffset = 0;
+          this.gazePitchOffset = 0;
+          this.gazeReturning = false;
+          this.gazeCooldown = this.rng.range(18.0, 34.0);
+          this.state = 'roaming';
+        }
+      }
+      return;
+    }
+
+    if (this.state === 'departing') {
+      const decay = 1.0 - Math.exp(-dt * 0.95);
+      this.gazeWeight += (0.0 - this.gazeWeight) * decay;
+      this.gazeYawOffset += (0.0 - this.gazeYawOffset) * decay;
+      this.gazePitchOffset += (0.0 - this.gazePitchOffset) * decay;
+    }
+  }
+
+  private updateGazeTargets(playerPos: THREE.Vector3, dt: number): void {
+    this.getHeadPosition(this.tmpHeadPos);
+    this.tmpToPlayer.subVectors(playerPos, this.tmpHeadPos);
+    const horizDist = Math.hypot(this.tmpToPlayer.x, this.tmpToPlayer.z);
+    if (horizDist < 1e-3) {
+      return;
+    }
+
+    const worldYawToPlayer = Math.atan2(this.tmpToPlayer.x, this.tmpToPlayer.z);
+    const desiredYaw = clampNum(
+      wrapAngleRad(worldYawToPlayer - this.getBodyForwardYaw()),
+      -this.maxGazeYaw,
+      this.maxGazeYaw
+    );
+    const worldPitchToPlayer = Math.atan2(this.tmpToPlayer.y, horizDist);
+    const desiredPitch = clampNum(
+      worldPitchToPlayer - this.getBodyForwardPitch(),
+      -this.maxGazePitch,
+      this.maxGazePitch
+    );
+
+    const alpha = 1.0 - Math.exp(-dt * 0.72);
+    this.gazeYawOffset = lerpAngleRad(this.gazeYawOffset, desiredYaw, alpha);
+    this.gazePitchOffset += (desiredPitch - this.gazePitchOffset) * alpha;
+  }
+
+  protected markDisposed(): void {
+    this.dispose();
+  }
+
+  protected getFocusCenterFallback(out = new THREE.Vector3()): THREE.Vector3 {
+    return out.copy(this.tmpFocusPos.copy(this.root.position));
+  }
+
+  public dispose(): void {
+    if (this.state === 'disposed') {
+      return;
+    }
+    this.state = 'disposed';
+    this.focused = false;
+
+    this.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        if (obj.geometry) {
+          this.trackedGeometries.add(obj.geometry);
+        }
+        if (Array.isArray(obj.material)) {
+          for (let i = 0; i < obj.material.length; i++) {
+            this.trackedMaterials.add(obj.material[i]);
+          }
+        } else if (obj.material) {
+          this.trackedMaterials.add(obj.material);
+        }
+      }
+    });
+
+    for (const geom of this.trackedGeometries) {
+      geom.dispose();
+    }
+    this.trackedGeometries.clear();
+
+    for (const mat of this.trackedMaterials) {
+      mat.dispose();
+    }
+    this.trackedMaterials.clear();
+
+    for (const tex of this.trackedTextures) {
+      tex.dispose();
+    }
+    this.trackedTextures.clear();
+
+    if (this.root.parent) {
+      this.root.parent.remove(this.root);
+    }
+  }
+}

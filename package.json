@@ -1,0 +1,25 @@
+{
+  "name": "lumyns-another-world",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Contemplative first-person procedural walking simulator in WebGL2 and Web Audio API",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "alea": "^1.0.1",
+    "postprocessing": "^6.39.6",
+    "simplex-noise": "^4.0.3",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^5.8.3",
+    "vite": "^8.4.0",
+    "vite-plugin-glsl": "^1.6.4"
+  }
+}

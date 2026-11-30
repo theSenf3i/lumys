@@ -1,0 +1,79 @@
+#include "./common.glsl"
+
+uniform float uGrassFadeStart;
+uniform float uGrassFadeEnd;
+
+attribute vec4 aBladeMeta;
+
+varying vec3 vWorldPos;
+varying vec3 vNormal;
+varying float vHeightNorm;
+varying vec4 vBladeMeta;
+varying float vFadeAlpha;
+
+void main() {
+  vWorldPos = vec3(0.0);
+  vNormal = vec3(0.0, 1.0, 0.0);
+  vHeightNorm = saturate(position.y);
+  vBladeMeta = aBladeMeta;
+  vFadeAlpha = 0.0;
+
+  vec4 instOriginWorld = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+  float camDistXZ = length(instOriginWorld.xz - cameraPosition.xz);
+
+  // Planar reflection optimization: keep riverbank reeds and near-shore grass, cull distant upland grass
+  bool isReflectionPass = cameraPosition.y < uWaterLevel;
+  if (isReflectionPass && aBladeMeta.w < 0.75 && camDistXZ > 42.0) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+
+  float fadeJitter = (aBladeMeta.x - 0.5) * 14.0;
+  float fadeStart = max(8.0, uGrassFadeStart + fadeJitter);
+  float fadeEnd = max(fadeStart + 6.0, uGrassFadeEnd + fadeJitter);
+  float distFade = 1.0 - smoothstep(fadeStart, fadeEnd, camDistXZ);
+  if (distFade <= 0.01) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+
+  float hScale = aBladeMeta.y * mix(0.22, 1.0, distFade);
+  float wScale = aBladeMeta.z * mix(0.45, 1.0, distFade);
+  vec3 localPos = vec3(position.x * wScale, position.y * hScale, position.z * wScale);
+
+  vec4 worldPos = modelMatrix * instanceMatrix * vec4(localPos, 1.0);
+
+  float hNorm = saturate(position.y);
+  float bendWeight = hNorm * hNorm;
+
+  // 2D fBm wind waves synced to uWindDir & uWindStrength
+  vec2 windUV = instOriginWorld.xz * 0.045 - uWindDir * (uTime * (0.45 + uWindStrength * 0.55));
+  float gustWave = fbm2D(windUV);
+  float flutter = sin(uTime * (2.6 + aBladeMeta.x * 1.4) + instOriginWorld.x * 0.9 + instOriginWorld.z * 0.7) * 0.14;
+  float reedStiff = mix(1.0, 0.65, step(0.75, aBladeMeta.w));
+  float windPush = ((gustWave * 0.85 + 0.15) * reedStiff + flutter) * uWindStrength;
+
+  // Radial player bending around uPlayerPos (bendRadius = 1.65m)
+  vec2 toBlade = instOriginWorld.xz - uPlayerPos.xz;
+  float playerDist = length(toBlade);
+  vec2 pushDir = playerDist > 1e-3 ? toBlade / playerDist : vec2(1.0, 0.0);
+  float playerHeightMask = smoothstep(-0.5, 2.2, uPlayerPos.y - instOriginWorld.y + 1.8);
+  float playerBend = (1.0 - smoothstep(0.20, 1.65, playerDist)) * playerHeightMask;
+
+  vec2 totalDispXZ = (uWindDir * windPush * 0.68 + pushDir * playerBend * 0.95) * bendWeight * hScale;
+  float dispLen = length(totalDispXZ);
+  worldPos.xz += totalDispXZ;
+  worldPos.y -= min(dispLen * dispLen * 0.28, hNorm * hScale * 0.45);
+
+  vec3 instNormal = mat3(modelMatrix) * mat3(instanceMatrix) * normal;
+  float nLen = length(instNormal);
+  vec3 baseWorldN = nLen > 1e-4 ? instNormal / nLen : vec3(0.0, 1.0, 0.0);
+  vec3 bentN = baseWorldN + vec3(totalDispXZ.x * 0.22, 0.0, totalDispXZ.y * 0.22);
+  vNormal = normalize(mix(bentN, vec3(0.0, 1.0, 0.0), 0.55));
+
+  vWorldPos = worldPos.xyz;
+  vHeightNorm = hNorm;
+  vFadeAlpha = distFade;
+
+  gl_Position = projectionMatrix * viewMatrix * worldPos;
+}
