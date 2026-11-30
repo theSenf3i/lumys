@@ -8,6 +8,8 @@ import type { ColossalSpecies, ColossalState } from './colossals/ColossalBase';
 import { Engine } from './core/Engine';
 import type { QualityPresetName } from './core/QualityPresets';
 import type { DeepWaterZone, RiverPathNode, TerrainSpawnPoint } from './core/TerrainData';
+import type { FocusStateSnapshot } from './player/ColossalFocus';
+import type { PlayerInputState, PlayerStateSnapshot } from './player/FirstPersonController';
 
 export interface LumynsDebugColossalSummary {
   id: string;
@@ -36,6 +38,8 @@ export interface LumynsDebugState {
   debugColossals: boolean;
   activeColossals: LumynsDebugColossalSummary[];
   audio: AudioStateSnapshot;
+  player: PlayerStateSnapshot;
+  focus: FocusStateSnapshot;
 }
 
 export interface LumynsDebugApi {
@@ -71,6 +75,10 @@ export interface LumynsDebugApi {
   ) => boolean;
   triggerColossalVoice: (species: ColossalSpecies) => boolean;
   setFocusTarget: (id: string | null, focused?: boolean) => void;
+  setPlayerInput: (input: Partial<PlayerInputState> | null) => void;
+  setFocusInput: (held: boolean) => void;
+  getPlayerState: () => PlayerStateSnapshot;
+  getFocusState: () => FocusStateSnapshot;
   getAudioState: () => AudioStateSnapshot;
   getState: () => LumynsDebugState;
 }
@@ -128,6 +136,7 @@ function bootstrap(): void {
       cam.position.set(x, y, z);
       cam.lookAt(lookAtX, lookAtY, lookAtZ);
       cam.updateMatrixWorld(true);
+      engine.getPlayerController().syncFromCamera({ preserveCustomElevation: true });
       engine.shared.uniforms.uPlayerPos.value.copy(cam.position);
       engine.getTerrain()?.update(cam.position);
       engine.getFoliage()?.update(cam.position, true);
@@ -212,6 +221,18 @@ function bootstrap(): void {
       engine.getColossalDirector()?.setFocusedColossal(activeFocus ? id : null);
       engine.getAudioEngine().setFocusTarget(id, activeFocus);
     },
+    setPlayerInput(input: Partial<PlayerInputState> | null): void {
+      engine.getPlayerController().setSyntheticInput(input);
+    },
+    setFocusInput(held: boolean): void {
+      engine.getColossalFocus().setSyntheticFocus(held);
+    },
+    getPlayerState(): PlayerStateSnapshot {
+      return engine.getPlayerController().getState();
+    },
+    getFocusState(): FocusStateSnapshot {
+      return engine.getColossalFocus().getState();
+    },
     getAudioState(): AudioStateSnapshot {
       return engine.getAudioEngine().getState();
     },
@@ -259,7 +280,9 @@ function bootstrap(): void {
         visibleGrassInstances: engine.getFoliage()?.getVisibleGrassInstanceCount() ?? 0,
         debugColossals: engine.isDebugColossals(),
         activeColossals,
-        audio: engine.getAudioEngine().getState()
+        audio: engine.getAudioEngine().getState(),
+        player: engine.getPlayerController().getState(),
+        focus: engine.getColossalFocus().getState()
       };
     }
   };

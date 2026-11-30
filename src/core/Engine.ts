@@ -32,6 +32,8 @@ import { Terrain } from '../world/Terrain';
 import { Water } from '../world/Water';
 import { ColossalDirector } from '../colossals/ColossalDirector';
 import { AudioEngine } from '../audio/AudioEngine';
+import { FirstPersonController } from '../player/FirstPersonController';
+import { ColossalFocus } from '../player/ColossalFocus';
 
 export interface EngineOptions {
   canvas: HTMLCanvasElement;
@@ -69,6 +71,8 @@ export class Engine {
   private readonly skyAtmosphere: SkyAtmosphere;
   private readonly clouds: Clouds;
   private readonly audioEngine: AudioEngine;
+  private readonly playerController: FirstPersonController;
+  private readonly colossalFocus: ColossalFocus;
 
   private rafId: number | null = null;
   private lastTimestampMs = 0;
@@ -118,6 +122,27 @@ export class Engine {
     this.scene.add(this.clouds.getMesh());
 
     this.audioEngine = new AudioEngine({ seedRng: this.seedRng.fork('audio') });
+
+    this.playerController = new FirstPersonController({
+      camera: this.camera,
+      domElement: this.canvas,
+      onFootstep: (surface, speedNorm, waterDepth) => {
+        this.audioEngine.triggerFootstep(surface, speedNorm, waterDepth);
+      },
+      onWaterRipple: (x, z, strength) => {
+        this.addRipple(x, z, strength);
+      }
+    });
+
+    this.colossalFocus = new ColossalFocus({
+      camera: this.camera,
+      domElement: this.canvas,
+      getTerrainData: () => this.terrainData,
+      getColossalDirector: () => this.colossalDirector,
+      onFocusTargetChange: (colossalId, focused) => {
+        this.audioEngine.setFocusTarget(colossalId, focused);
+      }
+    });
 
     this.composer = new EffectComposer(this.renderer, {
       frameBufferType: THREE.HalfFloatType,
@@ -220,6 +245,14 @@ export class Engine {
     return this.audioEngine;
   }
 
+  public getPlayerController(): FirstPersonController {
+    return this.playerController;
+  }
+
+  public getColossalFocus(): ColossalFocus {
+    return this.colossalFocus;
+  }
+
   public unlockAudio(): Promise<boolean> {
     return this.audioEngine.unlock();
   }
@@ -319,6 +352,9 @@ export class Engine {
             );
             this.camera.lookAt(spawn.lookAtX, spawn.lookAtY, spawn.lookAtZ);
             this.camera.updateMatrixWorld(true);
+            this.playerController.setTerrainData(nextTerrain);
+            this.playerController.syncFromCamera();
+            this.colossalFocus.reset();
             this.shared.uniforms.uPlayerPos.value.copy(this.camera.position);
 
             this.renderer.getDrawingBufferSize(this.drawingSize);
@@ -510,6 +546,9 @@ export class Engine {
     this.skyAtmosphere.update(this.timeOfDay);
     this.clouds.update(dt);
 
+    this.playerController.update(dt);
+    this.colossalFocus.update(dt);
+
     u.uPlayerPos.value.copy(this.camera.position);
     this.terrain?.update(this.camera.position);
     this.foliage?.update(this.camera.position);
@@ -531,6 +570,8 @@ export class Engine {
   }
 
   private disposeWorldMeshes(): void {
+    this.colossalFocus.reset();
+    this.playerController.setTerrainData(null);
     if (this.colossalDirector) {
       this.colossalDirector.dispose();
       this.colossalDirector = null;
@@ -569,6 +610,8 @@ export class Engine {
     window.removeEventListener('resize', this.handleResizeBound);
 
     this.disposeWorldMeshes();
+    this.colossalFocus.dispose();
+    this.playerController.dispose();
     this.audioEngine.dispose();
     if (this.terrainData) {
       this.terrainData.dispose();
