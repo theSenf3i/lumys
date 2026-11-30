@@ -355,7 +355,7 @@ export class ColossalFocus {
     const dz = target.z - origin.z;
 
     for (let i = 1; i < steps; i++) {
-      const t = 0.04 + (0.92 * i) / steps;
+      const t = 0.015 + (0.955 * i) / steps;
       const sx = origin.x + dx * t;
       const sy = origin.y + dy * t;
       const sz = origin.z + dz * t;

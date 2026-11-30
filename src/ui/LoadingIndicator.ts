@@ -40,6 +40,10 @@ export class LoadingIndicator {
         opacity: 1;
         transform: translateX(-50%) translateY(0);
       }
+      .lumyns-loading-overlay.is-ui-hidden {
+        opacity: 0 !important;
+        pointer-events: none !important;
+      }
       .lumyns-loading-overlay.is-error {
         border-color: rgba(255, 176, 118, 0.42);
       }
@@ -156,6 +160,11 @@ export class LoadingIndicator {
     this.rootEl.classList.add('is-visible', 'is-error');
     this.stageEl.textContent = message;
     this.barFillEl.style.width = '100%';
+  }
+
+  public setUiHidden(hidden: boolean): void {
+    if (this.disposed) return;
+    this.rootEl.classList.toggle('is-ui-hidden', hidden);
   }
 
   public dispose(): void {

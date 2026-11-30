@@ -1,0 +1,170 @@
+export interface TitleOverlayOptions {
+  container?: HTMLElement | null;
+  onEnter: () => void;
+}
+
+export class TitleOverlay {
+  private readonly container: HTMLElement;
+  private readonly onEnter: () => void;
+  private readonly styleEl: HTMLStyleElement;
+  private readonly rootEl: HTMLDivElement;
+  private readonly enterButton: HTMLButtonElement;
+
+  private visible = true;
+  private disposed = false;
+
+  private readonly onEnterClickBound: () => void;
+
+  constructor(options: TitleOverlayOptions) {
+    this.container =
+      options.container ?? document.getElementById('app') ?? document.body;
+    this.onEnter = options.onEnter;
+
+    this.styleEl = document.createElement('style');
+    this.styleEl.textContent = `
+      .lumyns-title-overlay {
+        position: absolute;
+        inset: 0;
+        z-index: 30;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 32px;
+        background: radial-gradient(
+          circle at 50% 48%,
+          rgba(8, 13, 31, 0.10) 0%,
+          rgba(8, 13, 31, 0.36) 58%,
+          rgba(8, 13, 31, 0.58) 100%
+        );
+        opacity: 1;
+        pointer-events: auto;
+        transition: opacity 680ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .lumyns-title-overlay.is-hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .lumyns-title-stack {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 30px;
+        text-align: center;
+        transform: translateY(-10px);
+        transition: transform 680ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .lumyns-title-overlay.is-hidden .lumyns-title-stack {
+        transform: translateY(-20px);
+      }
+      .lumyns-title-heading {
+        margin: 0;
+        font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
+        font-size: clamp(2.1rem, 4.8vw, 3.85rem);
+        font-weight: 400;
+        letter-spacing: 0.09em;
+        line-height: 1.15;
+        color: #F6F0E4;
+        text-shadow:
+          0 2px 24px rgba(8, 13, 31, 0.65),
+          0 1px 6px rgba(43, 45, 84, 0.45);
+      }
+      .lumyns-title-enter {
+        appearance: none;
+        border: 1px solid rgba(255, 230, 190, 0.34);
+        border-radius: 999px;
+        padding: 12px 42px;
+        background: rgba(18, 27, 54, 0.42);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        color: #F6F0E4;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+        font-size: 0.94rem;
+        font-weight: 500;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        cursor: pointer;
+        box-shadow:
+          0 10px 32px rgba(8, 13, 31, 0.42),
+          inset 0 1px 0 rgba(255, 243, 220, 0.14);
+        transition:
+          background-color 240ms ease,
+          border-color 240ms ease,
+          box-shadow 240ms ease,
+          transform 200ms ease,
+          color 240ms ease;
+      }
+      .lumyns-title-enter:hover {
+        background: rgba(51, 69, 117, 0.56);
+        border-color: rgba(255, 230, 190, 0.68);
+        color: #FFF3DC;
+        box-shadow:
+          0 14px 38px rgba(8, 13, 31, 0.55),
+          0 0 22px rgba(255, 198, 125, 0.18),
+          inset 0 1px 0 rgba(255, 243, 220, 0.25);
+        transform: translateY(-1px);
+      }
+      .lumyns-title-enter:active {
+        transform: translateY(0);
+      }
+      .lumyns-title-enter:focus-visible {
+        outline: 2px solid rgba(200, 220, 242, 0.72);
+        outline-offset: 3px;
+      }
+    `;
+    document.head.appendChild(this.styleEl);
+
+    this.rootEl = document.createElement('div');
+    this.rootEl.className = 'lumyns-title-overlay';
+    this.rootEl.setAttribute('role', 'dialog');
+    this.rootEl.setAttribute('aria-label', 'Lumyns - Another World');
+
+    const stackEl = document.createElement('div');
+    stackEl.className = 'lumyns-title-stack';
+
+    const titleEl = document.createElement('h1');
+    titleEl.className = 'lumyns-title-heading';
+    titleEl.textContent = 'Lumyns - Another World';
+
+    this.enterButton = document.createElement('button');
+    this.enterButton.type = 'button';
+    this.enterButton.className = 'lumyns-title-enter';
+    this.enterButton.textContent = 'Entrar';
+
+    stackEl.appendChild(titleEl);
+    stackEl.appendChild(this.enterButton);
+    this.rootEl.appendChild(stackEl);
+    this.container.appendChild(this.rootEl);
+
+    this.onEnterClickBound = () => this.handleEnterClick();
+    this.enterButton.addEventListener('click', this.onEnterClickBound);
+  }
+
+  public isVisible(): boolean {
+    return this.visible && !this.disposed;
+  }
+
+  public dismiss(): void {
+    if (this.disposed || !this.visible) {
+      return;
+    }
+    this.visible = false;
+    this.rootEl.classList.add('is-hidden');
+    this.rootEl.setAttribute('aria-hidden', 'true');
+    this.enterButton.tabIndex = -1;
+    this.onEnter();
+  }
+
+  public dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.disposed = true;
+    this.enterButton.removeEventListener('click', this.onEnterClickBound);
+    this.rootEl.remove();
+    this.styleEl.remove();
+  }
+
+  private handleEnterClick(): void {
+    this.dismiss();
+  }
+}

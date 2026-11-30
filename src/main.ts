@@ -10,6 +10,22 @@ import type { QualityPresetName } from './core/QualityPresets';
 import type { DeepWaterZone, RiverPathNode, TerrainSpawnPoint } from './core/TerrainData';
 import type { FocusStateSnapshot } from './player/ColossalFocus';
 import type { PlayerInputState, PlayerStateSnapshot } from './player/FirstPersonController';
+import { FocusHint } from './ui/FocusHint';
+import { MinimalMenu, getPtBrPhaseName } from './ui/MinimalMenu';
+import { TitleOverlay } from './ui/TitleOverlay';
+
+export interface UiStateSnapshot {
+  titleVisible: boolean;
+  menuOpen: boolean;
+  uiHidden: boolean;
+  focusHintVisible: boolean;
+  quality: QualityPresetName;
+  seed: string;
+  timeOfDay: number;
+  timeFormatted: string;
+  phaseName: string;
+  timePaused: boolean;
+}
 
 export interface LumynsDebugColossalSummary {
   id: string;
@@ -40,6 +56,7 @@ export interface LumynsDebugState {
   audio: AudioStateSnapshot;
   player: PlayerStateSnapshot;
   focus: FocusStateSnapshot;
+  ui: UiStateSnapshot;
 }
 
 export interface LumynsDebugApi {
@@ -80,6 +97,10 @@ export interface LumynsDebugApi {
   getPlayerState: () => PlayerStateSnapshot;
   getFocusState: () => FocusStateSnapshot;
   getAudioState: () => AudioStateSnapshot;
+  dismissTitle: () => void;
+  openMenu: (open: boolean) => void;
+  getUiState: () => UiStateSnapshot;
+  getSeed: () => string;
   getState: () => LumynsDebugState;
 }
 
@@ -96,23 +117,69 @@ function parseQualityParam(raw: string | null): QualityPresetName {
   return 'Ultra';
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  );
+}
+
 function bootstrap(): void {
   const canvas = document.getElementById('lumyns-canvas');
   if (!(canvas instanceof HTMLCanvasElement)) {
     throw new Error('Canvas #lumyns-canvas not found');
   }
 
+  const appContainer = canvas.parentElement ?? document.body;
   const params = new URLSearchParams(window.location.search);
   const seedParam = params.get('seed');
   const initialSeed = seedParam && seedParam.trim().length > 0 ? seedParam : undefined;
   const initialQuality = parseQualityParam(params.get('quality'));
   const debugColossals = params.get('debugColossals') === '1';
 
+  let uiHidden = false;
+  let suppressNextTitleLock = false;
+  let menuRef: MinimalMenu | null = null;
+  let focusHintRef: FocusHint | null = null;
+
   const engine = new Engine({
     canvas,
     seed: initialSeed,
     quality: initialQuality,
-    debugColossals
+    debugColossals,
+    startInGameplay: false,
+    onLockChange: (locked) => {
+      if (engine.isTitleActive() || !menuRef) return;
+      if (locked && menuRef.isOpen()) {
+        setMenuOpen(false, false);
+      } else if (!locked && !menuRef.isOpen() && !uiHidden) {
+        setMenuOpen(true, false);
+      }
+    },
+    onAfterUpdate: () => {
+      if (!focusHintRef || !menuRef) return;
+      const showFocusHint =
+        !engine.isTitleActive() &&
+        !menuRef.isOpen() &&
+        !uiHidden &&
+        engine.getColossalFocus().getAimedColossal() !== null &&
+        !engine.getColossalFocus().isFocusing();
+      focusHintRef.setVisible(showFocusHint);
+
+      if (menuRef.isOpen()) {
+        menuRef.updateLiveTime(
+          engine.timeOfDay.getTimeOfDay(),
+          engine.timeOfDay.getFormattedTime(),
+          engine.timeOfDay.isPaused()
+        );
+      }
+    }
   });
 
   const timeParam = params.get('t');
@@ -123,6 +190,144 @@ function bootstrap(): void {
     }
   }
 
+  const titleOverlay = new TitleOverlay({
+    container: appContainer,
+    onEnter: () => {
+      void engine.unlockAudio();
+      engine.enterGameplay(!suppressNextTitleLock);
+    }
+  });
+
+  const focusHint = new FocusHint(appContainer);
+  focusHintRef = focusHint;
+
+  const setMenuOpen = (open: boolean, requestLockOnClose = false): void => {
+    if (!menuRef) return;
+    if (engine.isTitleActive()) {
+      menuRef.setOpen(false);
+      return;
+    }
+    menuRef.setOpen(open);
+    engine.getPlayerController().setMenuOpen(open);
+    engine.getColossalFocus().setMenuOpen(open);
+    if (open) {
+      menuRef.setCurrentSeed(engine.getSeed());
+      menuRef.setQualityPreset(engine.getQualityPreset().name);
+      menuRef.setVolumes(engine.getAudioEngine().getVolumes());
+      menuRef.updateLiveTime(
+        engine.timeOfDay.getTimeOfDay(),
+        engine.timeOfDay.getFormattedTime(),
+        engine.timeOfDay.isPaused()
+      );
+      focusHint.setVisible(false);
+    } else if (requestLockOnClose && !uiHidden) {
+      engine.getPlayerController().lock();
+    }
+  };
+
+  const minimalMenu = new MinimalMenu({
+    container: appContainer,
+    initialSeed: engine.getSeed(),
+    initialQuality: engine.getQualityPreset().name,
+    initialTimeOfDay: engine.timeOfDay.getTimeOfDay(),
+    initialTimeFormatted: engine.timeOfDay.getFormattedTime(),
+    initialTimePaused: engine.timeOfDay.isPaused(),
+    initialVolumes: engine.getAudioEngine().getVolumes(),
+    onResume: () => {
+      setMenuOpen(false, true);
+    },
+    onTimeOfDayChange: (value) => {
+      engine.setTimeOfDay(value);
+      minimalMenu.updateLiveTime(
+        engine.timeOfDay.getTimeOfDay(),
+        engine.timeOfDay.getFormattedTime(),
+        engine.timeOfDay.isPaused()
+      );
+    },
+    onToggleTimePause: () => {
+      const paused = engine.timeOfDay.togglePause();
+      minimalMenu.updateLiveTime(
+        engine.timeOfDay.getTimeOfDay(),
+        engine.timeOfDay.getFormattedTime(),
+        paused
+      );
+      return paused;
+    },
+    onGenerateValley: async (seed) => {
+      await engine.generateValley(seed);
+      minimalMenu.setCurrentSeed(engine.getSeed());
+    },
+    onQualityChange: (quality) => {
+      engine.setQualityPreset(quality);
+    },
+    onVolumesChange: (volumes) => {
+      engine.getAudioEngine().setVolumes(volumes);
+    }
+  });
+  menuRef = minimalMenu;
+
+  const getUiState = (): UiStateSnapshot => {
+    const tod = engine.timeOfDay.getTimeOfDay();
+    return {
+      titleVisible: titleOverlay.isVisible(),
+      menuOpen: minimalMenu.isOpen(),
+      uiHidden,
+      focusHintVisible: focusHint.isVisible(),
+      quality: engine.getQualityPreset().name,
+      seed: engine.getSeed(),
+      timeOfDay: tod,
+      timeFormatted: engine.timeOfDay.getFormattedTime(),
+      phaseName: getPtBrPhaseName(tod),
+      timePaused: engine.timeOfDay.isPaused()
+    };
+  };
+
+  const handleValleyReady = (): void => {
+    minimalMenu.setCurrentSeed(engine.getSeed());
+  };
+  canvas.addEventListener('lumyns:valley-ready', handleValleyReady);
+
+  const handleUiKeyDown = (event: KeyboardEvent): void => {
+    if (event.repeat || engine.isTitleActive()) {
+      return;
+    }
+
+    if (event.code === 'Escape') {
+      if (minimalMenu.isOpen()) {
+        event.preventDefault();
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+        setMenuOpen(false, false);
+        return;
+      }
+      if (!engine.getPlayerController().isLocked() && !uiHidden) {
+        event.preventDefault();
+        setMenuOpen(true, false);
+      }
+      return;
+    }
+
+    if (isEditableTarget(event.target)) {
+      return;
+    }
+
+    if (event.code === 'KeyH') {
+      event.preventDefault();
+      uiHidden = !uiHidden;
+      minimalMenu.setUiHidden(uiHidden);
+      focusHint.setUiHidden(uiHidden);
+      engine.getLoadingIndicator().setUiHidden(uiHidden);
+      return;
+    }
+
+    if (event.code === 'KeyM' && !uiHidden) {
+      event.preventDefault();
+      setMenuOpen(!minimalMenu.isOpen(), false);
+    }
+  };
+  window.addEventListener('keydown', handleUiKeyDown);
+
   window.__lumynsDebug = {
     setCamera(
       x: number,
@@ -132,6 +337,7 @@ function bootstrap(): void {
       lookAtY: number,
       lookAtZ: number
     ): void {
+      engine.setTitleCameraOverridden(true);
       const cam = engine.getCamera();
       cam.position.set(x, y, z);
       cam.lookAt(lookAtX, lookAtY, lookAtZ);
@@ -155,15 +361,24 @@ function bootstrap(): void {
       } else {
         engine.timeOfDay.resume();
       }
+      if (minimalMenu.isOpen()) {
+        minimalMenu.updateLiveTime(
+          engine.timeOfDay.getTimeOfDay(),
+          engine.timeOfDay.getFormattedTime(),
+          engine.timeOfDay.isPaused()
+        );
+      }
     },
     setQualityPreset(name: QualityPresetName): void {
       engine.setQualityPreset(name);
+      minimalMenu.setQualityPreset(name);
     },
     addRipple(x: number, z: number, strength = 1.0): void {
       engine.addRipple(x, z, strength);
     },
     async generateValley(seed?: string): Promise<boolean> {
       const result = await engine.generateValley(seed);
+      minimalMenu.setCurrentSeed(engine.getSeed());
       return result !== null;
     },
     sampleHeight(x: number, z: number): number | null {
@@ -204,7 +419,9 @@ function bootstrap(): void {
       return engine.unlockAudio();
     },
     setAudioVolumes(volumes: Partial<AudioVolumes>): AudioVolumes {
-      return engine.getAudioEngine().setVolumes(volumes);
+      const next = engine.getAudioEngine().setVolumes(volumes);
+      minimalMenu.setVolumes(next);
+      return next;
     },
     triggerFootstep(
       surface: FootstepSurface,
@@ -235,6 +452,29 @@ function bootstrap(): void {
     },
     getAudioState(): AudioStateSnapshot {
       return engine.getAudioEngine().getState();
+    },
+    dismissTitle(): void {
+      if (titleOverlay.isVisible()) {
+        suppressNextTitleLock = true;
+        titleOverlay.dismiss();
+        suppressNextTitleLock = false;
+      } else if (engine.isTitleActive()) {
+        engine.enterGameplay(false);
+      }
+    },
+    openMenu(open: boolean): void {
+      if (open && engine.isTitleActive()) {
+        suppressNextTitleLock = true;
+        titleOverlay.dismiss();
+        suppressNextTitleLock = false;
+      }
+      setMenuOpen(open, false);
+    },
+    getUiState(): UiStateSnapshot {
+      return getUiState();
+    },
+    getSeed(): string {
+      return engine.getSeed();
     },
     getState(): LumynsDebugState {
       const data = engine.getTerrainData();
@@ -282,7 +522,8 @@ function bootstrap(): void {
         activeColossals,
         audio: engine.getAudioEngine().getState(),
         player: engine.getPlayerController().getState(),
-        focus: engine.getColossalFocus().getState()
+        focus: engine.getColossalFocus().getState(),
+        ui: getUiState()
       };
     }
   };
@@ -308,7 +549,12 @@ function bootstrap(): void {
 
   window.addEventListener('beforeunload', () => {
     removeGestureUnlock();
+    window.removeEventListener('keydown', handleUiKeyDown);
+    canvas.removeEventListener('lumyns:valley-ready', handleValleyReady);
     delete window.__lumynsDebug;
+    titleOverlay.dispose();
+    minimalMenu.dispose();
+    focusHint.dispose();
     engine.dispose();
   });
 }

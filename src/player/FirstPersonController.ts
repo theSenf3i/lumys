@@ -206,9 +206,27 @@ export class FirstPersonController {
     if (!this.controls.isLocked && doc.pointerLockElement !== this.domElement) {
       this.customCameraOverride = false;
       try {
-        this.controls.lock();
+        const req = this.domElement.requestPointerLock as unknown as (
+          options?: { unadjustedMovement?: boolean }
+        ) => Promise<void> | void;
+        const maybePromise = req.call(this.domElement, {
+          unadjustedMovement: false
+        });
+        if (maybePromise && typeof maybePromise.catch === 'function') {
+          maybePromise.catch(() => {
+            // Ignore browser pointer lock rejection on rapid Esc -> click or non-gesture calls
+          });
+        }
       } catch {
-        // Ignore browser pointer lock rejection when not triggered by a valid gesture
+        try {
+          const fallback =
+            this.domElement.requestPointerLock() as unknown as Promise<void> | void;
+          if (fallback && typeof fallback.catch === 'function') {
+            fallback.catch(() => undefined);
+          }
+        } catch {
+          // Ignore browser pointer lock rejection when not triggered by a valid gesture
+        }
       }
     }
   }

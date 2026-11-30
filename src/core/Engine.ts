@@ -16,7 +16,15 @@ import {
   type QualityPresetName
 } from './QualityPresets';
 import { DEFAULT_SEED, SeedRNG, normalizeSeed } from './SeedRNG';
-import { SharedUniformsContext, PLAYER_EYE_HEIGHT } from './SharedUniforms';
+import {
+  SharedUniformsContext,
+  PLAYER_EYE_HEIGHT,
+  WATER_LEVEL
+} from './SharedUniforms';
+import {
+  PainterlyGradingEffect,
+  VolumetricGodRaysEffect
+} from './PostProcessingEffects';
 import {
   TerrainData,
   type TerrainWorkerRequest,
@@ -41,6 +49,9 @@ export interface EngineOptions {
   quality?: QualityPresetName;
   loadingIndicator?: LoadingIndicator;
   debugColossals?: boolean;
+  startInGameplay?: boolean;
+  onLockChange?: (locked: boolean) => void;
+  onAfterUpdate?: () => void;
 }
 
 export class Engine {
@@ -73,6 +84,17 @@ export class Engine {
   private readonly audioEngine: AudioEngine;
   private readonly playerController: FirstPersonController;
   private readonly colossalFocus: ColossalFocus;
+  private readonly godRaysEffect: VolumetricGodRaysEffect;
+  private readonly bloomEffect: BloomEffect;
+  private readonly painterlyGradingEffect: PainterlyGradingEffect;
+  private readonly smaaEffect: SMAAEffect;
+  private readonly toneMappingEffect: ToneMappingEffect;
+
+  private titleActive: boolean;
+  private titleOrbitTime = 0;
+  private titleCameraOverridden = false;
+  private onLockChangeCallback?: (locked: boolean) => void;
+  private readonly onAfterUpdateCallback?: () => void;
 
   private rafId: number | null = null;
   private lastTimestampMs = 0;
@@ -87,6 +109,9 @@ export class Engine {
 
     this.qualityPreset = getQualityPreset(options.quality ?? 'Ultra');
     this.debugColossals = Boolean(options.debugColossals);
+    this.titleActive = !options.startInGameplay;
+    this.onLockChangeCallback = options.onLockChange;
+    this.onAfterUpdateCallback = options.onAfterUpdate;
     this.seed = normalizeSeed(options.seed ?? DEFAULT_SEED);
     this.seedRng = new SeedRNG(this.seed);
     this.loadingIndicator =
@@ -131,8 +156,12 @@ export class Engine {
       },
       onWaterRipple: (x, z, strength) => {
         this.addRipple(x, z, strength);
+      },
+      onLockChange: (locked) => {
+        this.onLockChangeCallback?.(locked);
       }
     });
+    this.playerController.setEnabled(!this.titleActive);
 
     this.colossalFocus = new ColossalFocus({
       camera: this.camera,
@@ -143,30 +172,44 @@ export class Engine {
         this.audioEngine.setFocusTarget(colossalId, focused);
       }
     });
+    this.colossalFocus.setEnabled(!this.titleActive);
 
     this.composer = new EffectComposer(this.renderer, {
       frameBufferType: THREE.HalfFloatType,
       multisampling: 0
     });
     const renderPass = new RenderPass(this.scene, this.camera);
-    const bloomEffect = new BloomEffect({
+    this.godRaysEffect = new VolumetricGodRaysEffect(
+      this.qualityPreset.name === 'Ultra' ? 28 : 16
+    );
+    this.bloomEffect = new BloomEffect({
       mipmapBlur: true,
-      luminanceThreshold: 1.05,
-      luminanceSmoothing: 0.2,
-      intensity: 0.42
+      luminanceThreshold: 1.08,
+      luminanceSmoothing: 0.22,
+      intensity: 0.38
     });
-    const smaaEffect = new SMAAEffect({ preset: SMAAPreset.HIGH });
-    const toneMappingEffect = new ToneMappingEffect({
+    this.painterlyGradingEffect = new PainterlyGradingEffect();
+    this.toneMappingEffect = new ToneMappingEffect({
       mode: ToneMappingMode.AGX
     });
-    const effectPass = new EffectPass(
+    this.smaaEffect = new SMAAEffect({ preset: SMAAPreset.HIGH });
+
+    const gradingPass = new EffectPass(
       this.camera,
-      bloomEffect,
-      smaaEffect,
-      toneMappingEffect
+      this.godRaysEffect,
+      this.bloomEffect,
+      this.painterlyGradingEffect,
+      this.toneMappingEffect
     );
+    const aaPass = new EffectPass(this.camera, this.smaaEffect);
+
     this.composer.addPass(renderPass);
-    this.composer.addPass(effectPass);
+    this.composer.addPass(gradingPass);
+    this.composer.addPass(aaPass);
+
+    if (this.titleActive) {
+      this.updateTitleCamera();
+    }
 
     this.handleResizeBound = () => this.resize();
     window.addEventListener('resize', this.handleResizeBound);
@@ -201,6 +244,46 @@ export class Engine {
     this.foliage?.setQualityPreset(this.qualityPreset);
     this.foliage?.update(this.camera.position, true);
     this.speculativeFlora?.setQualityPreset(this.qualityPreset);
+    this.godRaysEffect.setNumSteps(this.qualityPreset.name === 'Ultra' ? 28 : 16);
+  }
+
+  public isTitleActive(): boolean {
+    return this.titleActive;
+  }
+
+  public setOnLockChange(callback: ((locked: boolean) => void) | undefined): void {
+    this.onLockChangeCallback = callback;
+  }
+
+  public setTitleCameraOverridden(overridden: boolean): void {
+    this.titleCameraOverridden = overridden;
+  }
+
+  public getLoadingIndicator(): LoadingIndicator {
+    return this.loadingIndicator;
+  }
+
+  public enterGameplay(requestPointerLock = true): void {
+    if (this.disposed) return;
+    this.titleActive = false;
+    this.titleCameraOverridden = false;
+
+    if (this.terrainData && !this.terrainData.isDisposed()) {
+      const spawn = this.terrainData.spawnPoint;
+      this.camera.position.set(spawn.x, spawn.y + PLAYER_EYE_HEIGHT, spawn.z);
+      this.camera.lookAt(spawn.lookAtX, spawn.lookAtY, spawn.lookAtZ);
+      this.camera.updateMatrixWorld(true);
+    }
+
+    this.playerController.setEnabled(true);
+    this.playerController.syncFromCamera();
+    this.colossalFocus.setEnabled(true);
+    this.colossalFocus.reset();
+    this.shared.uniforms.uPlayerPos.value.copy(this.camera.position);
+
+    if (requestPointerLock) {
+      this.playerController.lock();
+    }
   }
 
   public setTimeOfDay(value: number): void {
@@ -355,6 +438,9 @@ export class Engine {
             this.playerController.setTerrainData(nextTerrain);
             this.playerController.syncFromCamera();
             this.colossalFocus.reset();
+            if (this.titleActive && !this.titleCameraOverridden) {
+              this.updateTitleCamera();
+            }
             this.shared.uniforms.uPlayerPos.value.copy(this.camera.position);
 
             this.renderer.getDrawingBufferSize(this.drawingSize);
@@ -546,8 +632,15 @@ export class Engine {
     this.skyAtmosphere.update(this.timeOfDay);
     this.clouds.update(dt);
 
-    this.playerController.update(dt);
-    this.colossalFocus.update(dt);
+    if (this.titleActive) {
+      if (!this.titleCameraOverridden) {
+        this.titleOrbitTime += dt;
+        this.updateTitleCamera();
+      }
+    } else {
+      this.playerController.update(dt);
+      this.colossalFocus.update(dt);
+    }
 
     u.uPlayerPos.value.copy(this.camera.position);
     this.terrain?.update(this.camera.position);
@@ -562,6 +655,58 @@ export class Engine {
       terrainData: this.terrainData,
       colossalDirector: this.colossalDirector
     });
+
+    const bio = Math.max(0.0, Math.min(1.0, u.uBioluminescence.value));
+    this.bloomEffect.intensity = 0.38 + 0.14 * bio;
+    this.bloomEffect.luminanceMaterial.threshold = 1.08 - 0.20 * bio;
+    this.godRaysEffect.updateFromCamera(this.camera, this.shared, this.qualityPreset);
+    this.painterlyGradingEffect.updateState(
+      this.shared,
+      this.titleActive ? 0.0 : this.colossalFocus.getFocusAmount()
+    );
+    this.onAfterUpdateCallback?.();
+  }
+
+  private updateTitleCamera(): void {
+    const data = this.terrainData;
+    if (!data || data.isDisposed()) {
+      const t = this.titleOrbitTime * 0.04;
+      this.camera.position.set(Math.sin(t) * 24.0, 28.0, 42.0 + Math.cos(t) * 12.0);
+      this.camera.lookAt(Math.sin(t * 0.5) * 30.0, 12.0, -140.0);
+      this.camera.updateMatrixWorld(true);
+      return;
+    }
+
+    const spawn = data.spawnPoint;
+    const dx = spawn.lookAtX - spawn.x;
+    const dz = spawn.lookAtZ - spawn.z;
+    const len = Math.hypot(dx, dz);
+    const fwdX = len > 1e-4 ? dx / len : 0.0;
+    const fwdZ = len > 1e-4 ? dz / len : -1.0;
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+
+    const theta = this.titleOrbitTime * 0.045;
+    const rawX =
+      spawn.x +
+      rightX * Math.sin(theta) * 34.0 +
+      fwdX * (Math.cos(theta * 0.7) * 14.0 - 12.0);
+    const rawZ =
+      spawn.z +
+      rightZ * Math.sin(theta) * 34.0 +
+      fwdZ * (Math.cos(theta * 0.7) * 14.0 - 12.0);
+    const cx = Math.max(-820, Math.min(820, rawX));
+    const cz = Math.max(-820, Math.min(820, rawZ));
+    const groundH = Math.max(data.sampleHeight(cx, cz), WATER_LEVEL);
+    const cy = groundH + 14.5 + 3.5 * Math.sin(theta * 0.85);
+
+    const lx = spawn.lookAtX + rightX * Math.sin(theta * 0.65) * 42.0;
+    const lz = spawn.lookAtZ + rightZ * Math.sin(theta * 0.65) * 42.0;
+    const ly = Math.max(data.sampleHeight(lx, lz), WATER_LEVEL) + 6.0;
+
+    this.camera.position.set(cx, cy, cz);
+    this.camera.lookAt(lx, ly, lz);
+    this.camera.updateMatrixWorld(true);
   }
 
   private render(dt: number): void {
