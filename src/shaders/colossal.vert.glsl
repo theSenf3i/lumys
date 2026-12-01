@@ -53,7 +53,33 @@ void main() {
   float matZone = aColossalData.x;
   float waveCoord = aColossalData.w;
 
-  if (uSpecies > 0.5 && uSpecies < 1.5) {
+  if (uSpecies < 0.5 && uUseSpineSkin > 0.5) {
+    // IslandTurtle: continuous 8-node sinuous neck + ancient head spine skinning (restZ in [0..63]m)
+    float spineT = clamp(pos.z / 63.0, 0.0, 1.0);
+    float fIdx = spineT * 7.0;
+    vec3 skinPos = vec3(0.0);
+    vec3 skinNrm = vec3(0.0);
+    float wSum = 0.0;
+
+    for (int k = 0; k < 8; k++) {
+      float distIdx = abs(fIdx - float(k));
+      float w = max(0.0, 1.0 - distIdx);
+      w = w * w * (3.0 - 2.0 * w);
+      if (w > 0.0001) {
+        float restZ = float(k) * 9.0;
+        vec3 off = vec3(pos.x, pos.y, pos.z - restZ);
+        skinPos += (uSpinePos[k] + quatRotate(uSpineQuat[k], off)) * w;
+        skinNrm += quatRotate(uSpineQuat[k], nrm) * w;
+        wSum += w;
+      }
+    }
+
+    if (wSum > 1e-4) {
+      pos = skinPos / wSum;
+      float snLen = length(skinNrm);
+      nrm = snLen > 1e-4 ? skinNrm / snLen : nrm;
+    }
+  } else if (uSpecies > 0.5 && uSpecies < 1.5) {
     // SkyRay: uv.y > 1.5 marks trailing whip tail and wing streamers
     if (uv.y > 1.5) {
       float tailAlong = clamp(waveCoord, 0.0, 1.0);
@@ -171,9 +197,10 @@ void main() {
   vec4 localWorldOrigin = modelMatrix * vec4(0.0, 0.0, 0.0, 1.0);
   vec4 worldPos = modelMatrix * vec4(pos, 1.0);
 
-  // IslandTurtle: carapace miniature trees & cliff ferns sway gently in valley wind
-  if (uSpecies < 0.5 && matZone > 0.75 && matZone < 1.5 && waveCoord > 0.001) {
-    float gust = fbm2D(localWorldOrigin.xz * 0.018 - uWindDir * (uTime * 0.32));
+  // IslandTurtle: carapace miniature trees, cliff ferns, wildflowers & hanging rim vines sway gently in valley wind
+  if (uSpecies < 0.5 && matZone > 0.75 && matZone < 1.65 && waveCoord > 0.001) {
+    vec2 gustUv = localWorldOrigin.xz * 0.018 - uWindDir * (uTime * 0.32);
+    float gust = noise2D(gustUv) * 0.68 + noise2D(gustUv * 2.1 + vec2(4.7, 8.3)) * 0.32;
     float sway = (gust * 0.7 + 0.3) * uWindStrength;
     float flutter = sin(uTime * 1.85 + pos.x * 0.45 + pos.z * 0.45) * 0.22;
     vec2 windOff = (uWindDir * sway * 0.55 + vec2(-uWindDir.y, uWindDir.x) * flutter * uWindStrength) * waveCoord;

@@ -104,14 +104,14 @@ function deterministicNoise3D(x: number, y: number, z: number, seed: number): nu
 }
 
 function buildBladeGeometry(): THREE.BufferGeometry {
-  // 3-segment tapered ribbon: 7 vertices, 5 triangles, height normalized [0..1]
+  // 3-segment tapered painterly ribbon: 7 vertices, 5 triangles, height normalized [0..1]
   const positions = new Float32Array([
-    -0.055, 0.0, 0.0,
-     0.055, 0.0, 0.0,
-    -0.044, 0.34, -0.008,
-     0.044, 0.34, -0.008,
-    -0.026, 0.68, -0.028,
-     0.026, 0.68, -0.028,
+    -0.068, 0.0, 0.0,
+     0.068, 0.0, 0.0,
+    -0.054, 0.34, -0.008,
+     0.054, 0.34, -0.008,
+    -0.032, 0.68, -0.028,
+     0.032, 0.68, -0.028,
      0.0,   1.0,  -0.062
   ]);
 
@@ -742,6 +742,7 @@ export class Foliage {
 
       const mesh = new THREE.InstancedMesh(slotGeom, this.grassMaterial, MAX_GRASS_INSTANCES_PER_CHUNK);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.layers.set(1);
       mesh.frustumCulled = true;
       mesh.visible = false;
       mesh.count = 0;
@@ -848,19 +849,23 @@ export class Foliage {
 
     const activeKeys = new Set<string>();
 
-    // Evict out-of-range slots first
+    // Evict out-of-range slots first & update spatial LOD instance count for active chunks
     for (let i = 0; i < this.grassSlots.length; i++) {
       const slot = this.grassSlots[i];
       if (slot.chunkKey === null) continue;
       const dx = slot.centerX - camX;
       const dz = slot.centerZ - camZ;
-      if (dx * dx + dz * dz > evictRadiusSq) {
+      const distSq = dx * dx + dz * dz;
+      if (distSq > evictRadiusSq) {
         slot.chunkKey = null;
         slot.mesh.visible = false;
         slot.mesh.count = 0;
         slot.fullCount = 0;
       } else {
         activeKeys.add(slot.chunkKey);
+        const lodFactor = distSq < 4096.0 ? 1.0 : distSq < 11664.0 ? 0.42 : 0.16;
+        slot.mesh.count = Math.floor(slot.fullCount * this.preset.grassDensityScale * lodFactor);
+        slot.mesh.visible = slot.mesh.count > 0;
       }
     }
 
@@ -894,7 +899,7 @@ export class Foliage {
       const slot = this.grassSlots[i];
       if (slot.chunkKey !== null) continue;
       const target = missing[built++];
-      this.populateGrassSlot(slot, target.cx, target.cz, target.centerX, target.centerZ, target.key);
+      this.populateGrassSlot(slot, target.cx, target.cz, target.centerX, target.centerZ, target.key, target.distSq);
     }
   }
 
@@ -904,7 +909,8 @@ export class Foliage {
     cz: number,
     centerX: number,
     centerZ: number,
-    key: string
+    key: string,
+    distSq = 0.0
   ): void {
     const chunkRng = this.grassRng.fork(`g:${cx}:${cz}`);
     const dummy = new THREE.Object3D();
@@ -998,9 +1004,10 @@ export class Foliage {
     slot.centerZ = centerZ;
     slot.fullCount = count;
 
+    const lodFactor = distSq < 4096.0 ? 1.0 : distSq < 11664.0 ? 0.42 : 0.16;
     slot.mesh.position.set(centerX, 0.0, centerZ);
     slot.mesh.updateMatrixWorld(true);
-    slot.mesh.count = Math.floor(count * this.preset.grassDensityScale);
+    slot.mesh.count = Math.floor(count * this.preset.grassDensityScale * lodFactor);
     slot.mesh.visible = slot.mesh.count > 0;
     slot.mesh.instanceMatrix.needsUpdate = true;
     slot.metaAttr.needsUpdate = true;
@@ -1227,6 +1234,7 @@ export class Foliage {
       const mats = matricesPerVariant[v];
       if (mats.length === 0) continue;
       const mesh = new THREE.InstancedMesh(geoms[v], this.fernMaterial, mats.length);
+      mesh.layers.set(1);
       mesh.frustumCulled = false;
       for (let i = 0; i < mats.length; i++) {
         mesh.setMatrixAt(i, mats[i]);

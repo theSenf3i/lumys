@@ -4,9 +4,10 @@
 #include "./common.glsl"
 
 vec3 computeKappaCoolFog() {
-  vec3 kappaTwilight = srgbToLinear(vec3(0.3608, 0.3216, 0.5255)); // #5C5286
-  vec3 coolFloor = mix(uShadowTintColor * 1.45, kappaTwilight, 0.55);
-  return mix(uAmbientSkyColor * 0.85, coolFloor, 0.48);
+  vec3 kappaTwilight = srgbToLinear(vec3(0.3569, 0.3451, 0.5882)); // #5B5896 periwinkle-violet
+  vec3 kappaCerulean = srgbToLinear(vec3(0.2235, 0.3294, 0.5686)); // #395491 clean cerulean-indigo
+  vec3 coolFloor = mix(uShadowTintColor * 1.55, mix(kappaCerulean, kappaTwilight, 0.55), 0.62);
+  return mix(uAmbientSkyColor * 0.92, coolFloor, 0.54);
 }
 
 vec3 computeFogScatterColor(vec3 rayDir) {
@@ -55,12 +56,12 @@ vec3 applyAtmosphericFog(vec3 color, vec3 worldPos, vec3 camPos) {
     : camPos.y;
 
   float avgElev = 0.5 * (safeCamY + worldPos.y);
-  float altClear = 1.0 - 0.50 * smoothstep(20.0, 200.0, avgElev);
-  float distRamp = smoothstep(35.0, 160.0, dist);
-  float distOpticalDepth = dist * uFogDensity * 0.28 * altClear * distRamp;
+  float altClear = 1.0 - 0.42 * smoothstep(24.0, 220.0, avgElev);
+  float distRamp = smoothstep(32.0, 155.0, dist);
+  float distOpticalDepth = dist * uFogDensity * 0.44 * altClear * distRamp;
 
   // Basin-locked valley mist (y < 22m, peaking around uHeightFogBase = 18.0, fading rapidly on slopes)
-  float fogFalloff = 0.115;
+  float fogFalloff = 0.112;
   float y0 = max(safeCamY - uHeightFogBase, -6.0);
   float y1 = max(worldPos.y - uHeightFogBase, -6.0);
   float dyA = (y1 - y0) * fogFalloff;
@@ -68,21 +69,21 @@ vec3 applyAtmosphericFog(vec3 color, vec3 worldPos, vec3 camPos) {
     ? (exp(-fogFalloff * y0) - exp(-fogFalloff * y1)) / dyA
     : exp(-fogFalloff * y0) * (1.0 - 0.5 * dyA);
 
-  float mistRamp = smoothstep(110.0, 380.0, dist);
-  float valleyMistDepth = min(uHeightFogDensity * max(heightAvg, 0.0) * dist * mistRamp * 0.015, 0.55);
+  float mistRamp = smoothstep(95.0, 360.0, dist);
+  float valleyMistDepth = min(uHeightFogDensity * max(heightAvg, 0.0) * dist * mistRamp * 0.017, 0.58);
 
   float totalTransmittance = exp(-(distOpticalDepth + valleyMistDepth));
-  float maxFog = mix(0.76, 0.54, smoothstep(18.0, 140.0, worldPos.y));
+  float maxFog = mix(0.84, 0.66, smoothstep(18.0, 160.0, worldPos.y));
   float fogFactor = min(saturate(1.0 - totalTransmittance), maxFog);
 
   float sunVisScatter = smoothstep(-0.10, 0.12, uSunDir.y);
-  float sunCone = safePow(saturate(dot(rayDir, uSunDir)), 9.0) * sunVisScatter;
+  float sunCone = safePow(saturate(dot(rayDir, uSunDir)), 7.5) * sunVisScatter;
   float lowSunHorizon = smoothstep(-0.10, 0.04, uSunDir.y) * (1.0 - smoothstep(0.18, 0.52, uSunDir.y));
   float coolShiftWeight = lowSunHorizon * saturate((uFogColor.r - uFogColor.b) * 2.2);
 
   vec3 kappaCoolFog = computeKappaCoolFog();
-  float elevCool = smoothstep(14.0, 90.0, worldPos.y);
-  float ridgeCoolBlend = (1.0 - sunCone) * elevCool * mix(0.28, 0.65, coolShiftWeight);
+  float elevCool = smoothstep(12.0, 85.0, worldPos.y);
+  float ridgeCoolBlend = (1.0 - sunCone) * elevCool * mix(0.42, 0.72, coolShiftWeight);
   vec3 scatterColor = mix(computeFogScatterColor(rayDir), kappaCoolFog, ridgeCoolBlend);
   return mix(scatterColor, color, 1.0 - fogFactor);
 }

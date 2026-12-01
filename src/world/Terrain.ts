@@ -8,14 +8,15 @@ import type { TerrainData } from '../core/TerrainData';
 
 const CHUNK_GRID = 8;
 const CHUNK_SIZE = WORLD_SIZE / CHUNK_GRID;
-const LOD_SWITCH_DISTANCE = 650.0;
+const LOD0_SWITCH_DISTANCE = 320.0;
+const LOD1_SWITCH_DISTANCE = 680.0;
 const SKIRT_DEPTH = -4.0;
 
 interface TerrainChunkEntry {
   readonly mesh: THREE.Mesh;
   readonly centerX: number;
   readonly centerZ: number;
-  lod: 0 | 1;
+  lod: 0 | 1 | 2;
 }
 
 interface TerrainUniforms extends SharedUniformsMap {
@@ -178,6 +179,7 @@ export class Terrain {
   private readonly material: THREE.ShaderMaterial;
   private lod0Geometry: THREE.BufferGeometry;
   private lod1Geometry: THREE.BufferGeometry;
+  private lod2Geometry: THREE.BufferGeometry;
   private readonly chunks: TerrainChunkEntry[] = [];
   private disposed = false;
 
@@ -219,8 +221,10 @@ export class Terrain {
 
     const lod0Segs = Math.max(8, Math.floor(preset.terrainSegments / CHUNK_GRID));
     const lod1Segs = Math.max(4, Math.floor(lod0Segs / 2));
+    const lod2Segs = Math.max(4, Math.floor(lod1Segs / 2));
     this.lod0Geometry = buildChunkGeometry(lod0Segs);
     this.lod1Geometry = buildChunkGeometry(lod1Segs);
+    this.lod2Geometry = buildChunkGeometry(lod2Segs);
 
     this.group = new THREE.Group();
     this.group.name = 'LumynsTerrain';
@@ -263,17 +267,23 @@ export class Terrain {
     if (this.disposed) return;
     const camX = cameraPosition.x;
     const camZ = cameraPosition.z;
-    const switchSq = LOD_SWITCH_DISTANCE * LOD_SWITCH_DISTANCE;
+    const lod0Sq = LOD0_SWITCH_DISTANCE * LOD0_SWITCH_DISTANCE;
+    const lod1Sq = LOD1_SWITCH_DISTANCE * LOD1_SWITCH_DISTANCE;
 
     for (let i = 0; i < this.chunks.length; i++) {
       const chunk = this.chunks[i];
       const dx = camX - chunk.centerX;
       const dz = camZ - chunk.centerZ;
       const distSq = dx * dx + dz * dz;
-      const nextLod: 0 | 1 = distSq < switchSq ? 0 : 1;
+      const nextLod: 0 | 1 | 2 = distSq < lod0Sq ? 0 : distSq < lod1Sq ? 1 : 2;
       if (chunk.lod !== nextLod) {
         chunk.lod = nextLod;
-        chunk.mesh.geometry = nextLod === 0 ? this.lod0Geometry : this.lod1Geometry;
+        chunk.mesh.geometry =
+          nextLod === 0
+            ? this.lod0Geometry
+            : nextLod === 1
+              ? this.lod1Geometry
+              : this.lod2Geometry;
       }
     }
   }
@@ -282,19 +292,28 @@ export class Terrain {
     if (this.disposed) return;
     const lod0Segs = Math.max(8, Math.floor(preset.terrainSegments / CHUNK_GRID));
     const lod1Segs = Math.max(4, Math.floor(lod0Segs / 2));
+    const lod2Segs = Math.max(4, Math.floor(lod1Segs / 2));
 
     const prevLod0 = this.lod0Geometry;
     const prevLod1 = this.lod1Geometry;
+    const prevLod2 = this.lod2Geometry;
     this.lod0Geometry = buildChunkGeometry(lod0Segs);
     this.lod1Geometry = buildChunkGeometry(lod1Segs);
+    this.lod2Geometry = buildChunkGeometry(lod2Segs);
 
     for (let i = 0; i < this.chunks.length; i++) {
       const chunk = this.chunks[i];
-      chunk.mesh.geometry = chunk.lod === 0 ? this.lod0Geometry : this.lod1Geometry;
+      chunk.mesh.geometry =
+        chunk.lod === 0
+          ? this.lod0Geometry
+          : chunk.lod === 1
+            ? this.lod1Geometry
+            : this.lod2Geometry;
     }
 
     prevLod0.dispose();
     prevLod1.dispose();
+    prevLod2.dispose();
   }
 
   public dispose(): void {
@@ -309,6 +328,7 @@ export class Terrain {
 
     this.lod0Geometry.dispose();
     this.lod1Geometry.dispose();
+    this.lod2Geometry.dispose();
     this.material.dispose();
 
     this.heightTex.dispose();

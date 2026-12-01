@@ -13,17 +13,22 @@ varying vec3 vLocalPos;
 varying vec4 vColossalData;
 varying vec2 vUv;
 
+float fbm2DPainterly(vec2 p) {
+  mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+  float a = noise2D(p);
+  float b = noise2D(rot * p * 2.03 + vec2(17.13, 31.71));
+  return a * 0.68 + b * 0.32;
+}
+
 float triplanarFbm(vec3 p, vec3 n) {
   vec3 w = abs(n);
-  w = safePow(w.x, 2.0) * vec3(1.0, 0.0, 0.0)
-    + safePow(w.y, 2.0) * vec3(0.0, 1.0, 0.0)
-    + safePow(w.z, 2.0) * vec3(0.0, 0.0, 1.0);
+  w = w * w;
   float wSum = max(w.x + w.y + w.z, 1e-4);
   w /= wSum;
-  float xy = fbm2D(p.xy);
-  float yz = fbm2D(p.yz);
-  float xz = fbm2D(p.xz);
-  float res = xy * w.z + yz * w.x + xz * w.y;
+  float res = 0.0;
+  if (w.z > 0.03) res += fbm2DPainterly(p.xy) * w.z;
+  if (w.x > 0.03) res += fbm2DPainterly(p.yz) * w.x;
+  if (w.y > 0.03) res += fbm2DPainterly(p.xz) * w.y;
   return res;
 }
 
@@ -53,33 +58,74 @@ float evalSkyRayWingBio(vec2 uvCoord, vec3 N, float vertexBio) {
 }
 
 vec3 evalTurtleAlbedo(vec3 localPos, vec3 N, float matZone, float waveCoord) {
-  vec3 colRockSlate = srgbToLinear(vec3(0.3059, 0.3333, 0.3686));   // #4E555E
-  vec3 colRockOchre = srgbToLinear(vec3(0.4196, 0.3765, 0.3294));   // #6B6054
-  vec3 colMossDeep = srgbToLinear(vec3(0.2235, 0.3294, 0.1961));    // #395432
-  vec3 colMeadowOlive = srgbToLinear(vec3(0.3686, 0.4706, 0.2588)); // #5E7842
-  vec3 colGoldenTip = srgbToLinear(vec3(0.6118, 0.6588, 0.3451));   // #9CA858
-  vec3 colHideEarth = srgbToLinear(vec3(0.2824, 0.2667, 0.2392));   // #48443D
+  vec3 colSlateCerulean = srgbToLinear(vec3(0.2471, 0.3373, 0.4314)); // #3F566E cool Kappa cliff slate
+  vec3 colBasaltDeep = srgbToLinear(vec3(0.1765, 0.2431, 0.3333));    // #2D3E55 deep blue-grey crevice stone
+  vec3 colStrataOchre = srgbToLinear(vec3(0.5451, 0.4824, 0.3608));   // #8B7B5C warm sunlit sandstone ledge
+  vec3 colMossDeep = srgbToLinear(vec3(0.1686, 0.3137, 0.1882));      // #2B5030 rich viridian-emerald moss
+  vec3 colMeadowOlive = srgbToLinear(vec3(0.3647, 0.5020, 0.2275));   // #5D803A sunlit meadow olive
+  vec3 colGoldenTip = srgbToLinear(vec3(0.6588, 0.7451, 0.3059));     // #A8BE4E luminous golden-chartreuse
+  vec3 colScuteArmor = srgbToLinear(vec3(0.2353, 0.3176, 0.3137));    // #3C5150 weathered chelonian scute
+  vec3 colScuteMoss = srgbToLinear(vec3(0.3255, 0.4392, 0.2784));     // #537047 mossy dorsal neck/limb plate
+  vec3 colThroatSlate = srgbToLinear(vec3(0.1843, 0.2275, 0.2863));   // #2F3A49 shaded throat/ventral hide
+  vec3 colBarkUmber = srgbToLinear(vec3(0.3451, 0.2824, 0.2118));     // #584836 gnarled carapace bark
+  vec3 colBarkRidge = srgbToLinear(vec3(0.4627, 0.4157, 0.3412));     // #766A57 weathered bark ridge
+  vec3 colFlowerCobalt = srgbToLinear(vec3(0.2392, 0.3373, 0.7216));  // #3D56B8 Kappa cobalt wildflower
+  vec3 colFlowerGold = srgbToLinear(vec3(0.8784, 0.6784, 0.3137));    // #E0AD50 warm golden blossom
 
-  float strata = fbm2D(vec2((localPos.x + localPos.z) * 0.14, localPos.y * 0.42));
-  float micro = triplanarFbm(localPos * 0.32, N);
-  vec3 shellRock = mix(colRockSlate * 0.85, colRockOchre, smoothstep(0.28, 0.72, strata));
-  shellRock = mix(shellRock, colHideEarth, (1.0 - smoothstep(0.15, 0.70, micro)) * 0.35);
+  float strata = fbm2DPainterly(vec2((localPos.x + localPos.z) * 0.11, localPos.y * 0.38));
+  float brush = triplanarFbm(localPos * 0.24, N);
 
-  float mossNoise = fbm2D(localPos.xz * 0.18 + vec2(4.2, 9.7));
-  float mossUp = smoothstep(0.30, 0.76, N.y + (mossNoise - 0.5) * 0.42);
-  vec3 mossCol = mix(colMossDeep, colMeadowOlive, smoothstep(0.28, 0.78, micro));
-  vec3 rockMossBlend = mix(shellRock, mossCol, mossUp * 0.75);
-
-  vec3 canopyCol = mix(colMossDeep, mix(colMeadowOlive, colGoldenTip, 0.45), smoothstep(0.20, 0.82, micro + waveCoord * 0.25));
-  vec3 eyeAmber = srgbToLinear(vec3(0.72, 0.56, 0.34));
-
-  vec3 res = rockMossBlend;
-  if (matZone > 0.75 && matZone < 1.5) {
-    res = mix(mossCol, canopyCol, smoothstep(0.0, 0.55, waveCoord));
-  } else if (matZone >= 2.5) {
-    res = eyeAmber;
+  if (matZone >= 2.5) {
+    return srgbToLinear(vec3(0.80, 0.60, 0.30));
   }
-  return res;
+
+  if (matZone > 1.18 && matZone < 1.65) {
+    // Botanical wildflower tufts crowning carapace meadow ledges (turtle_t388s / turtle_t400s)
+    float blossomMix = smoothstep(1.22, 1.48, matZone);
+    vec3 petalCol = mix(colFlowerCobalt, colFlowerGold, blossomMix);
+    return mix(colMeadowOlive, petalCol, smoothstep(0.18, 0.72, waveCoord + (brush - 0.5) * 0.35));
+  }
+
+  if (matZone > 0.75 && matZone <= 1.18) {
+    // Living island canopy crowns, cliff ferns, meadow tufts & hanging rim vines
+    vec3 shadowCrown = mix(colBasaltDeep * 0.65, colMossDeep, 0.72);
+    vec3 midCrown = mix(colMossDeep, colMeadowOlive, smoothstep(0.22, 0.74, brush));
+    vec3 litCrown = mix(colMeadowOlive, colGoldenTip, 0.55 + 0.35 * waveCoord);
+    float tuft = saturate(waveCoord * 0.68 + brush * 0.42);
+    return mix(shadowCrown, mix(midCrown, litCrown, smoothstep(0.32, 0.86, tuft)), smoothstep(0.08, 0.62, tuft));
+  }
+
+  if (matZone > 0.45 && matZone <= 0.75) {
+    // Gnarled primordial tree trunks anchored on carapace terraces
+    float barkGrain = fbm2DPainterly(vec2((localPos.x - localPos.z) * 1.45, localPos.y * 0.55));
+    vec3 bark = mix(colBarkUmber, colBarkRidge, smoothstep(0.30, 0.74, barkGrain));
+    float mossCreep = smoothstep(0.28, 0.72, N.y + (brush - 0.5) * 0.45);
+    return mix(bark, colMossDeep, mossCreep * 0.58);
+  }
+
+  if (matZone > 0.15 && matZone <= 0.45) {
+    // Elongated plated neck, ancient chelonian head & weighty pillar limbs (turtle_t400s / turtle_t432s)
+    float plateBand = abs(sin(localPos.z * 0.52 + (brush - 0.5) * 1.35));
+    float plateFace = smoothstep(0.22, 0.68, plateBand);
+    float dorsalMask = smoothstep(-0.18, 0.42, N.y + (brush - 0.5) * 0.28);
+    vec3 dorsalPlate = mix(colScuteArmor, colScuteMoss, smoothstep(0.32, 0.76, brush) * plateFace);
+    dorsalPlate = mix(dorsalPlate, colSlateCerulean * 1.08, (1.0 - plateFace) * 0.36);
+    vec3 mossFleck = mix(colMossDeep, colMeadowOlive, 0.45);
+    dorsalPlate = mix(dorsalPlate, mossFleck, smoothstep(0.50, 0.84, strata * 0.6 + brush * 0.4) * dorsalMask * 0.62);
+    return mix(colThroatSlate, dorsalPlate, dorsalMask);
+  }
+
+  // Terraced island carapace rock facets + lush mossy upper plateaus (turtle_t388s / turtle_t400s)
+  float strataStep = smoothstep(0.40, 0.58, strata);
+  float facetStep = smoothstep(0.36, 0.62, brush);
+  vec3 cliffStone = mix(colBasaltDeep, colSlateCerulean * 1.10, facetStep);
+  cliffStone = mix(cliffStone, colStrataOchre, strataStep * smoothstep(0.02, 0.52, N.y) * 0.44);
+
+  float mossNoise = fbm2DPainterly(localPos.xz * 0.14 + vec2(4.2, 9.7));
+  float mossUp = smoothstep(0.32, 0.62, N.y + (mossNoise - 0.48) * 0.36);
+  vec3 mossPatch = mix(colMossDeep, colMeadowOlive, smoothstep(0.30, 0.72, brush));
+  mossPatch = mix(mossPatch, colGoldenTip * 0.92, smoothstep(0.62, 0.88, mossNoise * 0.55 + brush * 0.45) * 0.46);
+  return mix(cliffStone, mossPatch, mossUp * 0.90);
 }
 
 vec3 evalSkyRayAlbedo(vec3 localPos, vec3 N, float matZone, vec2 uvCoord, float bioMask) {
@@ -184,18 +230,18 @@ void main() {
     albedo = evalLeviathanAlbedo(vLocalPos, N, matZone, rawBioMask);
   }
 
-  // Subtle surface micro-normal relief anchored in rest object-local coordinates
-  float microA = noise3D(vLocalPos * 0.75);
-  float microB = noise3D(vLocalPos * 0.75 + vec3(7.3, 3.1, 11.7));
-  float reliefScale = uSpecies < 0.5 ? 0.18 : 0.09;
+  // Painterly brushstroke relief anchored in rest object-local coordinates
+  float microA = noise2D(vLocalPos.xz * 0.55 + vec2(vLocalPos.y * 0.35));
+  float microB = noise2D(vLocalPos.zy * 0.55 + vec2(7.3, 11.7));
+  float reliefScale = uSpecies < 0.5 ? 0.16 : 0.08;
   vec3 perturbedN = N + vec3(microA - 0.5, 0.0, microB - 0.5) * reliefScale;
   float pLen = length(perturbedN);
   N = pLen > 1e-4 ? perturbedN / pLen : N;
 
-  // Kappa warm-sun / cool-violet-shadow lighting
-  vec3 colKappaViolet = srgbToLinear(vec3(0.1686, 0.1765, 0.3294));   // #2B2D54
-  vec3 colKappaIndigo = srgbToLinear(vec3(0.2000, 0.2706, 0.4588));   // #334575
-  vec3 colKappaTwilight = srgbToLinear(vec3(0.3608, 0.3216, 0.5255)); // #5C5286
+  // Kappa warm-sun / cool-violet-shadow gouache lighting
+  vec3 colKappaViolet = srgbToLinear(vec3(0.1608, 0.1765, 0.3608));   // #292D5C
+  vec3 colKappaIndigo = srgbToLinear(vec3(0.1843, 0.2784, 0.4980));   // #2F477F
+  vec3 colKappaTwilight = srgbToLinear(vec3(0.3569, 0.3294, 0.5569)); // #5B548E
   vec3 colMoonSilver = srgbToLinear(vec3(0.7843, 0.8627, 0.9490));    // #C8DCF2
 
   float sunVis = smoothstep(-0.08, 0.02, uSunDir.y);
@@ -203,34 +249,48 @@ void main() {
   float lowSun = 1.0 - smoothstep(0.05, 0.45, uSunDir.y);
 
   float ndl = dot(N, uSunDir);
-  float sunWrap = saturate((ndl + 0.36) / 1.36);
-  vec3 directSun = uSunColor * min(uSunIntensity, 2.35) * sunWrap * sunVis * 0.76;
+  float rawSunWrap = saturate((ndl + 0.34) / 1.34);
+  float gouacheSun = mix(
+    smoothstep(0.18, 0.44, rawSunWrap) * 0.50 + smoothstep(0.48, 0.78, rawSunWrap) * 0.50,
+    rawSunWrap,
+    0.38
+  );
 
-  // Backlit subsurface scattering on translucent wing/fin membranes & carapace foliage
+  float isCarapaceFoliage = step(uSpecies, 0.5) * smoothstep(0.75, 1.05, matZone) * (1.0 - smoothstep(1.55, 1.75, matZone));
+  float sunLuma = max(luma(uSunColor), 1e-4);
+  vec3 sunGoldenFlora = vec3(sunLuma) * vec3(1.02, 1.14, 0.56);
+  vec3 balancedSun = mix(uSunColor, sunGoldenFlora, lowSun * 0.38 * isCarapaceFoliage);
+  vec3 directSun = balancedSun * min(uSunIntensity, 2.40) * gouacheSun * sunVis * 0.82;
+
+  // Backlit subsurface scattering & crisp Kappa painterly silhouette rim light
   float isMembrane = smoothstep(1.35, 1.85, matZone) * (1.0 - smoothstep(2.35, 2.85, matZone));
-  float isCarapaceFoliage = step(uSpecies, 0.5) * smoothstep(0.75, 1.05, matZone) * (1.0 - smoothstep(1.35, 1.65, matZone));
-  float sssWeight = isMembrane * 0.44 + isCarapaceFoliage * 0.26;
+  float sssWeight = isMembrane * 0.44 + isCarapaceFoliage * 0.34;
   float backScatter = safePow(saturate(dot(-V, uSunDir)), 2.5);
-  float fresnelRim = safePow(1.0 - saturate(dot(N, V)), 2.6) * 0.38;
-  vec3 sssGlow = uSunColor * min(uSunIntensity, 2.0) * (backScatter + fresnelRim * sunWrap) * sunVis * sssWeight;
+  float grazing = 1.0 - saturate(dot(N, V));
+  float fresnelRim = safePow(grazing, 2.6) * 0.40;
+  vec3 sssGlow = balancedSun * min(uSunIntensity, 2.05) * (backScatter + fresnelRim * gouacheSun) * sunVis * sssWeight;
+
+  // Subtle Kappa illustration rim highlight separating monumental silhouettes against mist
+  float kappaRimMask = smoothstep(0.56, 0.90, grazing) * (0.35 + 0.65 * gouacheSun) * sunVis;
+  vec3 kappaRimColor = mix(uAmbientSkyColor * 1.15, balancedSun * 0.85, gouacheSun) * kappaRimMask * 0.24;
 
   // Nocturnal moonlight key & rim so silhouettes remain readable at night
   float moonWrap = saturate((dot(N, uMoonDir) + 0.22) / 1.22);
   float moonVis = smoothstep(-0.05, 0.25, uMoonDir.y) * (1.0 - sunVis * 0.85);
-  float moonRim = safePow(1.0 - saturate(dot(N, V)), 3.0) * 0.22;
+  float moonRim = safePow(grazing, 3.0) * 0.24;
   vec3 directMoon = colMoonSilver * (moonWrap * 0.22 + moonRim) * moonVis;
 
-  // Cool blue-violet shadow floor
-  float shadowSide = 1.0 - sunWrap * sunVis;
-  vec3 coolShadowBase = mix(uShadowTintColor, colKappaIndigo, 0.46 * sunVis);
-  coolShadowBase = mix(coolShadowBase, colKappaViolet, 0.34);
-  coolShadowBase = mix(coolShadowBase, colKappaTwilight, smoothstep(20.0, 180.0, vWorldPos.y) * 0.42);
+  // Clean cool cerulean/indigo/violet shadow floor (never muddy grey-brown)
+  float shadowSide = 1.0 - gouacheSun * sunVis;
+  vec3 coolShadowBase = mix(uShadowTintColor, colKappaIndigo, 0.52 * sunVis);
+  coolShadowBase = mix(coolShadowBase, colKappaViolet, 0.36);
+  coolShadowBase = mix(coolShadowBase, colKappaTwilight, smoothstep(20.0, 180.0, vWorldPos.y) * 0.44);
 
-  vec3 shadowAlbedo = mix(albedo, albedo * vec3(0.84, 0.96, 1.32), shadowSide * 0.40 * (1.0 - nightFactor));
-  vec3 skyFill = uAmbientSkyColor * (0.64 + 0.36 * N.y) * mix(0.54, 0.70, sunVis);
-  vec3 shadowFill = coolShadowBase * mix(0.80, 1.02, sunVis) + uAmbientSkyColor * (0.16 * sunVis);
-  vec3 ambientLight = mix(skyFill, shadowFill, shadowSide * 0.62);
-  ambientLight += uAmbientSkyColor * (0.14 * lowSun * sunVis) + coolShadowBase * (0.20 * nightFactor);
+  vec3 shadowAlbedo = mix(albedo, albedo * vec3(0.76, 0.94, 1.38), shadowSide * 0.48 * (1.0 - nightFactor));
+  vec3 skyFill = uAmbientSkyColor * (0.64 + 0.36 * N.y) * mix(0.56, 0.72, sunVis);
+  vec3 shadowFill = coolShadowBase * mix(0.84, 1.08, sunVis) + uAmbientSkyColor * (0.18 * sunVis);
+  vec3 ambientLight = mix(skyFill, shadowFill, shadowSide * 0.68);
+  ambientLight += uAmbientSkyColor * (0.14 * lowSun * sunVis) + coolShadowBase * (0.22 * nightFactor);
 
   // Subtle wet specular sheen on DeepLeviathan near/above water
   vec3 wetSpec = vec3(0.0);
@@ -245,6 +305,7 @@ void main() {
 
   vec3 litColor = shadowAlbedo * (directSun * mix(0.76, 1.0, ao) + directMoon * ao + ambientLight * ao)
     + albedo * sssGlow * ao
+    + kappaRimColor * ao
     + wetSpec;
 
   // Strict daytime luma guard <= 0.94 BEFORE adding nocturnal uBioluminescence
@@ -254,59 +315,58 @@ void main() {
   }
 
   // Nocturnal per-fragment uBioluminescence (#49E6D4 cyan / #F2A649 amber HDR markings)
-  vec3 colBioCyan = srgbToLinear(vec3(0.2863, 0.9020, 0.8314));   // #49E6D4
-  vec3 colBioTurq = srgbToLinear(vec3(0.1804, 0.7216, 0.6745));   // #2EB8AC
-  vec3 colBioAmber = srgbToLinear(vec3(0.9490, 0.6510, 0.2863));  // #F2A649
-
-  float effectiveBio = rawBioMask;
-  float amberShift = 0.0;
-
-  if (uSpecies < 0.5) {
-    // IslandTurtle: fine delicate mossy/lichen bioluminescent speckles + warm amber eyes
-    float lichenMacro = triplanarFbm(vLocalPos * 0.24, N);
-    float lichenPatch = smoothstep(0.52, 0.80, lichenMacro);
-    float lichenFleck = smoothstep(0.68, 0.88, noise3D(vLocalPos * 1.55));
-    float treeFleck = step(0.75, matZone) * step(matZone, 1.5)
-      * smoothstep(0.62, 0.90, noise3D(vLocalPos * 1.25));
-    float carapaceBio = rawBioMask * (lichenPatch * 0.14 + lichenFleck * 0.36) + treeFleck * 0.22;
-    effectiveBio = mix(carapaceBio, rawBioMask, step(2.5, matZone));
-    amberShift = step(2.5, matZone);
-  } else if (uSpecies < 1.5) {
-    // SkyRay: smooth fragment-evaluated branching ventral veins & filament tips
-    effectiveBio = skyRayBio;
-  } else if (uSpecies < 2.5) {
-    // TallStrider: delicate longitudinal upper-neck/dorsal flecks + plume tips + eyes
-    float longFleck = smoothstep(0.64, 0.85, noise3D(vec3(vLocalPos.x * 1.6, vLocalPos.y * 0.26, vLocalPos.z * 1.2)));
-    float fineStreak = 1.0 - smoothstep(0.04, 0.16, abs(fbm2D(vec2(vLocalPos.y * 0.22, vLocalPos.x * 1.3)) - 0.5));
-    float dorsalFacing = smoothstep(-0.15, 0.55, N.y + abs(N.z) * 0.25);
-    float neckFlecks = rawBioMask * (longFleck * 0.48 + fineStreak * 0.28) * dorsalFacing;
-    float plumeAndEye = rawBioMask * smoothstep(1.5, 2.5, matZone);
-    effectiveBio = max(neckFlecks, plumeAndEye);
-  } else {
-    // DeepLeviathan: delicate lateral spots/ribbons, thin dorsal ridge rim, warm flank sensory dots
-    if (matZone < 0.75) {
-      float latBand = 1.0 - smoothstep(0.08, 0.48, abs(N.y));
-      float latDots = smoothstep(0.67, 0.84, noise3D(vec3(vLocalPos.x * 0.62, vLocalPos.y * 0.95, vLocalPos.z * 0.44))) * latBand;
-      float ribbonNoise = fbm2D(vec2(vLocalPos.z * 0.15, vLocalPos.y * 0.62));
-      float latRibbon = (1.0 - smoothstep(0.03, 0.12, abs(ribbonNoise - 0.5))) * latBand * 0.52;
-      float sensoryDots = smoothstep(0.75, 0.90, noise3D(vLocalPos * 0.90 + vec3(3.1, 1.4, 7.2))) * latBand;
-      effectiveBio = rawBioMask * max(max(latDots * 0.72, latRibbon), sensoryDots * 0.82);
-      amberShift = smoothstep(0.25, 0.75, sensoryDots);
-    } else if (matZone < 2.5) {
-      float crestRim = smoothstep(0.86, 0.99, rawBioMask) * 0.72;
-      float finVeins = (1.0 - smoothstep(0.025, 0.11, abs(fbm2D(vLocalPos.zy * 0.36) - 0.5))) * rawBioMask * 0.14;
-      effectiveBio = max(crestRim, finVeins);
-    } else {
-      effectiveBio = rawBioMask;
-    }
-  }
-
   float bioAct = smoothstep(0.16, 0.85, uBioluminescence);
-  float bioPulse = 0.82 + 0.18 * sin(uTime * 0.72 + vLocalPos.z * 0.11 + vLocalPos.x * 0.08);
-  vec3 cyanMix = mix(colBioTurq, colBioCyan, saturate(0.35 + 0.65 * effectiveBio));
-  vec3 bioTint = mix(cyanMix, colBioAmber, saturate(uGlowHueMix * 0.65 + amberShift));
-  float hdrBoost = mix(0.90, 1.55, effectiveBio) * mix(0.78, 1.05, saturate(dot(N, vec3(0.0, 1.0, 0.0)) * 0.5 + 0.5));
-  litColor += bioTint * effectiveBio * bioAct * bioPulse * hdrBoost;
+  if (bioAct > 0.001) {
+    vec3 colBioCyan = srgbToLinear(vec3(0.2863, 0.9020, 0.8314));   // #49E6D4
+    vec3 colBioTurq = srgbToLinear(vec3(0.1804, 0.7216, 0.6745));   // #2EB8AC
+    vec3 colBioAmber = srgbToLinear(vec3(0.9490, 0.6510, 0.2863));  // #F2A649
+
+    float effectiveBio = rawBioMask;
+    float amberShift = 0.0;
+
+    if (uSpecies < 0.5) {
+      // IslandTurtle: fine delicate mossy/lichen bioluminescent speckles, wildflower glow + warm amber eyes
+      float lichenMacro = triplanarFbm(vLocalPos * 0.24, N);
+      float lichenPatch = smoothstep(0.52, 0.80, lichenMacro);
+      float lichenFleck = smoothstep(0.68, 0.88, noise3D(vLocalPos * 1.55));
+      float treeFleck = step(0.75, matZone) * step(matZone, 1.65)
+        * smoothstep(0.60, 0.88, noise3D(vLocalPos * 1.25));
+      float carapaceBio = rawBioMask * (lichenPatch * 0.14 + lichenFleck * 0.36) + treeFleck * 0.26;
+      effectiveBio = mix(carapaceBio, rawBioMask, step(2.5, matZone));
+      amberShift = max(step(2.5, matZone), step(1.36, matZone) * step(matZone, 1.65) * 0.75);
+    } else if (uSpecies < 1.5) {
+      effectiveBio = skyRayBio;
+    } else if (uSpecies < 2.5) {
+      float longFleck = smoothstep(0.64, 0.85, noise3D(vec3(vLocalPos.x * 1.6, vLocalPos.y * 0.26, vLocalPos.z * 1.2)));
+      float fineStreak = 1.0 - smoothstep(0.04, 0.16, abs(fbm2DPainterly(vec2(vLocalPos.y * 0.22, vLocalPos.x * 1.3)) - 0.5));
+      float dorsalFacing = smoothstep(-0.15, 0.55, N.y + abs(N.z) * 0.25);
+      float neckFlecks = rawBioMask * (longFleck * 0.48 + fineStreak * 0.28) * dorsalFacing;
+      float plumeAndEye = rawBioMask * smoothstep(1.5, 2.5, matZone);
+      effectiveBio = max(neckFlecks, plumeAndEye);
+    } else {
+      if (matZone < 0.75) {
+        float latBand = 1.0 - smoothstep(0.08, 0.48, abs(N.y));
+        float latDots = smoothstep(0.67, 0.84, noise3D(vec3(vLocalPos.x * 0.62, vLocalPos.y * 0.95, vLocalPos.z * 0.44))) * latBand;
+        float ribbonNoise = fbm2DPainterly(vec2(vLocalPos.z * 0.15, vLocalPos.y * 0.62));
+        float latRibbon = (1.0 - smoothstep(0.03, 0.12, abs(ribbonNoise - 0.5))) * latBand * 0.52;
+        float sensoryDots = smoothstep(0.75, 0.90, noise3D(vLocalPos * 0.90 + vec3(3.1, 1.4, 7.2))) * latBand;
+        effectiveBio = rawBioMask * max(max(latDots * 0.72, latRibbon), sensoryDots * 0.82);
+        amberShift = smoothstep(0.25, 0.75, sensoryDots);
+      } else if (matZone < 2.5) {
+        float crestRim = smoothstep(0.86, 0.99, rawBioMask) * 0.72;
+        float finVeins = (1.0 - smoothstep(0.025, 0.11, abs(fbm2DPainterly(vLocalPos.zy * 0.36) - 0.5))) * rawBioMask * 0.14;
+        effectiveBio = max(crestRim, finVeins);
+      } else {
+        effectiveBio = rawBioMask;
+      }
+    }
+
+    float bioPulse = 0.82 + 0.18 * sin(uTime * 0.72 + vLocalPos.z * 0.11 + vLocalPos.x * 0.08);
+    vec3 cyanMix = mix(colBioTurq, colBioCyan, saturate(0.35 + 0.65 * effectiveBio));
+    vec3 bioTint = mix(cyanMix, colBioAmber, saturate(uGlowHueMix * 0.65 + amberShift));
+    float hdrBoost = mix(0.90, 1.55, effectiveBio) * mix(0.78, 1.05, saturate(dot(N, vec3(0.0, 1.0, 0.0)) * 0.5 + 0.5));
+    litColor += bioTint * effectiveBio * bioAct * bioPulse * hdrBoost;
+  }
 
   vec3 fogged = applyAtmosphericFog(litColor, vWorldPos, cameraPosition);
 

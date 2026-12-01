@@ -130,6 +130,7 @@ export class Engine {
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(65, width / height, 0.2, 4500);
+    this.camera.layers.enable(1);
     this.camera.position.set(0, PLAYER_EYE_HEIGHT, 0);
 
     const drawingSize = new THREE.Vector2();
@@ -180,19 +181,19 @@ export class Engine {
     });
     const renderPass = new RenderPass(this.scene, this.camera);
     this.godRaysEffect = new VolumetricGodRaysEffect(
-      this.qualityPreset.name === 'Ultra' ? 28 : 16
+      this.qualityPreset.name === 'Ultra' ? 16 : 10
     );
     this.bloomEffect = new BloomEffect({
       mipmapBlur: true,
       luminanceThreshold: 1.08,
-      luminanceSmoothing: 0.22,
-      intensity: 0.38
+      luminanceSmoothing: 0.24,
+      intensity: 0.40
     });
     this.painterlyGradingEffect = new PainterlyGradingEffect();
     this.toneMappingEffect = new ToneMappingEffect({
       mode: ToneMappingMode.AGX
     });
-    this.smaaEffect = new SMAAEffect({ preset: SMAAPreset.HIGH });
+    this.smaaEffect = new SMAAEffect({ preset: SMAAPreset.MEDIUM });
 
     const gradingPass = new EffectPass(
       this.camera,
@@ -244,7 +245,7 @@ export class Engine {
     this.foliage?.setQualityPreset(this.qualityPreset);
     this.foliage?.update(this.camera.position, true);
     this.speculativeFlora?.setQualityPreset(this.qualityPreset);
-    this.godRaysEffect.setNumSteps(this.qualityPreset.name === 'Ultra' ? 28 : 16);
+    this.godRaysEffect.setNumSteps(this.qualityPreset.name === 'Ultra' ? 16 : 10);
   }
 
   public isTitleActive(): boolean {

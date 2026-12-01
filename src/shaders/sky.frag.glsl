@@ -62,10 +62,14 @@ void main() {
   upperSkyColor *= mix(0.90, 1.08, saturate(rayleighPhase * 0.35 + 0.40));
 
   vec3 horizonBase = computeFogScatterColor(normalize(vec3(viewDir.x, 1e-4, viewDir.z)));
-  vec3 skyColor = mix(horizonBase, upperSkyColor, smoothstep(0.04, 0.56, elev));
+  // Painterly lavender-periwinkle mid-sky transition observed in Kappa frames (turtle_t388s)
+  float lowSunLavender = smoothstep(-0.18, 0.04, uSunDir.y) * (1.0 - smoothstep(0.16, 0.46, uSunDir.y));
+  vec3 kappaLavenderMid = srgbToLinear(vec3(0.5608, 0.5020, 0.7255)); // #8F80B9 soft painterly mauve-periwinkle
+  vec3 midDomeTarget = mix(upperSkyColor, mix(upperSkyColor, kappaLavenderMid, 0.42), lowSunLavender * (1.0 - smoothstep(0.10, 0.44, elev)));
+  vec3 skyColor = mix(horizonBase, midDomeTarget, smoothstep(0.035, 0.54, elev));
 
-  // Amber-to-violet twilight transition band along horizon
-  float twilightWeight = smoothstep(-0.22, -0.02, uSunDir.y) * (1.0 - smoothstep(0.12, 0.42, uSunDir.y));
+  // Luminous rose-apricot-to-violet twilight transition band along horizon
+  float twilightWeight = smoothstep(-0.22, -0.02, uSunDir.y) * (1.0 - smoothstep(0.14, 0.45, uSunDir.y));
   if (twilightWeight > 1e-4) {
     float viewXZLen = length(viewDir.xz);
     vec2 viewDirH = viewXZLen > 1e-4 ? viewDir.xz / viewXZLen : vec2(0.0, 1.0);
@@ -73,12 +77,12 @@ void main() {
     vec2 sunDirH = sunXZLen > 1e-4 ? uSunDir.xz / sunXZLen : vec2(1.0, 0.0);
     float sunAzimuth = saturate(0.5 + 0.5 * dot(viewDirH, sunDirH));
 
-    vec3 twilightAmber = mix(srgbToLinear(vec3(0.8314, 0.4353, 0.3529)), uSunColor, 0.55); // #D46F5A / uSunColor
-    vec3 twilightViolet = srgbToLinear(vec3(0.3608, 0.3216, 0.5255)); // #5C5286 KAPPA_SHADOW_TWILIGHT
-    vec3 twilightBand = mix(twilightViolet, twilightAmber, smoothstep(0.18, 0.88, sunAzimuth));
+    vec3 twilightApricot = mix(srgbToLinear(vec3(0.9176, 0.5882, 0.4863)), uSunColor, 0.52); // #EA967C luminous peach-rose
+    vec3 twilightViolet = srgbToLinear(vec3(0.3882, 0.3569, 0.5961)); // #635B98 Kappa twilight lavender-violet
+    vec3 twilightBand = mix(twilightViolet, twilightApricot, smoothstep(0.15, 0.88, sunAzimuth));
 
-    float bandMask = exp(-elev * 5.2) * smoothstep(-0.01, 0.06, viewDir.y) * twilightWeight;
-    skyColor = mix(skyColor, max(skyColor, twilightBand * 0.95), bandMask * 0.62);
+    float bandMask = exp(-elev * 4.6) * smoothstep(-0.01, 0.06, viewDir.y) * twilightWeight;
+    skyColor = mix(skyColor, max(skyColor, twilightBand * 0.98), bandMask * 0.68);
   }
 
   // Mie scattering (g = 0.80 tight solar aureole + g = 0.42 wide glow)

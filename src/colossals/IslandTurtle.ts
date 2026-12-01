@@ -27,35 +27,69 @@ interface TurtleLeg {
   initialized: boolean;
 }
 
-const TURTLE_UPPER_LEN = 9.8;
-const TURTLE_LOWER_LEN = 9.0;
-const TURTLE_BELLY_CLEARANCE = 10.2;
-const TURTLE_STRIDE_PERIOD = 14.0;
-const TURTLE_STRIDE_LEN = 14.0;
-const TURTLE_SPEED = 1.75;
+const CARAPACE_RX = 35.0;
+const CARAPACE_RZ = 46.0;
+
+const TURTLE_UPPER_LEN = 13.5;
+const TURTLE_LOWER_LEN = 12.6;
+const TURTLE_BELLY_CLEARANCE = 16.6;
+const TURTLE_STRIDE_PERIOD = 15.0;
+const TURTLE_STRIDE_LEN = 15.5;
+const TURTLE_SPEED = 1.72;
+
+const NECK_NODE_COUNT = 8;
+const NECK_SEG_LEN = 9.0;
 
 function evalCarapaceHeight(lx: number, lz: number): number {
-  const rx = lx / 34.0;
-  const rz = lz / 44.0;
+  const rx = lx / CARAPACE_RX;
+  const rz = lz / CARAPACE_RZ;
   const r = Math.min(1.0, Math.hypot(rx, rz));
-  const dome = 26.0 * Math.pow(Math.max(0.0, 1.0 - r * r), 0.62);
-  const terrace = dome - 1.55 * Math.sin(dome * 0.72) * smoothstepNum(0.08, 0.85, r);
-  const cragPeak =
-    10.5 *
-    Math.exp(-(((lx - 4.5) * (lx - 4.5)) / 145.0 + ((lz + 6.0) * (lz + 6.0)) / 185.0));
   const theta = Math.atan2(lz, lx);
-  const scute = 1.15 * Math.cos(theta * 10.0) * smoothstepNum(0.25, 0.88, r);
-  const rimTuck = (1.0 - smoothstepNum(0.88, 1.0, r)) * 1.0;
-  return Math.max(-0.5, (terrace + cragPeak + scute) * rimTuck + (1.0 - rimTuck) * 0.4);
+
+  // Low-slung monumental rocky island plateau rather than a bloated sphere
+  const basePlateau = 18.2 * Math.pow(Math.max(0.0, 1.0 - r * r), 0.54);
+
+  // Stepped geological terraces across mid-slopes
+  const stepWave = Math.sin(basePlateau * 0.62 + Math.cos(theta * 3.0) * 0.55);
+  const terraced = basePlateau - 1.45 * stepWave * smoothstepNum(0.10, 0.84, r);
+
+  // Asymmetric weathered mountain crag spire & secondary mossy saddle ridge
+  const mainPeak =
+    9.8 *
+    Math.exp(-(((lx - 5.5) * (lx - 5.5)) / 165.0 + ((lz + 5.0) * (lz + 5.0)) / 215.0));
+  const foreShoulder =
+    5.4 *
+    Math.exp(-(((lx + 9.0) * (lx + 9.0)) / 155.0 + ((lz - 12.5) * (lz - 12.5)) / 185.0));
+  const aftCrag =
+    4.6 *
+    Math.exp(-(((lx - 3.0) * (lx - 3.0)) / 140.0 + ((lz + 24.0) * (lz + 24.0)) / 150.0));
+
+  // Chiseled 12-plate marginal scutes around outer rim
+  const scute = 1.35 * Math.cos(theta * 12.0) * smoothstepNum(0.32, 0.92, r);
+  const rimTuck = 1.0 - smoothstepNum(0.89, 1.0, r) * 0.82;
+
+  // Upturned anterior nuchal eave flaring proudly above the elongated neck socket (turtle_t400s)
+  const foreAlign = smoothstepNum(0.52, 0.98, rz) * (1.0 - smoothstepNum(0.0, 0.56, Math.abs(rx)));
+  const nuchalFlare = foreAlign * smoothstepNum(0.70, 1.0, r) * 5.6;
+
+  // Cantilevered posterior pygal shelf
+  const aftAlign = smoothstepNum(0.55, 0.98, -rz) * (1.0 - smoothstepNum(0.0, 0.62, Math.abs(rx)));
+  const pygalFlare = aftAlign * smoothstepNum(0.74, 1.0, r) * 2.8;
+
+  return Math.max(
+    -0.4,
+    (terraced + mainPeak + foreShoulder + aftCrag + scute) * rimTuck + nuchalFlare + pygalFlare
+  );
 }
 
 export class IslandTurtle extends ColossalBase {
-  private readonly uniforms: ColossalUniforms;
+  private readonly bodyUniforms: ColossalUniforms;
+  private readonly neckUniforms: ColossalUniforms;
+  private readonly floraUniforms: ColossalUniforms;
   private readonly mistUniforms: ColossalMistUniforms;
+
   private readonly bodyPivot: THREE.Group;
-  private readonly neckBasePivot: THREE.Group;
-  private readonly neckMidPivot: THREE.Group;
-  private readonly headPivot: THREE.Group;
+  private readonly neckSocketPivot: THREE.Group;
   private readonly tailPivot: THREE.Group;
   private readonly legs: TurtleLeg[] = [];
 
@@ -68,7 +102,9 @@ export class IslandTurtle extends ColossalBase {
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpNextPos = new THREE.Vector3();
   private readonly tmpDir = new THREE.Vector3();
+  private readonly tmpHeadLocal = new THREE.Vector3();
   private readonly tmpHeadWorld = new THREE.Vector3();
+  private readonly tmpBodyWorld = new THREE.Vector3();
   private readonly tmpHipWorld = new THREE.Vector3();
   private readonly tmpFootWorld = new THREE.Vector3();
   private readonly tmpKneeWorld = new THREE.Vector3();
@@ -78,6 +114,10 @@ export class IslandTurtle extends ColossalBase {
   private readonly tmpLocalFoot = new THREE.Vector3();
   private readonly tmpParentInvQuat = new THREE.Quaternion();
   private readonly tmpRotQuat = new THREE.Quaternion();
+  private readonly tmpSpineEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly tmpSpineQuat = new THREE.Quaternion();
+  private readonly tmpSpineStep = new THREE.Vector3();
+  private readonly tmpSpineCursor = new THREE.Vector3();
   private readonly downVec = new THREE.Vector3(0, -1, 0);
 
   private currentYaw = 0;
@@ -87,32 +127,48 @@ export class IslandTurtle extends ColossalBase {
   private strideClock = 0;
 
   constructor(context: ColossalSpawnContext) {
-    super(context, 'island_turtle', 52.0);
-    this.maxGazeYaw = 0.65;
-    this.maxGazePitch = 0.25;
+    super(context, 'island_turtle', 74.0);
+    this.maxGazeYaw = 1.02;
+    this.maxGazePitch = 0.36;
     this.roamingTimeRemaining = context.debugMode
       ? 260.0
       : this.rng.range(165.0, 230.0);
 
-    const matBundle = createColossalMaterial(context.shared, {
+    // 1. Opaque body/carapace/limbs material
+    const bodyMatBundle = createColossalMaterial(context.shared, {
       speciesIndex: 0.0,
       glowHueMix: 0.35,
       side: THREE.FrontSide,
       transparent: false,
       depthWrite: true
     });
-    const material = this.trackMaterial(matBundle.material);
-    this.uniforms = matBundle.uniforms;
+    const bodyMaterial = this.trackMaterial(bodyMatBundle.material);
+    this.bodyUniforms = bodyMatBundle.uniforms;
 
-    const fernMatBundle = createColossalMaterial(context.shared, {
+    // 2. Continuous 8-node spine-skinned elongated neck + ancient head material
+    const neckMatBundle = createColossalMaterial(context.shared, {
+      speciesIndex: 0.0,
+      glowHueMix: 0.35,
+      side: THREE.FrontSide,
+      transparent: false,
+      depthWrite: true
+    });
+    neckMatBundle.uniforms.uUseSpineSkin.value = 1.0;
+    const neckMaterial = this.trackMaterial(neckMatBundle.material);
+    this.neckUniforms = neckMatBundle.uniforms;
+
+    // 3. DoubleSide flora material for cliff ferns, meadow tufts, wildflowers & hanging rim vines
+    const floraMatBundle = createColossalMaterial(context.shared, {
       speciesIndex: 0.0,
       glowHueMix: 0.35,
       side: THREE.DoubleSide,
       transparent: false,
       depthWrite: true
     });
-    const fernMaterial = this.trackMaterial(fernMatBundle.material);
+    const floraMaterial = this.trackMaterial(floraMatBundle.material);
+    this.floraUniforms = floraMatBundle.uniforms;
 
+    // 4. Atmospheric mist wisp material
     const mistBundle = createColossalMistMaterial(context.shared);
     const mistMaterial = this.trackMaterial(mistBundle.material);
     this.mistUniforms = mistBundle.uniforms;
@@ -121,23 +177,23 @@ export class IslandTurtle extends ColossalBase {
     this.bodyPivot.position.y = TURTLE_BELLY_CLEARANCE;
     this.root.add(this.bodyPivot);
 
-    // 1. Build Carapace + Plastron + Miniature Trees
+    // Build Terraced Carapace + Plastron + Primordial Grove Trees
     const carapaceMesh = new THREE.Mesh(
-      this.trackGeometry(this.buildCarapaceAndFloraGeometry()),
-      material
+      this.trackGeometry(this.buildCarapaceAndTreesGeometry()),
+      bodyMaterial
     );
     carapaceMesh.frustumCulled = false;
     this.bodyPivot.add(carapaceMesh);
 
-    // 1b. Cliff Ferns (DoubleSide for crisp silhouette from every angle)
-    const fernMesh = new THREE.Mesh(
-      this.trackGeometry(this.buildCliffFernsGeometry()),
-      fernMaterial
+    // Build Crown Meadow Tufts, Wildflower Accents, Cliff Ferns & Hanging Marginal Vines
+    const floraMesh = new THREE.Mesh(
+      this.trackGeometry(this.buildFoliageAndRimVinesGeometry()),
+      floraMaterial
     );
-    fernMesh.frustumCulled = false;
-    this.bodyPivot.add(fernMesh);
+    floraMesh.frustumCulled = false;
+    this.bodyPivot.add(floraMesh);
 
-    // 2. Trailing Mist Wisps along carapace flanks
+    // Build Layered Mist Wisps curling along carapace cliffs & summit
     const mistMesh = new THREE.Mesh(
       this.trackGeometry(this.buildMistWispsGeometry()),
       mistMaterial
@@ -146,49 +202,31 @@ export class IslandTurtle extends ColossalBase {
     mistMesh.frustumCulled = false;
     this.bodyPivot.add(mistMesh);
 
-    // 3. Neck & Ancient Head
-    this.neckBasePivot = new THREE.Group();
-    this.neckBasePivot.position.set(0, 3.2, 36.5);
-    this.bodyPivot.add(this.neckBasePivot);
+    // Build Sinuous Elongated Multi-Vertebra Neck + Expressive Ancient Head
+    this.neckSocketPivot = new THREE.Group();
+    this.neckSocketPivot.position.set(0, 5.4, 34.5);
+    this.bodyPivot.add(this.neckSocketPivot);
 
-    const neckBaseMesh = new THREE.Mesh(
-      this.trackGeometry(this.buildNeckSegmentGeometry(10.0, 5.1, 4.1)),
-      material
+    const neckAndHeadMesh = new THREE.Mesh(
+      this.trackGeometry(this.buildNeckAndHeadGeometry()),
+      neckMaterial
     );
-    this.neckBasePivot.add(neckBaseMesh);
+    neckAndHeadMesh.frustumCulled = false;
+    this.neckSocketPivot.add(neckAndHeadMesh);
 
-    this.neckMidPivot = new THREE.Group();
-    this.neckMidPivot.position.set(0, 1.4, 9.2);
-    this.neckBasePivot.add(this.neckMidPivot);
-
-    const neckMidMesh = new THREE.Mesh(
-      this.trackGeometry(this.buildNeckSegmentGeometry(9.2, 4.1, 3.3)),
-      material
-    );
-    this.neckMidPivot.add(neckMidMesh);
-
-    this.headPivot = new THREE.Group();
-    this.headPivot.position.set(0, 1.2, 8.6);
-    this.neckMidPivot.add(this.headPivot);
-
-    const headMesh = new THREE.Mesh(
-      this.trackGeometry(this.buildHeadGeometry()),
-      material
-    );
-    this.headPivot.add(headMesh);
-
-    // 4. Tail
+    // Build Sculpted Ancient Tail
     this.tailPivot = new THREE.Group();
-    this.tailPivot.position.set(0, 1.8, -38.0);
+    this.tailPivot.position.set(0, 2.6, -40.5);
     this.bodyPivot.add(this.tailPivot);
 
     const tailMesh = new THREE.Mesh(
       this.trackGeometry(this.buildTailGeometry()),
-      material
+      bodyMaterial
     );
+    tailMesh.frustumCulled = false;
     this.tailPivot.add(tailMesh);
 
-    // 5. Four Articulated Limbs
+    // Build Four Weighty Plated Pillar Limbs with 2-Bone IK
     const legSpecs: Array<{
       name: string;
       sideSign: number;
@@ -197,10 +235,10 @@ export class IslandTurtle extends ColossalBase {
       x: number;
       z: number;
     }> = [
-      { name: 'FL', sideSign: -1, foreSign: 1, phaseOffset: 0.0, x: -18.5, z: 20.5 },
-      { name: 'FR', sideSign: 1, foreSign: 1, phaseOffset: 0.5, x: 18.5, z: 20.5 },
-      { name: 'BL', sideSign: -1, foreSign: -1, phaseOffset: 0.75, x: -18.5, z: -20.5 },
-      { name: 'BR', sideSign: 1, foreSign: -1, phaseOffset: 0.25, x: 18.5, z: -20.5 }
+      { name: 'FL', sideSign: -1, foreSign: 1, phaseOffset: 0.0, x: -20.5, z: 22.0 },
+      { name: 'FR', sideSign: 1, foreSign: 1, phaseOffset: 0.5, x: 20.5, z: 22.0 },
+      { name: 'BL', sideSign: -1, foreSign: -1, phaseOffset: 0.75, x: -20.0, z: -21.5 },
+      { name: 'BR', sideSign: 1, foreSign: -1, phaseOffset: 0.25, x: 20.0, z: -21.5 }
     ];
 
     const upperLegGeom = this.trackGeometry(this.buildUpperLegGeometry());
@@ -208,17 +246,19 @@ export class IslandTurtle extends ColossalBase {
 
     for (const spec of legSpecs) {
       const hipPivot = new THREE.Group();
-      hipPivot.position.set(spec.x, 2.0, spec.z);
+      hipPivot.position.set(spec.x, 2.2, spec.z);
       this.bodyPivot.add(hipPivot);
 
-      const upperMesh = new THREE.Mesh(upperLegGeom, material);
+      const upperMesh = new THREE.Mesh(upperLegGeom, bodyMaterial);
+      upperMesh.frustumCulled = false;
       hipPivot.add(upperMesh);
 
       const kneePivot = new THREE.Group();
       kneePivot.position.set(0, -TURTLE_UPPER_LEN, 0);
       hipPivot.add(kneePivot);
 
-      const lowerMesh = new THREE.Mesh(lowerLegGeom, material);
+      const lowerMesh = new THREE.Mesh(lowerLegGeom, bodyMaterial);
+      lowerMesh.frustumCulled = false;
       kneePivot.add(lowerMesh);
 
       this.legs.push({
@@ -226,7 +266,7 @@ export class IslandTurtle extends ColossalBase {
         sideSign: spec.sideSign,
         foreSign: spec.foreSign,
         phaseOffset: spec.phaseOffset,
-        hipLocal: new THREE.Vector3(spec.x, 2.0, spec.z),
+        hipLocal: new THREE.Vector3(spec.x, 2.2, spec.z),
         hipPivot,
         kneePivot,
         plantWorld: new THREE.Vector3(),
@@ -236,7 +276,7 @@ export class IslandTurtle extends ColossalBase {
       });
     }
 
-    // 6. Select Outer Mountain Ridge Route
+    // Select Outer Mountain Ridge Route
     const route = this.buildRidgeRoute(context.playerPos);
     this.routeCurve = route.curve;
     this.routeLength = Math.max(200.0, this.routeCurve.getLength());
@@ -254,14 +294,14 @@ export class IslandTurtle extends ColossalBase {
     this.initializePoseAtDistance(this.routeDistance);
   }
 
-  private buildCarapaceAndFloraGeometry(): THREE.BufferGeometry {
+  private buildCarapaceAndTreesGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    const angSegs = 48;
-    const radSegs = 24;
+    const angSegs = 56;
+    const radSegs = 26;
     const baseVert = builder.positions.length / 3;
     const stride = angSegs + 1;
 
-    // Carapace dome (polar grid) + curled marginal shell bridge wall sealing cleanly into plastron
+    // Terraced rocky carapace + chiseled marginal bridge tucked cleanly into high-clearance plastron
     const bridgeRings = 3;
     const totalRings = radSegs + bridgeRings;
     for (let rIdx = 0; rIdx <= totalRings; rIdx++) {
@@ -270,33 +310,41 @@ export class IslandTurtle extends ColossalBase {
       let scaleR = rNorm;
       let bridgeY = 0.0;
       if (rIdx === radSegs + 1) {
-        scaleR = 1.015;
-        bridgeY = -1.45;
+        scaleR = 1.028;
+        bridgeY = -1.15;
       } else if (rIdx === radSegs + 2) {
-        scaleR = 0.945;
-        bridgeY = -3.85;
+        scaleR = 0.94;
+        bridgeY = -2.65;
       } else if (rIdx === radSegs + 3) {
-        scaleR = 0.70;
-        bridgeY = -4.60;
+        scaleR = 0.72;
+        bridgeY = -3.20;
       }
 
       for (let aIdx = 0; aIdx <= angSegs; aIdx++) {
         const u = aIdx / angSegs;
         const theta = u * Math.PI * 2.0;
-        const lx = Math.cos(theta) * 34.0 * scaleR;
-        const lz = Math.sin(theta) * 44.0 * scaleR;
-        const scuteGroove = Math.abs(Math.sin(theta * 5.0));
-        const ly = isBridge
-          ? bridgeY + (rIdx === radSegs + 1 ? 0.35 * scuteGroove : 0.0)
-          : evalCarapaceHeight(lx, lz);
+        const scallop = 1.0 + 0.032 * Math.cos(theta * 12.0) * smoothstepNum(0.62, 1.0, rNorm);
+        const lx = Math.cos(theta) * CARAPACE_RX * scaleR * scallop;
+        const lz = Math.sin(theta) * CARAPACE_RZ * scaleR * scallop;
+        const scuteGroove = Math.abs(Math.sin(theta * 6.0));
+
+        let ly: number;
+        if (isBridge) {
+          const foreArch =
+            smoothstepNum(0.55, 0.98, Math.sin(theta)) *
+            (1.0 - smoothstepNum(0.0, 0.52, Math.abs(Math.cos(theta)))) *
+            (rIdx === radSegs + 1 ? 3.8 : 1.6);
+          ly = bridgeY + foreArch + (rIdx === radSegs + 1 ? 0.42 * scuteGroove : 0.0);
+        } else {
+          ly = evalCarapaceHeight(lx, lz);
+        }
+
         const ao = isBridge
-          ? clampNum(0.42 + 0.18 * (totalRings - rIdx) / bridgeRings, 0.38, 0.68)
-          : clampNum(0.62 + 0.34 * (1.0 - rNorm * 0.65) + 0.08 * scuteGroove, 0.45, 1.0);
-        // Smooth rock-to-moss gradient via evalTurtleAlbedo without hard radial wedges
-        const matZone = 0.0;
-        const bio = isBridge ? 0.0 : smoothstepNum(0.16, 0.86, rNorm) * 0.55;
+          ? clampNum(0.40 + (0.20 * (totalRings - rIdx)) / bridgeRings, 0.36, 0.68)
+          : clampNum(0.60 + 0.36 * (1.0 - rNorm * 0.58) + 0.07 * scuteGroove, 0.44, 1.0);
+        const bio = isBridge ? 0.0 : smoothstepNum(0.14, 0.88, rNorm) * 0.58;
         const vUvCoord = isBridge ? 1.0 : rNorm;
-        builder.addVertex(lx, ly, lz, u, vUvCoord, matZone, bio, ao, 0.0);
+        builder.addVertex(lx, ly, lz, u, vUvCoord, 0.0, bio, ao, 0.0);
       }
     }
 
@@ -313,77 +361,119 @@ export class IslandTurtle extends ColossalBase {
       }
     }
 
-    // Broad sculpted plastron (ventral shell plate sealed snugly inside marginal bridge wall)
-    builder.appendSculptedEllipsoid(0, -2.2, 0, 32.0, 5.4, 41.5, 14, 28, (nx, ny, nz, px, py, pz) => {
-      const topFlatten = ny > 0.15 ? -2.2 + (py + 2.2) * 0.45 : py;
-      const ridge = Math.sin(nx * 4.5 + nz * 3.0) * 0.40;
-      return {
-        x: px,
-        y: topFlatten + ridge * 0.30,
-        z: pz,
-        zone: 0.0,
-        bio: 0.0,
-        ao: clampNum(0.42 + 0.45 * (ny * 0.5 + 0.5), 0.38, 0.92),
-        wave: 0.0
-      };
-    });
+    // Compact sculpted plastron leaving generous ground clearance so pillar limbs read cleanly
+    builder.appendSculptedEllipsoid(
+      0,
+      -1.35,
+      0,
+      CARAPACE_RX * 0.86,
+      3.1,
+      CARAPACE_RZ * 0.86,
+      12,
+      24,
+      (nx, ny, nz, px, py, pz) => {
+        const flatBelly = ny < -0.25 ? -1.35 + (py + 1.35) * 0.68 : py;
+        const plateSeam = Math.sin(nx * 5.0) * Math.cos(nz * 4.0) * 0.25;
+        return {
+          x: px,
+          y: flatBelly + plateSeam,
+          z: pz,
+          zone: 0.30,
+          bio: 0.0,
+          ao: clampNum(0.40 + 0.42 * (ny * 0.5 + 0.5), 0.36, 0.88),
+          wave: 0.0
+        };
+      }
+    );
 
-    // 6 Miniature Gnarled Living Trees anchored flush into carapace surface
-    const treePlacements: Array<[number, number, number]> = [
-      [-6.5, 4.0, 9.8],
-      [7.2, -5.5, 10.6],
-      [-14.5, -12.0, 8.2],
-      [13.0, 11.5, 8.8],
-      [1.5, -19.0, 7.6],
-      [-3.5, 18.5, 7.2]
+    // Craggy boulder outcrops jutting along carapace ridge shoulders
+    const cragSpecs: Array<[number, number, number, number, number]> = [
+      [6.0, -4.5, 6.2, 4.8, 5.6],
+      [-9.5, 11.5, 5.4, 3.8, 4.9],
+      [15.5, 8.0, 4.6, 3.2, 4.4],
+      [-14.0, -14.5, 5.2, 3.5, 4.8],
+      [3.5, -24.5, 4.8, 3.4, 4.2],
+      [-4.0, 25.0, 4.4, 2.8, 3.8]
+    ];
+    for (let cIdx = 0; cIdx < cragSpecs.length; cIdx++) {
+      const [cx, cz, rx, ry, rz] = cragSpecs[cIdx];
+      const cy = evalCarapaceHeight(cx, cz) - ry * 0.35;
+      builder.appendSculptedEllipsoid(cx, cy, cz, rx, ry, rz, 7, 9, (nx, ny, nz, px, py, pz) => {
+        const facet = 1.0 + 0.18 * Math.cos(nx * 4.2 + cIdx) * Math.sin(nz * 3.7);
+        return {
+          x: cx + (px - cx) * facet,
+          y: cy + (py - cy) * (ny > 0 ? facet : 0.85),
+          z: cz + (pz - cz) * facet,
+          zone: 0.0,
+          bio: ny > 0.25 ? 0.30 : 0.0,
+          ao: clampNum(0.52 + 0.44 * (ny * 0.5 + 0.5), 0.42, 0.98),
+          wave: 0.0
+        };
+      });
+    }
+
+    // 11 Primordial Gnarled Windswept Trees with multi-tuft painterly crowns
+    const treePlacements: Array<[number, number, number, number, number]> = [
+      [4.2, -3.5, 13.4, 1.4, -0.8],
+      [-7.8, 4.8, 12.2, -1.6, 1.1],
+      [8.8, -10.5, 11.0, 1.8, -1.2],
+      [-11.2, 12.8, 10.6, -1.9, 1.5],
+      [13.8, 10.2, 9.8, 2.1, 0.9],
+      [-15.6, -11.8, 9.4, -2.2, -1.3],
+      [1.8, 19.5, 8.8, 0.7, 2.1],
+      [-5.2, 23.5, 7.6, -1.4, 2.3],
+      [2.8, -22.5, 8.6, 0.9, -2.0],
+      [19.5, -3.5, 7.8, 2.6, -0.4],
+      [-20.2, 1.5, 7.4, -2.5, 0.6]
     ];
 
     for (let tIdx = 0; tIdx < treePlacements.length; tIdx++) {
-      const [tx, tz, tHeight] = treePlacements[tIdx];
-      const baseH = evalCarapaceHeight(tx, tz) - 0.55;
-      const leanX = Math.cos(tIdx * 2.1 + 0.5) * 1.15;
-      const leanZ = Math.sin(tIdx * 1.7 + 1.1) * 1.15;
-      const baseRad = tHeight * 0.072;
+      const [tx, tz, tHeight, leanX, leanZ] = treePlacements[tIdx];
+      const baseH = evalCarapaceHeight(tx, tz) - 0.65;
+      const baseRad = tHeight * 0.076;
 
-      builder.appendLoftedTube(8, 8, (t) => {
-        const flare = Math.exp(-t * 4.5) * 0.55;
+      // Gnarled trunk + primary bough
+      builder.appendLoftedTube(8, 7, (t) => {
+        const flare = Math.exp(-t * 4.6) * 0.62;
+        const crook = Math.sin(t * Math.PI) * 0.55;
         return {
-          x: tx + leanX * t * t,
-          y: baseH + t * tHeight * 0.72,
-          z: tz + leanZ * t * t,
-          rx: baseRad * (1.0 - t * 0.68 + flare),
-          zone: 0.0,
+          x: tx + leanX * t * t + Math.cos(tIdx * 1.9) * crook,
+          y: baseH + t * tHeight * 0.74,
+          z: tz + leanZ * t * t + Math.sin(tIdx * 2.3) * crook,
+          rx: baseRad * (1.0 - t * 0.70 + flare),
+          zone: 0.60,
           bio: 0.0,
-          ao: 0.58 + 0.35 * t,
-          wave: 0.0,
-          ridgeAmp: 0.16,
-          ridgeFreq: 4.0,
-          twist: t * 1.8
+          ao: 0.54 + 0.38 * t,
+          wave: t * t * 0.16,
+          ridgeAmp: 0.18,
+          ridgeFreq: 5.0,
+          twist: t * 2.1
         };
       });
 
-      // 3 overlapping organic foliage crown clusters per miniature tree
+      // Layered flat-topped painterly canopy pads (Kappa / Ghibli silhouette massing)
       const crownBaseX = tx + leanX;
-      const crownBaseY = baseH + tHeight * 0.72;
+      const crownBaseY = baseH + tHeight * 0.74;
       const crownBaseZ = tz + leanZ;
-      for (let c = 0; c < 3; c++) {
-        const ang = c * 2.094 + tIdx * 0.9;
-        const offR = c === 0 ? 0.0 : tHeight * 0.18;
+      for (let c = 0; c < 4; c++) {
+        const ang = c * 1.571 + tIdx * 1.15;
+        const offR = c === 0 ? 0.0 : tHeight * (0.20 + (c % 2) * 0.07);
         const cx = crownBaseX + Math.cos(ang) * offR;
-        const cy = crownBaseY + (c === 0 ? tHeight * 0.18 : tHeight * 0.08);
+        const cy = crownBaseY + (c === 0 ? tHeight * 0.20 : tHeight * (0.04 + (c % 2) * 0.08));
         const cz = crownBaseZ + Math.sin(ang) * offR;
-        const rx = tHeight * (c === 0 ? 0.34 : 0.27);
-        const ry = tHeight * (c === 0 ? 0.22 : 0.17);
-        builder.appendSculptedEllipsoid(cx, cy, cz, rx, ry, rx, 7, 10, (nx, ny, nz, px, py, pz) => {
-          const tuft = 1.0 + 0.18 * Math.sin(nx * 5.0 + nz * 4.0);
+        const rx = tHeight * (c === 0 ? 0.42 : 0.31);
+        const ry = tHeight * (c === 0 ? 0.20 : 0.15);
+        builder.appendSculptedEllipsoid(cx, cy, cz, rx, ry, rx * 0.94, 6, 9, (nx, ny, nz, px, py, pz) => {
+          const lobe = 1.0 + 0.20 * Math.sin(nx * 4.5 + nz * 3.8 + c);
+          const flatBottom = ny < -0.2 ? cy + (py - cy) * 0.65 : py;
           return {
-            x: cx + (px - cx) * tuft,
-            y: cy + (py - cy) * tuft,
-            z: cz + (pz - cz) * tuft,
+            x: cx + (px - cx) * lobe,
+            y: cy + (flatBottom - cy) * lobe,
+            z: cz + (pz - cz) * lobe,
             zone: 1.0,
-            bio: ny > 0.2 ? 0.12 : 0.0,
-            ao: clampNum(0.55 + 0.42 * (ny * 0.5 + 0.5), 0.42, 1.0),
-            wave: clampNum(0.35 + 0.50 * (ny * 0.5 + 0.5), 0.15, 0.95)
+            bio: ny > 0.15 ? 0.18 : 0.0,
+            ao: clampNum(0.48 + 0.50 * (ny * 0.5 + 0.5), 0.38, 1.0),
+            wave: clampNum(0.32 + 0.58 * (ny * 0.5 + 0.5), 0.15, 0.98)
           };
         });
       }
@@ -392,16 +482,18 @@ export class IslandTurtle extends ColossalBase {
     return builder.toBufferGeometry();
   }
 
-  private buildCliffFernsGeometry(): THREE.BufferGeometry {
+  private buildFoliageAndRimVinesGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    // 16 Cliff Ferns anchored on mossy ledges
-    for (let f = 0; f < 16; f++) {
-      const ang = (f / 16) * Math.PI * 2.0 + 0.37;
-      const distNorm = 0.34 + ((f * 7) % 11) * 0.042;
-      const fx = Math.cos(ang) * 34.0 * distNorm;
-      const fz = Math.sin(ang) * 44.0 * distNorm;
-      const fy = evalCarapaceHeight(fx, fz) - 0.18;
-      const fernRadius = 2.6 + (f % 3) * 0.65;
+
+    // 1. 22 Lush Cliff Ferns & Crown Sedge Rosettes across mossy ledges
+    for (let f = 0; f < 22; f++) {
+      const ang = (f / 22) * Math.PI * 2.0 + 0.29;
+      const distNorm = 0.24 + ((f * 7) % 13) * 0.052;
+      const fx = Math.cos(ang) * CARAPACE_RX * distNorm;
+      const fz = Math.sin(ang) * CARAPACE_RZ * distNorm;
+      const fy = evalCarapaceHeight(fx, fz) - 0.16;
+      const fernRadius = 2.8 + (f % 4) * 0.65;
+      const isWildflowerTuft = f % 3 === 0;
 
       for (let frond = 0; frond < 5; frond++) {
         const fa = ang + (frond / 5) * Math.PI * 2.0;
@@ -414,16 +506,81 @@ export class IslandTurtle extends ColossalBase {
         for (let s = 0; s <= segs; s++) {
           const ft = s / segs;
           const reach = ft * fernRadius;
-          const archY = Math.sin(ft * Math.PI * 0.78) * 1.45 - ft * ft * 0.45;
-          const halfW = (1.0 - ft * 0.85) * 0.62;
+          const archY = isWildflowerTuft
+            ? ft * 2.35 + Math.sin(ft * Math.PI) * 0.55
+            : Math.sin(ft * Math.PI * 0.78) * 1.65 - ft * ft * 0.45;
+          const halfW = (1.0 - ft * 0.82) * (isWildflowerTuft ? 0.52 : 0.68);
           const cx = fx + dx * reach;
           const cy = fy + archY;
           const cz = fz + dz * reach;
-          builder.addVertex(cx - sx * halfW, cy, cz - sz * halfW, 0, ft, 1.0, 0.0, 0.78, ft * 0.55);
-          builder.addVertex(cx + sx * halfW, cy, cz + sz * halfW, 1, ft, 1.0, 0.0, 0.78, ft * 0.55);
+          const zone =
+            isWildflowerTuft && ft > 0.45
+              ? f % 6 === 0
+                ? 1.48
+                : 1.28
+              : 1.0;
+          const bio = isWildflowerTuft && ft > 0.5 ? 0.42 : 0.0;
+          builder.addVertex(cx - sx * halfW, cy, cz - sz * halfW, 0, ft, zone, bio, 0.82, ft * 0.68);
+          builder.addVertex(cx + sx * halfW, cy, cz + sz * halfW, 1, ft, zone, bio, 0.82, ft * 0.68);
         }
         for (let s = 0; s < segs; s++) {
           const i0 = fBase + s * 2;
+          builder.addTriangle(i0, i0 + 1, i0 + 2);
+          builder.addTriangle(i0 + 1, i0 + 3, i0 + 2);
+        }
+      }
+    }
+
+    // 2. 14 Clustered Mossy Rim Draperies nestled under scalloped shell eaves (turtle_t400s)
+    for (let v = 0; v < 14; v++) {
+      const rawU = (v + 0.5) / 14;
+      const theta = rawU * Math.PI * 2.0;
+      if (Math.sin(theta) > 0.78 && Math.abs(Math.cos(theta)) < 0.52) {
+        continue;
+      }
+      const vx = Math.cos(theta) * CARAPACE_RX * 0.94;
+      const vz = Math.sin(theta) * CARAPACE_RZ * 0.94;
+      const vy = evalCarapaceHeight(vx, vz) - 0.85;
+      const tx = -Math.sin(theta);
+      const tz = Math.cos(theta);
+
+      for (let strand = -1; strand <= 1; strand++) {
+        const strandOff = strand * 1.15;
+        const vineLen = (2.8 + ((v * 3 + strand + 2) % 4) * 0.65) * (strand === 0 ? 1.15 : 0.82);
+        const segs = 4;
+        const vBase = builder.positions.length / 3;
+        for (let s = 0; s <= segs; s++) {
+          const vt = s / segs;
+          const dropY = vy - vt * vineLen;
+          const tuckIn = -vt * vt * 0.65;
+          const cx = vx + tx * strandOff + Math.cos(theta) * tuckIn;
+          const cz = vz + tz * strandOff + Math.sin(theta) * tuckIn;
+          const halfW = (1.0 - vt * 0.82) * 0.78;
+          builder.addVertex(
+            cx - tx * halfW,
+            dropY,
+            cz - tz * halfW,
+            0,
+            vt,
+            1.0,
+            vt * 0.18,
+            0.52 - vt * 0.12,
+            vt * 0.55
+          );
+          builder.addVertex(
+            cx + tx * halfW,
+            dropY,
+            cz + tz * halfW,
+            1,
+            vt,
+            1.0,
+            vt * 0.18,
+            0.52 - vt * 0.12,
+            vt * 0.55
+          );
+        }
+        for (let s = 0; s < segs; s++) {
+          const i0 = vBase + s * 2;
           builder.addTriangle(i0, i0 + 1, i0 + 2);
           builder.addTriangle(i0 + 1, i0 + 3, i0 + 2);
         }
@@ -440,12 +597,14 @@ export class IslandTurtle extends ColossalBase {
     const indices: number[] = [];
 
     const specs: Array<{ x: number; y: number; z: number; len: number; h: number; seed: number }> = [
-      { x: -30.5, y: 9.5, z: 10.0, len: 22.0, h: 6.5, seed: 0.13 },
-      { x: -29.0, y: 14.0, z: -8.0, len: 24.0, h: 7.2, seed: 0.37 },
-      { x: -24.0, y: 11.0, z: -24.0, len: 19.0, h: 5.8, seed: 0.61 },
-      { x: 30.5, y: 10.5, z: 8.0, len: 22.0, h: 6.5, seed: 0.24 },
-      { x: 28.5, y: 15.0, z: -10.0, len: 23.0, h: 7.0, seed: 0.52 },
-      { x: 23.0, y: 11.5, z: -25.0, len: 18.0, h: 5.5, seed: 0.84 }
+      { x: -32.0, y: 8.5, z: 14.0, len: 26.0, h: 6.8, seed: 0.13 },
+      { x: -30.5, y: 13.5, z: -6.0, len: 28.0, h: 7.4, seed: 0.37 },
+      { x: -24.5, y: 10.0, z: -25.0, len: 22.0, h: 6.0, seed: 0.61 },
+      { x: 32.0, y: 9.5, z: 12.0, len: 26.0, h: 6.8, seed: 0.24 },
+      { x: 29.5, y: 14.5, z: -8.0, len: 27.0, h: 7.2, seed: 0.52 },
+      { x: 23.5, y: 10.5, z: -26.0, len: 21.0, h: 5.8, seed: 0.84 },
+      { x: -8.0, y: 20.5, z: 6.0, len: 24.0, h: 6.2, seed: 0.44 },
+      { x: 9.5, y: 22.0, z: -2.0, len: 25.0, h: 6.5, seed: 0.73 }
     ];
 
     const segs = 10;
@@ -455,7 +614,7 @@ export class IslandTurtle extends ColossalBase {
       for (let i = 0; i <= segs; i++) {
         const u = i / segs;
         const z = sp.z - u * sp.len;
-        const flare = Math.sin(u * Math.PI) * 2.4 * sideSign;
+        const flare = Math.sin(u * Math.PI) * 2.6 * sideSign;
         const x = sp.x + flare;
         const yBot = sp.y - sp.h * 0.4;
         const yTop = sp.y + sp.h * 0.6;
@@ -480,52 +639,162 @@ export class IslandTurtle extends ColossalBase {
     return geom;
   }
 
-  private buildNeckSegmentGeometry(length: number, rStart: number, rEnd: number): THREE.BufferGeometry {
+  private buildNeckAndHeadGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    builder.appendLoftedTube(10, 14, (t) => ({
-      x: 0,
-      y: Math.sin(t * Math.PI) * 0.55 + t * 1.1,
-      z: t * length,
-      rx: rStart + (rEnd - rStart) * t,
-      rz: (rStart + (rEnd - rStart) * t) * 0.88,
-      zone: 0.0,
-      bio: 0.0,
-      ao: 0.68 + 0.22 * t,
-      ridgeAmp: 0.08,
-      ridgeFreq: 6.0
-    }));
-    // Smooth joint collar sphere at base
-    builder.appendSculptedEllipsoid(0, 0, 0, rStart * 1.04, rStart * 0.94, rStart * 1.04, 8, 12);
-    return builder.toBufferGeometry();
-  }
 
-  private buildHeadGeometry(): THREE.BufferGeometry {
-    const builder = new ColossalMeshBuilder();
-    // Broad ancient tortoise cranium with layered brow plates and serene rounded beak
-    builder.appendSculptedEllipsoid(0, 0.4, 3.8, 3.4, 2.85, 4.75, 14, 18, (nx, ny, nz, px, py, pz) => {
-      const brow = ny > 0.2 && nz > 0.1 ? 0.55 * Math.cos(nx * 2.2) : 0.0;
-      const jawTaper = nz > 0.55 ? 1.0 - 0.24 * (nz - 0.55) : 1.0;
-      return {
-        x: px * jawTaper,
-        y: py + brow,
-        z: pz,
-        zone: ny > 0.35 ? 1.0 : 0.0,
-        bio: 0.0,
-        ao: clampNum(0.58 + 0.36 * (ny * 0.5 + 0.5), 0.45, 0.98),
-        wave: 0.0
-      };
-    });
-    // Calm lower jaw plate
-    builder.appendSculptedEllipsoid(0, -1.3, 3.5, 2.65, 1.25, 3.85, 10, 14);
-    // Gentle deep-set eyes (warm amber glowMask)
+    // Unified C2-continuous 68-ring loft from cervical socket (z = -2.5m) through plated neck (z = 0..60m)
+    // seamlessly into the sculpted Kappa chelonian cranium & upturned rostral beak tip (z = 60..79.0m).
+    // Eliminates any collar pinch between neck and head (turtle_t400s / turtle_t412s).
+    const totalRings = 68;
+    const radSegs = 20;
+    const baseVert = builder.positions.length / 3;
+    const stride = radSegs + 1;
+    const zStart = -2.5;
+    const zEnd = 79.0;
+
+    for (let r = 0; r <= totalRings; r++) {
+      const uRing = r / totalRings;
+      // Concentrate finer rings across the sculpted head/beak region (z > 58m)
+      const z =
+        uRing < 0.72
+          ? zStart + (uRing / 0.72) * (60.0 - zStart)
+          : 60.0 + ((uRing - 0.72) / 0.28) * (zEnd - 60.0);
+
+      const neckT = clampNum((z - zStart) / (60.0 - zStart), 0.0, 1.0);
+      const headT = clampNum((z - 58.0) / (zEnd - 58.0), 0.0, 1.0);
+
+      // Base neck taper: muscular 6.8m shoulder collar tapering smoothly to 2.95m behind cranium
+      const baseFlare = Math.exp(-neckT * 5.0) * 1.50;
+      let rx = 5.45 * (1.0 - 0.46 * Math.pow(neckT, 0.80)) + baseFlare;
+      let ry = 4.95 * (1.0 - 0.47 * Math.pow(neckT, 0.80)) + baseFlare * 0.85;
+      let centerY = 0.0;
+
+      if (headT > 0.0) {
+        // Broaden smoothly over temporal/cheek shields (headT ~ 0.34), then taper into a noble chelonian beak
+        const skullSwellX = 0.92 * Math.sin(Math.min(1.0, headT / 0.68) * Math.PI);
+        const skullSwellY = 0.62 * Math.sin(Math.min(1.0, headT / 0.66) * Math.PI);
+        const beakTaperX =
+          headT > 0.38
+            ? Math.pow(Math.max(0.0, 1.0 - (headT - 0.38) / 0.62), 0.78)
+            : 1.0;
+        const beakTaperY =
+          headT > 0.42
+            ? Math.pow(Math.max(0.0, 1.0 - (headT - 0.42) / 0.58), 0.72)
+            : 1.0;
+
+        rx = (rx + skullSwellX) * (0.04 + 0.96 * beakTaperX);
+        ry = (ry + skullSwellY) * (0.06 + 0.94 * beakTaperY);
+
+        // Subtle, serene Kappa upturned rostral beak tip (avoids steep underside pocket head-on)
+        const beakLift = headT > 0.46 ? Math.pow((headT - 0.46) / 0.54, 1.65) * 0.92 : 0.0;
+        centerY += 0.30 * smoothstepNum(0.0, 0.42, headT) + beakLift;
+      }
+
+      rx = Math.max(0.04, rx);
+      ry = Math.max(0.04, ry);
+
+      const neckScuteWave =
+        (1.0 - smoothstepNum(0.05, 0.35, headT)) *
+        Math.pow(Math.abs(Math.sin(neckT * Math.PI * 11.5)), 0.65);
+
+      for (let s = 0; s <= radSegs; s++) {
+        const u = s / radSegs;
+        const theta = u * Math.PI * 2.0;
+        const nx = Math.sin(theta);
+        const ny = Math.cos(theta);
+
+        const dorsalMask = smoothstepNum(-0.15, 0.55, ny);
+        const scuteRelief =
+          dorsalMask * neckScuteWave * (0.36 - 0.12 * neckT) * (0.65 + 0.35 * Math.cos(nx * 3.2));
+        const throatFold =
+          (1.0 - dorsalMask) *
+          (1.0 - headT) *
+          Math.cos(nx * 5.5) *
+          0.14 *
+          (1.0 - 0.45 * neckT);
+
+        // Supraorbital brow ridges & jugal cheek scutes on cranium
+        const browRidge =
+          headT > 0.22 && headT < 0.72 && ny > 0.20
+            ? 0.58 *
+              Math.exp(-Math.pow((headT - 0.46) / 0.16, 2.0)) *
+              (0.42 + 0.58 * Math.abs(nx))
+            : 0.0;
+        const cheekScute =
+          headT > 0.14 && headT < 0.58 && ny < 0.12 && ny > -0.60
+            ? 0.44 * Math.abs(nx) * Math.sin(((headT - 0.14) / 0.44) * Math.PI)
+            : 0.0;
+
+        const vx = nx * (rx + scuteRelief * 0.65 + throatFold) + Math.sign(nx) * cheekScute;
+        const vy =
+          centerY +
+          ny * (ry + scuteRelief) +
+          browRidge -
+          (1.0 - dorsalMask) * 0.22 * (1.0 - neckT * 0.45) * (1.0 - headT * 0.7);
+
+        const ao = clampNum(
+          0.52 + 0.44 * (ny * 0.5 + 0.5) + (scuteRelief + browRidge) * 0.15,
+          0.40,
+          0.98
+        );
+        const bio = dorsalMask * smoothstepNum(0.15, 0.85, uRing) * 0.30;
+
+        builder.addVertex(vx, vy, z, u, uRing, 0.30, bio, ao, 0.0);
+      }
+    }
+
+    for (let r = 0; r < totalRings; r++) {
+      for (let s = 0; s < radSegs; s++) {
+        const i0 = baseVert + r * stride + s;
+        const i1 = i0 + 1;
+        const i2 = i0 + stride;
+        const i3 = i2 + 1;
+        builder.addTriangle(i0, i2, i1);
+        builder.addTriangle(i1, i2, i3);
+      }
+    }
+
+    // Cap distal rostral beak tip cleanly with outward (+Z) counter-clockwise winding
+    const tipCenterIdx = builder.addVertex(0, 1.24, zEnd + 0.24, 0.5, 1.0, 0.30, 0.22, 0.90, 0.0);
+    const lastRingBase = baseVert + totalRings * stride;
+    for (let s = 0; s < radSegs; s++) {
+      builder.addTriangle(lastRingBase + s, lastRingBase + s + 1, tipCenterIdx);
+    }
+
+    // Sculpted lower mandible meeting the upper beak cleanly all the way to the rostral tip
+    builder.appendSculptedEllipsoid(
+      0,
+      -0.95,
+      70.4,
+      2.45,
+      1.32,
+      7.9,
+      10,
+      14,
+      (_nx, ny, nz, px, py, pz) => {
+        const jawTaper = nz > 0.05 ? 1.0 - 0.68 * Math.pow((nz - 0.05) / 0.95, 1.15) : 1.0;
+        const chinLift = nz > 0.15 ? Math.pow((nz - 0.15) / 0.85, 1.55) * 1.18 : 0.0;
+        return {
+          x: px * jawTaper,
+          y: py + chinLift,
+          z: pz,
+          zone: 0.30,
+          bio: 0.0,
+          ao: clampNum(0.52 + 0.36 * (ny * 0.5 + 0.5), 0.44, 0.90),
+          wave: 0.0
+        };
+      }
+    );
+
+    // Serene deep-set lateral-forward eyes beneath supraorbital brow shields
     for (const side of [-1, 1]) {
       builder.appendSculptedEllipsoid(
-        side * 2.75,
-        0.65,
-        5.15,
-        0.65,
-        0.55,
-        0.72,
+        side * 2.52,
+        0.96,
+        68.8,
+        0.68,
+        0.58,
+        0.86,
         8,
         10,
         (_nx, _ny, _nz, px, py, pz) => ({
@@ -533,27 +802,34 @@ export class IslandTurtle extends ColossalBase {
           y: py,
           z: pz,
           zone: 3.0,
-          bio: 0.92,
-          ao: 0.95,
+          bio: 0.94,
+          ao: 0.96,
           wave: 0.0
         })
       );
     }
-    return builder.toBufferGeometry();
+
+    const geom = builder.toBufferGeometry();
+    geom.boundingBox = new THREE.Box3(
+      new THREE.Vector3(-80.0, -35.0, -10.0),
+      new THREE.Vector3(80.0, 48.0, 92.0)
+    );
+    geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 4.0, 38.0), 86.0);
+    return geom;
   }
 
   private buildTailGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    builder.appendLoftedTube(12, 12, (t) => ({
+    builder.appendLoftedTube(14, 12, (t) => ({
       x: 0,
-      y: -t * 3.8,
-      z: -t * 18.0,
-      rx: 3.8 * (1.0 - t * 0.85),
-      rz: 3.2 * (1.0 - t * 0.85),
-      zone: t < 0.45 ? 1.0 : 0.0,
-      bio: 0.0,
-      ao: 0.60 + 0.28 * (1.0 - t),
-      ridgeAmp: 0.14,
+      y: -Math.pow(t, 0.85) * 4.4 + Math.sin(t * Math.PI) * 0.65,
+      z: -t * 22.0,
+      rx: 4.2 * (1.0 - t * 0.86),
+      rz: 3.5 * (1.0 - t * 0.86),
+      zone: 0.30,
+      bio: 0.15 * (1.0 - t),
+      ao: 0.58 + 0.30 * (1.0 - t),
+      ridgeAmp: 0.16,
       ridgeFreq: 5.0
     }));
     return builder.toBufferGeometry();
@@ -561,18 +837,26 @@ export class IslandTurtle extends ColossalBase {
 
   private buildUpperLegGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    // Shoulder collar nestled cleanly under carapace marginal overhang
-    builder.appendSculptedEllipsoid(0, 0, 0, 5.1, 4.4, 5.1, 10, 14);
+    // Broad armored shoulder/hip collar nestled beneath marginal overhang
+    builder.appendSculptedEllipsoid(0, 0, 0, 5.8, 5.0, 5.8, 10, 14, (_nx, ny, _nz, px, py, pz) => ({
+      x: px,
+      y: py,
+      z: pz,
+      zone: 0.30,
+      bio: 0.0,
+      ao: clampNum(0.55 + 0.32 * (ny * 0.5 + 0.5), 0.42, 0.90),
+      wave: 0.0
+    }));
     builder.appendLoftedTube(10, 14, (t) => ({
       x: 0,
       y: -t * TURTLE_UPPER_LEN,
       z: 0,
-      rx: 5.0 - 0.8 * t,
-      rz: 5.0 - 0.8 * t,
-      zone: 0.0,
+      rx: 5.7 - 0.85 * t,
+      rz: 5.4 - 0.70 * t,
+      zone: 0.30,
       bio: 0.0,
-      ao: 0.65 + 0.20 * (1.0 - t),
-      ridgeAmp: 0.08,
+      ao: 0.64 + 0.22 * (1.0 - t),
+      ridgeAmp: 0.11,
       ridgeFreq: 6.0
     }));
     return builder.toBufferGeometry();
@@ -580,35 +864,52 @@ export class IslandTurtle extends ColossalBase {
 
   private buildLowerLegAndFootGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    // Rounded knee joint collar
-    builder.appendSculptedEllipsoid(0, 0, 0, 4.7, 4.2, 4.7, 10, 14);
-    builder.appendLoftedTube(10, 14, (t) => {
-      const flare = smoothstepNum(0.65, 1.0, t) * 1.45;
+    // Plated knee/elbow joint shield
+    builder.appendSculptedEllipsoid(0, 0, 0, 5.2, 4.6, 5.1, 10, 14, (_nx, ny, _nz, px, py, pz) => ({
+      x: px,
+      y: py,
+      z: pz,
+      zone: 0.30,
+      bio: 0.0,
+      ao: clampNum(0.56 + 0.30 * (ny * 0.5 + 0.5), 0.44, 0.88),
+      wave: 0.0
+    }));
+    builder.appendLoftedTube(12, 14, (t) => {
+      const flare = smoothstepNum(0.62, 1.0, t) * 1.85;
       return {
         x: 0,
         y: -t * TURTLE_LOWER_LEN,
         z: 0,
-        rx: 4.4 - 0.6 * t + flare,
-        rz: 4.4 - 0.6 * t + flare,
-        zone: 0.0,
+        rx: 4.9 - 0.65 * t + flare,
+        rz: 4.7 - 0.55 * t + flare * 1.08,
+        zone: 0.30,
         bio: 0.0,
-        ao: 0.56 + 0.25 * (1.0 - t),
-        ridgeAmp: 0.10,
+        ao: 0.54 + 0.28 * (1.0 - t),
+        ridgeAmp: 0.13,
         ridgeFreq: 5.0
       };
     });
-    // 4 blunt stone-keratin toes around the cushioned footpad
+    // 4 broad stone-keratin toes anchored around the weighty pillar footpad
     for (let toe = 0; toe < 4; toe++) {
-      const a = -0.75 + (toe / 3) * 1.5;
+      const a = -0.78 + (toe / 3) * 1.56;
       builder.appendSculptedEllipsoid(
-        Math.sin(a) * 4.4,
-        -TURTLE_LOWER_LEN + 1.05,
-        Math.cos(a) * 4.6,
-        1.45,
-        1.15,
-        2.15,
+        Math.sin(a) * 5.1,
+        -TURTLE_LOWER_LEN + 1.15,
+        Math.cos(a) * 5.4,
+        1.65,
+        1.25,
+        2.55,
         6,
-        8
+        8,
+        (_nx, ny, _nz, px, py, pz) => ({
+          x: px,
+          y: py,
+          z: pz,
+          zone: 0.30,
+          bio: 0.0,
+          ao: clampNum(0.46 + 0.34 * (ny * 0.5 + 0.5), 0.38, 0.84),
+          wave: 0.0
+        })
       );
     }
     return builder.toBufferGeometry();
@@ -629,7 +930,6 @@ export class IslandTurtle extends ColossalBase {
       const fz = fwdZ / fwdLen;
       const baseAngle = Math.atan2(fz, fx) + 0.42;
 
-      // Sweep angular fan around right-background to avoid rimCorridorClear and guarantee clear ridge sightline
       let bestAngle = baseAngle;
       let bestScore = -Infinity;
       for (let i = 0; i < 19; i++) {
@@ -645,7 +945,6 @@ export class IslandTurtle extends ColossalBase {
         }
         crestH = this.terrainData.sampleHeight(cx, cz);
 
-        // Sightline clearance vs foreground hills from spawn
         const dx = cx - spawn.x;
         const dz = cz - spawn.z;
         const totalD = Math.hypot(dx, dz);
@@ -655,7 +954,7 @@ export class IslandTurtle extends ColossalBase {
           const sx = spawn.x + dx * frac;
           const sz = spawn.z + dz * frac;
           const sh = this.terrainData.sampleHeight(sx, sz);
-          const lineH = (spawn.y + 1.7) + (crestH + 22.0 - (spawn.y + 1.7)) * frac;
+          const lineH = spawn.y + 1.7 + (crestH + 24.0 - (spawn.y + 1.7)) * frac;
           if (sh > lineH) {
             occluded += sh - lineH;
           }
@@ -702,7 +1001,6 @@ export class IslandTurtle extends ColossalBase {
       };
     }
 
-    // Default randomized mode: score 16 outer mountain ridge sectors (r in [440, 680]m)
     let bestSectorAngle = this.rng.range(0, Math.PI * 2.0);
     let bestScore = -Infinity;
     const arcSpan = this.rng.range(1.35, 1.85);
@@ -788,9 +1086,9 @@ export class IslandTurtle extends ColossalBase {
 
     this.root.position.set(this.tmpPos.x, this.currentBodyY, this.tmpPos.z);
     this.root.rotation.set(this.currentPitch, this.currentYaw, this.currentRoll, 'YXZ');
+    this.updateNeckSpine();
     this.root.updateMatrixWorld(true);
 
-    // Initialize foot pins in world space
     for (const leg of this.legs) {
       const footXZ = this.computeTargetFootXZ(leg, 0.5 * TURTLE_STRIDE_LEN);
       const fy = this.terrainData.sampleHeight(footXZ.x, footXZ.z);
@@ -814,39 +1112,38 @@ export class IslandTurtle extends ColossalBase {
       return this.terrainData.sampleHeight(wx, wz);
     };
     const hC = this.terrainData.sampleHeight(cx, cz);
-    const hFL = sampleCorner(-18.5, 20.5);
-    const hFR = sampleCorner(18.5, 20.5);
-    const hBL = sampleCorner(-18.5, -20.5);
-    const hBR = sampleCorner(18.5, -20.5);
+    const hFL = sampleCorner(-20.5, 22.0);
+    const hFR = sampleCorner(20.5, 22.0);
+    const hBL = sampleCorner(-20.0, -21.5);
+    const hBR = sampleCorner(20.0, -21.5);
 
     const pitch = clampNum(
-      -Math.atan2((hFL + hFR) * 0.5 - (hBL + hBR) * 0.5, 41.0),
-      -0.32,
-      0.32
+      -Math.atan2((hFL + hFR) * 0.5 - (hBL + hBR) * 0.5, 43.5),
+      -0.30,
+      0.30
     );
     const roll = clampNum(
-      Math.atan2((hFR + hBR) * 0.5 - (hFL + hBL) * 0.5, 37.0),
-      -0.28,
-      0.28
+      Math.atan2((hFR + hBR) * 0.5 - (hFL + hBL) * 0.5, 40.5),
+      -0.26,
+      0.26
     );
 
-    // Compute strict downhill leg-reach ceiling so all 4 stance feet stay grounded
     const cosP = Math.cos(pitch);
     const sinP = Math.sin(pitch);
     const cosR = Math.cos(roll);
     const sinR = Math.sin(roll);
-    const hipY = TURTLE_BELLY_CLEARANCE + 2.0;
-    const maxVertBudget = 15.25;
+    const hipY = TURTLE_BELLY_CLEARANCE + 2.2;
+    const maxVertBudget = 22.4;
     const cornerMaxBodyY = (lx: number, lz: number, h: number): number => {
       const hipOffset = (lx * sinR + hipY * cosR) * cosP - lz * sinP;
       return h + maxVertBudget - hipOffset;
     };
 
     const maxBodyY = Math.min(
-      cornerMaxBodyY(-18.5, 20.5, hFL),
-      cornerMaxBodyY(18.5, 20.5, hFR),
-      cornerMaxBodyY(-18.5, -20.5, hBL),
-      cornerMaxBodyY(18.5, -20.5, hBR)
+      cornerMaxBodyY(-20.5, 22.0, hFL),
+      cornerMaxBodyY(20.5, 22.0, hFR),
+      cornerMaxBodyY(-20.0, -21.5, hBL),
+      cornerMaxBodyY(20.0, -21.5, hBR)
     );
 
     const avgBodyY = 0.35 * hC + 0.1625 * (hFL + hFR + hBL + hBR);
@@ -860,12 +1157,84 @@ export class IslandTurtle extends ColossalBase {
   ): { x: number; z: number } {
     const cosY = Math.cos(this.currentYaw);
     const sinY = Math.sin(this.currentYaw);
-    const lx = leg.hipLocal.x + leg.sideSign * 1.4;
+    const lx = leg.hipLocal.x + leg.sideSign * 2.2;
     const lz = leg.hipLocal.z + forwardLead;
     return {
       x: this.root.position.x + lx * cosY + lz * sinY,
       z: this.root.position.z - lx * sinY + lz * cosY
     };
+  }
+
+  /**
+   * Computes continuous 8-node sinuous neck & cranial posture directly matching
+   * the graceful catenary S-arch of Nohu in Kappa (turtle_t400s / turtle_t428s),
+   * layered with subtle breathing, gait counterbalance, and multi-vertebra gaze turning.
+   */
+  private updateNeckSpine(): void {
+    const spinePos = this.neckUniforms.uSpinePos.value;
+    const spineQuat = this.neckUniforms.uSpineQuat.value;
+
+    const strideOmega = (Math.PI * 2.0) / TURTLE_STRIDE_PERIOD;
+    const stridePhase = this.strideClock * strideOmega;
+    const breathPhase = this.strideClock * 0.58;
+    const idleSuppress = 1.0 - this.gazeWeight * 0.85;
+
+    const gazeYaw = this.gazeYawOffset * this.gazeWeight;
+    const gazePitch = this.gazePitchOffset * this.gazeWeight;
+
+    this.tmpSpineCursor.set(0, 0, 0);
+
+    for (let k = 0; k < NECK_NODE_COUNT; k++) {
+      const t = k / (NECK_NODE_COUNT - 1);
+
+      // Canonical Kappa S-arch: proximal downward sweep (-0.23 rad) -> mid hammock -> graceful distal lift (+0.26 rad)
+      const baseElev =
+        -0.23 * (1.0 - smoothstepNum(0.0, 0.48, t)) +
+        0.26 * smoothstepNum(0.30, 0.96, t);
+
+      const breathElev =
+        Math.sin(breathPhase - t * 1.35) * 0.036 * (0.28 + 0.72 * t);
+      const strideNod =
+        Math.cos(stridePhase * 2.0 - t * 1.45) * 0.022 * t * idleSuppress;
+
+      const idleScanYaw =
+        Math.sin(this.strideClock * 0.19 - t * 0.95) * 0.13 * Math.pow(t, 0.85) * idleSuppress;
+      const strideSwayYaw =
+        Math.sin(stridePhase - t * 1.65) * 0.038 * t * idleSuppress;
+
+      // Progressive multi-vertebra gaze curve sweeping smoothly from cervical base to full cranial alignment
+      const gazeCurveWeight = smoothstepNum(0.02, 0.86, t) * (0.55 + 0.58 * t);
+      const nodeYaw = clampNum(
+        idleScanYaw + strideSwayYaw + gazeYaw * gazeCurveWeight,
+        -1.22,
+        1.22
+      );
+      const nodeElev = clampNum(
+        baseElev + breathElev + strideNod + gazePitch * gazeCurveWeight,
+        -0.52,
+        0.62
+      );
+      const nodeRoll = -nodeYaw * 0.18 * t;
+
+      // Positive elevation lifts +Z toward +Y via negative X Euler rotation
+      this.tmpSpineEuler.set(-nodeElev, nodeYaw, nodeRoll, 'YXZ');
+      this.tmpSpineQuat.setFromEuler(this.tmpSpineEuler);
+
+      spinePos[k].copy(this.tmpSpineCursor);
+      spineQuat[k].set(
+        this.tmpSpineQuat.x,
+        this.tmpSpineQuat.y,
+        this.tmpSpineQuat.z,
+        this.tmpSpineQuat.w
+      );
+
+      if (k < NECK_NODE_COUNT - 1) {
+        this.tmpSpineStep
+          .set(0, 0, NECK_SEG_LEN)
+          .applyQuaternion(this.tmpSpineQuat);
+        this.tmpSpineCursor.add(this.tmpSpineStep);
+      }
+    }
   }
 
   protected onUpdateSpecies(
@@ -874,7 +1243,9 @@ export class IslandTurtle extends ColossalBase {
     _playerPos: THREE.Vector3
   ): void {
     this.strideClock += dt;
-    this.uniforms.uAnimPhase.value = this.strideClock;
+    this.bodyUniforms.uAnimPhase.value = this.strideClock;
+    this.neckUniforms.uAnimPhase.value = this.strideClock;
+    this.floraUniforms.uAnimPhase.value = this.strideClock;
 
     const speedFactor = this.state === 'gazing' ? 0.35 : 1.0;
     this.routeDistance += TURTLE_SPEED * speedFactor * dt;
@@ -899,7 +1270,7 @@ export class IslandTurtle extends ColossalBase {
       this.currentYaw = lerpAngleRad(
         this.currentYaw,
         targetYaw,
-        1.0 - Math.exp(-dt * 1.4)
+        1.0 - Math.exp(-dt * 1.35)
       );
     }
 
@@ -908,7 +1279,7 @@ export class IslandTurtle extends ColossalBase {
       this.tmpPos.z,
       this.currentYaw
     );
-    const smoothPos = 1.0 - Math.exp(-dt * 2.4);
+    const smoothPos = 1.0 - Math.exp(-dt * 2.3);
     this.currentBodyY += (ground.bodyY - this.currentBodyY) * smoothPos;
     this.currentBodyY = Math.min(this.currentBodyY, ground.maxBodyY);
     this.currentPitch += (ground.pitch - this.currentPitch) * smoothPos;
@@ -917,33 +1288,29 @@ export class IslandTurtle extends ColossalBase {
     this.root.position.set(this.tmpPos.x, this.currentBodyY, this.tmpPos.z);
     this.root.rotation.set(this.currentPitch, this.currentYaw, this.currentRoll, 'YXZ');
 
-    // Subtle slow breathing & amble sway on carapace
-    const breathPhase = this.strideClock * 0.65;
-    this.bodyPivot.position.y = TURTLE_BELLY_CLEARANCE + Math.sin(breathPhase) * 0.32;
-    this.bodyPivot.rotation.z = Math.sin(this.strideClock * (Math.PI * 2.0 / TURTLE_STRIDE_PERIOD)) * 0.020;
+    // Monumental slow breathing & weighty gait sway
+    const breathPhase = this.strideClock * 0.58;
+    this.bodyPivot.position.y = TURTLE_BELLY_CLEARANCE + Math.sin(breathPhase) * 0.36;
+    this.bodyPivot.rotation.z =
+      Math.sin(this.strideClock * ((Math.PI * 2.0) / TURTLE_STRIDE_PERIOD)) * 0.022;
 
-    // Ancient head/neck gentle scan + gaze turning
-    const idleYaw = Math.sin(this.strideClock * 0.22) * 0.09 * (1.0 - this.gazeWeight);
-    const idlePitch = Math.sin(this.strideClock * 0.34) * 0.04 * (1.0 - this.gazeWeight);
-    const totalYaw = idleYaw + this.gazeYawOffset * this.gazeWeight;
-    const totalPitch = idlePitch + this.gazePitchOffset * this.gazeWeight;
+    this.updateNeckSpine();
 
-    this.neckBasePivot.rotation.set(-totalPitch * 0.28, totalYaw * 0.32, 0);
-    this.neckMidPivot.rotation.set(-totalPitch * 0.36, totalYaw * 0.36, 0);
-    this.headPivot.rotation.set(-totalPitch * 0.36, totalYaw * 0.32, 0);
-
-    this.tailPivot.rotation.y = Math.sin(this.strideClock * 0.45) * 0.08;
-    this.tailPivot.rotation.x = Math.cos(this.strideClock * 0.35) * 0.03;
+    this.tailPivot.rotation.y = Math.sin(this.strideClock * 0.42) * 0.09;
+    this.tailPivot.rotation.x = Math.cos(this.strideClock * 0.32) * 0.035;
 
     this.root.updateMatrixWorld(true);
     this.solveAllLegsIK(dt);
 
-    // Check departure completion beyond outer ridge & atmospheric fog
+    // Departure fade beyond outer mountain ridge & atmospheric fog
     if (this.state === 'departing') {
       const rFromCenter = Math.hypot(this.root.position.x, this.root.position.z);
       if (rFromCenter > 800.0) {
-        this.mistUniforms.uFadeAlpha.value =
-          1.0 - smoothstepNum(800.0, 845.0, rFromCenter);
+        const fade = 1.0 - smoothstepNum(800.0, 845.0, rFromCenter);
+        this.mistUniforms.uFadeAlpha.value = fade;
+        this.bodyUniforms.uFadeAlpha.value = fade;
+        this.neckUniforms.uFadeAlpha.value = fade;
+        this.floraUniforms.uFadeAlpha.value = fade;
       }
       if (this.routeDistance >= this.routeLength * 0.995 || rFromCenter > 845.0) {
         this.mistUniforms.uFadeAlpha.value = 0.0;
@@ -953,11 +1320,10 @@ export class IslandTurtle extends ColossalBase {
   }
 
   private solveAllLegsIK(dt: number): void {
-    const swingFrac = 0.28;
-    const cycleProgress = (this.strideClock / TURTLE_STRIDE_PERIOD) * 1.0;
+    const swingFrac = 0.27;
+    const cycleProgress = this.strideClock / TURTLE_STRIDE_PERIOD;
     const maxSafeReach = (TURTLE_UPPER_LEN + TURTLE_LOWER_LEN - 0.12) * 0.96;
 
-    // Pass 1: update foot targets and ensure bodyPivot height keeps all stance legs within 0.96 * maxReach
     let requiredDrop = 0.0;
     for (const leg of this.legs) {
       const phase = (cycleProgress + leg.phaseOffset) % 1.0;
@@ -991,31 +1357,28 @@ export class IslandTurtle extends ColossalBase {
 
     if (requiredDrop > 0.0) {
       this.bodyPivot.position.y = Math.max(
-        6.2,
-        this.bodyPivot.position.y - Math.min(requiredDrop, 4.5)
+        9.5,
+        this.bodyPivot.position.y - Math.min(requiredDrop, 6.0)
       );
       this.root.updateMatrixWorld(true);
     }
 
-    // Pass 2: solve 2-bone IK for all 4 legs
     for (const leg of this.legs) {
       const phase = (cycleProgress + leg.phaseOffset) % 1.0;
       const isSwing = phase < swingFrac;
 
       if (isSwing) {
         const s = smoothstepNum(0.0, 1.0, phase / swingFrac);
-        const lift = Math.pow(Math.sin(s * Math.PI), 1.2) * 4.2;
+        const lift = Math.pow(Math.sin(s * Math.PI), 1.2) * 4.8;
         this.tmpFootWorld.lerpVectors(leg.plantWorld, leg.nextWorld, s);
         this.tmpFootWorld.y += lift;
       } else {
-        // World-space pinned stance: zero ground sliding
         this.tmpFootWorld.copy(leg.plantWorld);
       }
 
-      // Compute hip world position & solve 2-bone IK
       leg.hipPivot.getWorldPosition(this.tmpHipWorld);
       this.tmpBendDir
-        .set(leg.sideSign * 0.65, 0.15, leg.foreSign * 0.75)
+        .set(leg.sideSign * 0.68, 0.16, leg.foreSign * 0.72)
         .applyQuaternion(this.root.quaternion)
         .normalize();
 
@@ -1028,7 +1391,6 @@ export class IslandTurtle extends ColossalBase {
         this.tmpKneeWorld
       );
 
-      // Orient hipPivot -> kneeWorld in bodyPivot local space
       this.bodyPivot.getWorldQuaternion(this.tmpParentInvQuat).invert();
       this.tmpTargetDir
         .subVectors(this.tmpKneeWorld, this.tmpHipWorld)
@@ -1038,7 +1400,6 @@ export class IslandTurtle extends ColossalBase {
       leg.hipPivot.quaternion.copy(this.tmpRotQuat);
       leg.hipPivot.updateMatrixWorld(true);
 
-      // Orient kneePivot -> footWorld in hipPivot local space
       leg.hipPivot.getWorldQuaternion(this.tmpParentInvQuat).invert();
       this.tmpLocalKnee.copy(this.tmpKneeWorld);
       this.tmpLocalFoot.copy(this.tmpFootWorld);
@@ -1052,13 +1413,22 @@ export class IslandTurtle extends ColossalBase {
   }
 
   public getHeadPosition(out = new THREE.Vector3()): THREE.Vector3 {
-    this.headPivot.getWorldPosition(this.tmpHeadWorld);
+    const node7Pos = this.neckUniforms.uSpinePos.value[NECK_NODE_COUNT - 1];
+    const node7Quat = this.neckUniforms.uSpineQuat.value[NECK_NODE_COUNT - 1];
+    this.tmpSpineQuat.set(node7Quat.x, node7Quat.y, node7Quat.z, node7Quat.w);
+    this.tmpHeadLocal
+      .set(0, 0.85, 8.5)
+      .applyQuaternion(this.tmpSpineQuat)
+      .add(node7Pos);
+    this.neckSocketPivot.updateMatrixWorld(false);
+    this.tmpHeadWorld.copy(this.tmpHeadLocal).applyMatrix4(this.neckSocketPivot.matrixWorld);
     return out.copy(this.tmpHeadWorld);
   }
 
   public getFocusTargetPosition(out = new THREE.Vector3()): THREE.Vector3 {
-    this.bodyPivot.getWorldPosition(out);
-    out.y += 12.0;
-    return out;
+    this.bodyPivot.getWorldPosition(this.tmpBodyWorld);
+    this.tmpBodyWorld.y += 12.5;
+    this.getHeadPosition(this.tmpHeadWorld);
+    return out.lerpVectors(this.tmpBodyWorld, this.tmpHeadWorld, 0.42);
   }
 }

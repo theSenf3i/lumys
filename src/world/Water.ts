@@ -112,8 +112,8 @@ export class Water {
     this.shared = shared;
     this.reflectionScale = preset.waterReflectionScale;
 
-    const rtWidth = Math.max(2, Math.round(drawingWidth * this.reflectionScale));
-    const rtHeight = Math.max(2, Math.round(drawingHeight * this.reflectionScale));
+    const rtWidth = Math.min(640, Math.max(2, Math.round(drawingWidth * this.reflectionScale)));
+    const rtHeight = Math.min(360, Math.max(2, Math.round(drawingHeight * this.reflectionScale)));
     this.reflectionTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
       type: THREE.HalfFloatType,
       format: THREE.RGBAFormat,
@@ -182,8 +182,8 @@ export class Water {
   ): void {
     if (this.disposed) return;
     this.reflectionScale = reflectionScale;
-    const w = Math.max(2, Math.round(drawingWidth * this.reflectionScale));
-    const h = Math.max(2, Math.round(drawingHeight * this.reflectionScale));
+    const w = Math.min(640, Math.max(2, Math.round(drawingWidth * this.reflectionScale)));
+    const h = Math.min(360, Math.max(2, Math.round(drawingHeight * this.reflectionScale)));
     if (this.reflectionTarget.width !== w || this.reflectionTarget.height !== h) {
       this.reflectionTarget.setSize(w, h);
     }

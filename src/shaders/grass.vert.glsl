@@ -10,6 +10,12 @@ varying vec3 vNormal;
 varying float vHeightNorm;
 varying vec4 vBladeMeta;
 varying float vFadeAlpha;
+varying float vPatchBlend;
+
+float fbm2DGrassFast(vec2 p) {
+  mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+  return noise2D(p) * 0.68 + noise2D(rot * p * 2.04 + vec2(17.13, 31.71)) * 0.32;
+}
 
 void main() {
   vWorldPos = vec3(0.0);
@@ -17,13 +23,14 @@ void main() {
   vHeightNorm = saturate(position.y);
   vBladeMeta = aBladeMeta;
   vFadeAlpha = 0.0;
+  vPatchBlend = 0.5;
 
   vec4 instOriginWorld = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
   float camDistXZ = length(instOriginWorld.xz - cameraPosition.xz);
 
-  // Planar reflection optimization: keep riverbank reeds and near-shore grass, cull distant upland grass
+  // Planar reflection optimization: cull grass blades in reflection pass (riverbanks & trees reflect cleanly)
   bool isReflectionPass = cameraPosition.y < uWaterLevel;
-  if (isReflectionPass && aBladeMeta.w < 0.75 && camDistXZ > 42.0) {
+  if (isReflectionPass && aBladeMeta.w < 0.75) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
@@ -37,8 +44,13 @@ void main() {
     return;
   }
 
-  float hScale = aBladeMeta.y * mix(0.22, 1.0, distFade);
-  float wScale = aBladeMeta.z * mix(0.45, 1.0, distFade);
+  // Evaluate meadow brushstroke patch once per vertex instead of per fragment
+  float macroMeadow = noise2D(instOriginWorld.xz * 0.011);
+  float midPatch = noise2D(instOriginWorld.xz * 0.048 + vec2(7.1, 3.9));
+  vPatchBlend = smoothstep(0.24, 0.76, macroMeadow * 0.56 + midPatch * 0.44);
+
+  float hScale = aBladeMeta.y * mix(0.24, 1.0, distFade);
+  float wScale = aBladeMeta.z * mix(0.52, 1.08, distFade);
   vec3 localPos = vec3(position.x * wScale, position.y * hScale, position.z * wScale);
 
   vec4 worldPos = modelMatrix * instanceMatrix * vec4(localPos, 1.0);
@@ -46,9 +58,9 @@ void main() {
   float hNorm = saturate(position.y);
   float bendWeight = hNorm * hNorm;
 
-  // 2D fBm wind waves synced to uWindDir & uWindStrength
-  vec2 windUV = instOriginWorld.xz * 0.045 - uWindDir * (uTime * (0.45 + uWindStrength * 0.55));
-  float gustWave = fbm2D(windUV);
+  // Smooth 2-octave wind waves synced to uWindDir & uWindStrength
+  vec2 windUV = instOriginWorld.xz * 0.042 - uWindDir * (uTime * (0.45 + uWindStrength * 0.55));
+  float gustWave = fbm2DGrassFast(windUV);
   float flutter = sin(uTime * (2.6 + aBladeMeta.x * 1.4) + instOriginWorld.x * 0.9 + instOriginWorld.z * 0.7) * 0.14;
   float reedStiff = mix(1.0, 0.65, step(0.75, aBladeMeta.w));
   float windPush = ((gustWave * 0.85 + 0.15) * reedStiff + flutter) * uWindStrength;
@@ -69,7 +81,7 @@ void main() {
   float nLen = length(instNormal);
   vec3 baseWorldN = nLen > 1e-4 ? instNormal / nLen : vec3(0.0, 1.0, 0.0);
   vec3 bentN = baseWorldN + vec3(totalDispXZ.x * 0.22, 0.0, totalDispXZ.y * 0.22);
-  vNormal = normalize(mix(bentN, vec3(0.0, 1.0, 0.0), 0.55));
+  vNormal = normalize(mix(bentN, vec3(0.0, 1.0, 0.0), 0.56));
 
   vWorldPos = worldPos.xyz;
   vHeightNorm = hNorm;

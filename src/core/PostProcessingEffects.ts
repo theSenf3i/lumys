@@ -107,33 +107,33 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   float bio = clamp(uBioluminescence, 0.0, 1.0);
   float dayFactor = smoothstep(-0.04, 0.25, uSunDir.y) * (1.0 - 0.65 * bio);
 
-  // Kappa cool blue-violet shadow undertone (#2B2D54 / #334575 linear harmony)
-  float shadowMask = (1.0 - smoothstep(0.012, 0.23, lum)) * (1.0 - 0.58 * bio);
-  vec3 kappaShadowTint = vec3(0.90, 0.94, 1.14);
-  vec3 kappaShadowLift = vec3(0.010, 0.013, 0.033);
-  col = col * mix(vec3(1.0), kappaShadowTint, shadowMask * 0.44) +
-    kappaShadowLift * shadowMask * (0.24 + 0.30 * dayFactor);
+  // Kappa cool cerulean/violet shadow undertone (#292D5C / #2F477F linear harmony, zero muddy grey)
+  float shadowMask = (1.0 - smoothstep(0.012, 0.26, lum)) * (1.0 - 0.56 * bio);
+  vec3 kappaShadowTint = vec3(0.84, 0.93, 1.22);
+  vec3 kappaShadowLift = vec3(0.009, 0.014, 0.038);
+  col = col * mix(vec3(1.0), kappaShadowTint, shadowMask * 0.52) +
+    kappaShadowLift * shadowMask * (0.24 + 0.34 * dayFactor);
 
-  // Warm golden sunlit highlights (#FFE6BE / #FFC67D linear harmony)
-  float highlightMask = smoothstep(0.24, 1.15, lum) * dayFactor;
-  col *= mix(vec3(1.0), vec3(1.045, 1.005, 0.935), highlightMask * 0.52);
+  // Warm golden-olive & sunlit ochre highlights (#FFE8BE / #FFC876 linear harmony)
+  float highlightMask = smoothstep(0.20, 1.08, lum) * dayFactor;
+  col *= mix(vec3(1.0), vec3(1.058, 1.022, 0.915), highlightMask * 0.56);
 
-  // Gentle organic contrast & restrained painterly vibrance
-  vec3 graded = pow(max(col, vec3(1e-5)), vec3(1.022)) * 1.015;
+  // Pre-AgX painterly gouache contrast & selective vibrance so AgX preserves lush chroma
+  vec3 graded = pow(max(col, vec3(1e-5)), vec3(1.035)) * 1.032;
   float maxC = max(graded.r, max(graded.g, graded.b));
   float minC = min(graded.r, min(graded.g, graded.b));
   float sat = (maxC - minC) / max(maxC, 1e-4);
-  float vibrance = (1.0 - sat) * 0.055;
+  float vibrance = (1.0 - sat) * 0.145;
   float gradedLum = dot(graded, vec3(0.2126, 0.7152, 0.0722));
   graded = mix(vec3(gradedLum), graded, 1.0 + vibrance);
 
-  // Subtle contemplative edge vignette (~0.135 resting -> ~0.38 during ColossalFocus)
+  // Subtle contemplative edge vignette (~0.125 resting -> ~0.37 during ColossalFocus)
   vec2 centered = uv - 0.5;
   centered.x *= mix(1.0, aspect, 0.32);
   float edgeDist = length(centered);
-  float vigMask = smoothstep(0.32, 0.88, edgeDist);
-  float vigStrength = mix(0.135, 0.38, clamp(uFocusAmount, 0.0, 1.0));
-  vec3 vigCoolEdge = vec3(0.84, 0.87, 0.96);
+  float vigMask = smoothstep(0.34, 0.89, edgeDist);
+  float vigStrength = mix(0.125, 0.37, clamp(uFocusAmount, 0.0, 1.0));
+  vec3 vigCoolEdge = vec3(0.83, 0.87, 0.97);
   graded *= mix(vec3(1.0), vigCoolEdge * (1.0 - vigStrength), vigMask);
 
   outputColor = vec4(max(graded, vec3(0.0)), inputColor.a);
@@ -195,7 +195,7 @@ export class VolumetricGodRaysEffect extends Effect {
     preset: QualityPresetConfig
   ): void {
     const u = shared.uniforms;
-    this.setNumSteps(preset.name === 'Ultra' ? 28 : 16);
+    this.setNumSteps(preset.name === 'Ultra' ? 16 : 10);
 
     const sunDir = u.uSunDir.value;
     this.uSunDir.copy(sunDir);

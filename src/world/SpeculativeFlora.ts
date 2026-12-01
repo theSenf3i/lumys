@@ -673,6 +673,7 @@ export class SpeculativeFlora {
     this.materials.push(particleMat);
 
     const particleMesh = new THREE.Mesh(this.particleGeometry, particleMat);
+    particleMesh.layers.set(1);
     particleMesh.frustumCulled = false;
     particleMesh.renderOrder = 5;
     this.group.add(particleMesh);
