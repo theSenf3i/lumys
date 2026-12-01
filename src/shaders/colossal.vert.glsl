@@ -12,6 +12,7 @@ attribute vec4 aColossalData;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec3 vLocalPos;
+varying vec3 vLocalNormal;
 varying vec4 vColossalData;
 varying vec2 vUv;
 
@@ -54,8 +55,8 @@ void main() {
   float waveCoord = aColossalData.w;
 
   if (uSpecies < 0.5 && uUseSpineSkin > 0.5) {
-    // IslandTurtle: continuous 8-node sinuous neck + ancient head spine skinning (restZ in [0..63]m)
-    float spineT = clamp(pos.z / 63.0, 0.0, 1.0);
+    // IslandTurtle: continuous 8-node sinuous neck + ancient head spine skinning (restZ in [0..73.5]m)
+    float spineT = clamp(pos.z / 73.5, 0.0, 1.0);
     float fIdx = spineT * 7.0;
     vec3 skinPos = vec3(0.0);
     vec3 skinNrm = vec3(0.0);
@@ -66,7 +67,7 @@ void main() {
       float w = max(0.0, 1.0 - distIdx);
       w = w * w * (3.0 - 2.0 * w);
       if (w > 0.0001) {
-        float restZ = float(k) * 9.0;
+        float restZ = float(k) * 10.5;
         vec3 off = vec3(pos.x, pos.y, pos.z - restZ);
         skinPos += (uSpinePos[k] + quatRotate(uSpineQuat[k], off)) * w;
         skinNrm += quatRotate(uSpineQuat[k], nrm) * w;
@@ -211,6 +212,8 @@ void main() {
   vec3 worldN = mat3(modelMatrix) * nrm;
   float wnLen = length(worldN);
   vNormal = wnLen > 1e-4 ? worldN / wnLen : vec3(0.0, 1.0, 0.0);
+  float lnLen = length(normal);
+  vLocalNormal = lnLen > 1e-4 ? normal / lnLen : vec3(0.0, 1.0, 0.0);
   vWorldPos = worldPos.xyz;
   vLocalPos = restPos;
   vColossalData = aColossalData;

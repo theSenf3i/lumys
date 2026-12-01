@@ -29,134 +29,91 @@ const mat3 CLOUD_ROT_1 = mat3(
 
 // Smooth sculptural C1-continuous puff shaping for clean painterly gouache billows
 float puff3D(vec3 p) {
-  return smoothstep(0.20, 0.80, noise3D(p));
+  return smoothstep(0.16, 0.84, noise3D(p));
 }
 
 float fbm2DFast(vec2 p) {
   return 0.667 * noise2D(p) + 0.333 * noise2D(p * 2.07 + vec2(17.13, 31.71));
 }
 
-// Pure-float 4x4 toroidal blue-noise jitter with per-tile flip/shift
-float cloudBlueJitter(vec2 fragCoord) {
-  vec2 cell = floor(fragCoord);
-  vec2 tile = floor(cell * 0.25);
-  float s = floor(hash12(tile) * 64.0);
-  vec2 shift = vec2(mod(s, 4.0), mod(floor(s * 0.25), 4.0));
-  vec2 local = mod(cell + shift, 4.0);
-  if (mod(floor(s * 0.0625), 2.0) > 0.5) {
-    local.x = 3.0 - local.x;
-  }
-  if (s >= 32.0) {
-    local.y = 3.0 - local.y;
-  }
-
-  vec4 row =
-    local.y < 0.5 ? vec4(0.0, 9.0, 4.0, 13.0) :
-    local.y < 1.5 ? vec4(11.0, 6.0, 15.0, 2.0) :
-    local.y < 2.5 ? vec4(5.0, 14.0, 1.0, 8.0) :
-                    vec4(10.0, 3.0, 12.0, 7.0);
-  float b =
-    local.x < 0.5 ? row.x :
-    local.x < 1.5 ? row.y :
-    local.x < 2.5 ? row.z : row.w;
-
-  return (b + hash12(cell)) * 0.0625;
-}
-
 float sampleCloudDensity(vec3 p, float hNorm, float nightClear, bool detailPass) {
-  if (hNorm <= 0.001 || hNorm >= 0.94) {
+  if (hNorm <= 0.001 || hNorm >= 0.98) {
     return 0.0;
   }
 
   vec2 cloudXZ = p.xz + uCloudOffset;
-  vec2 uv = cloudXZ * 0.00122;
+  vec2 uv = cloudXZ * 0.00118;
 
   // Cheap coarse 2D check first so empty sky skips warp & 3D noise immediately
   float coarseMacro = fbm2DFast(uv) * 0.95;
-  float covMin = mix(0.49, 0.55, nightClear);
-  if (coarseMacro < covMin - 0.12) {
+  float covMin = mix(0.48, 0.54, nightClear);
+  if (coarseMacro < covMin - 0.13) {
     return 0.0;
   }
 
-  float warp = noise2D(uv * 1.55 + vec2(uTime * 0.0018, 1.7));
+  float warp = detailPass ? noise2D(uv * 1.50 + vec2(uTime * 0.0018, 1.7)) : coarseMacro;
   float macro = coarseMacro * 0.78 + warp * 0.22;
-  float covMax = mix(0.71, 0.77, nightClear);
+  float covMax = mix(0.73, 0.79, nightClear);
   float coverage = smoothstep(covMin, covMax, macro);
   if (coverage <= 1e-4) {
     return 0.0;
   }
 
-  float topCap = mix(0.44, 0.94, coverage);
-  float cumulusProfile =
-    smoothstep(0.0, 0.20, hNorm) *
-    (1.0 - smoothstep(topCap * 0.48, topCap, hNorm));
-  if (cumulusProfile <= 1e-4) {
+  float topCap = mix(0.48, 0.98, coverage);
+  float relH = clamp(hNorm / max(topCap, 0.25), 0.0, 1.0);
+  if (relH >= 0.999) {
     return 0.0;
   }
+  // Smooth C2 arch profile prevents discrete terrace rings across billow domes
+  float sinArch = sin(relH * PI);
+  float cumulusProfile = sinArch * sinArch * smoothstep(0.0, 0.34, relH);
 
-  vec2 shearedXZ = cloudXZ - uWindDir * (hNorm * 105.0);
-  vec3 q = vec3(shearedXZ, p.y * 1.15 - uTime * 0.60);
+  vec2 shearedXZ = cloudXZ - uWindDir * (hNorm * 95.0);
+  vec3 q = vec3(shearedXZ, p.y * 1.08 - uTime * 0.55);
 
-  float n1 = puff3D(q * 0.0054);
+  float n1 = puff3D(q * 0.0050);
   float shape3D = n1;
-  if (detailPass) {
-    float n2 = puff3D((CLOUD_ROT_1 * q) * 0.0118 + vec3(2.3, 1.1, 4.7));
-    shape3D = n1 * 0.64 + n2 * 0.36;
+  if (detailPass && coverage * cumulusProfile > 0.08) {
+    float n2 = puff3D((CLOUD_ROT_1 * q) * 0.0105 + vec3(2.3, 1.1, 4.7));
+    shape3D = n1 * 0.68 + n2 * 0.32;
   }
 
   float baseShape = coverage * cumulusProfile;
-  float erodeStrength = mix(0.66, 0.50, coverage) * mix(0.78, 1.06, hNorm);
+  float erodeStrength = mix(0.54, 0.38, coverage) * mix(0.76, 1.02, relH);
   float sculpted = baseShape - (1.0 - shape3D) * erodeStrength;
-  return smoothstep(0.065, 0.335, max(sculpted, 0.0)) * 1.30;
+  // Wide soft gouache ramp eliminates contour slicing without needing stipple jitter
+  return smoothstep(0.0, 0.64, max(sculpted, 0.0)) * 1.10;
 }
 
 float sampleCloudDensityFast(vec3 p, float hNorm, float nightClear) {
-  if (hNorm <= 0.001 || hNorm >= 0.94) {
+  if (hNorm <= 0.001 || hNorm >= 0.98) {
     return 0.0;
   }
 
   vec2 cloudXZ = p.xz + uCloudOffset;
-  vec2 uv = cloudXZ * 0.00122;
+  vec2 uv = cloudXZ * 0.00118;
   float macro = fbm2DFast(uv) * 0.95;
-  float covMin = mix(0.49, 0.55, nightClear);
-  float covMax = mix(0.71, 0.77, nightClear);
+  float covMin = mix(0.48, 0.54, nightClear);
+  float covMax = mix(0.73, 0.79, nightClear);
   float coverage = smoothstep(covMin, covMax, macro);
   if (coverage <= 1e-4) {
     return 0.0;
   }
 
-  float topCap = mix(0.44, 0.94, coverage);
-  float cumulusProfile =
-    smoothstep(0.0, 0.20, hNorm) *
-    (1.0 - smoothstep(topCap * 0.48, topCap, hNorm));
-  if (cumulusProfile <= 1e-4) {
+  float topCap = mix(0.48, 0.98, coverage);
+  float relH = clamp(hNorm / max(topCap, 0.25), 0.0, 1.0);
+  if (relH >= 0.999) {
     return 0.0;
   }
+  float cumulusProfile = sin(relH * PI) * smoothstep(0.0, 0.28, relH);
 
-  vec2 shearedXZ = cloudXZ - uWindDir * (hNorm * 105.0);
-  vec3 q = vec3(shearedXZ, p.y * 1.15 - uTime * 0.60);
-  float n1 = puff3D(q * 0.0054);
+  vec2 shearedXZ = cloudXZ - uWindDir * (hNorm * 95.0);
+  vec3 q = vec3(shearedXZ, p.y * 1.08 - uTime * 0.55);
+  float n1 = puff3D(q * 0.0050);
   float baseShape = coverage * cumulusProfile;
-  float erodeStrength = mix(0.66, 0.50, coverage) * mix(0.78, 1.06, hNorm);
+  float erodeStrength = mix(0.56, 0.40, coverage) * mix(0.76, 1.02, relH);
   float sculpted = baseShape - (1.0 - n1) * erodeStrength;
-  return smoothstep(0.065, 0.335, max(sculpted, 0.0)) * 1.26;
-}
-
-float sampleLightOpticalDepth(
-  vec3 p,
-  float hNorm,
-  vec3 lightDir,
-  float nightClear,
-  bool detailPass
-) {
-  float stepY = max(lightDir.y, 0.10);
-  float invSlab = 1.0 / (CLOUD_TOP_ALT - CLOUD_BASE_ALT);
-  float d1 = sampleCloudDensityFast(p + lightDir * 42.0, saturate(hNorm + stepY * 42.0 * invSlab), nightClear);
-  if (!detailPass) {
-    return d1 * 2.05;
-  }
-  float d2 = sampleCloudDensityFast(p + lightDir * 125.0, saturate(hNorm + stepY * 125.0 * invSlab), nightClear);
-  return (d1 * 0.58 + d2 * 0.42) * 2.22;
+  return smoothstep(0.0, 0.52, max(sculpted, 0.0)) * 1.08;
 }
 
 void main() {
@@ -175,96 +132,111 @@ void main() {
   float discInner = max(b * b - cInner, 0.0);
   float discOuter = max(b * b - cOuter, 0.0);
 
-  bool isUltra = (uQualityLevel >= 0.5 || uCloudSteps >= 24.0);
+  bool isUltra = (uQualityLevel >= 0.5 || uCloudSteps >= 20.0);
   bool detailPass = (cameraPosition.y >= uWaterLevel);
-  int steps = !detailPass ? 4 : (isUltra ? 13 : 8);
+  int steps = !detailPass ? 4 : (isUltra ? 24 : 12);
 
+  // Span the full cloud shell smoothly [R_INNER..R_OUTER] with zero per-pixel jitter (100% stipple-free)
   float tStart = max(-b + sqrt(discInner), 0.0);
-  float maxSpan = mix(1380.0, 860.0, smoothstep(0.06, 0.45, rayDir.y));
-  float tEnd = min(-b + sqrt(discOuter), tStart + maxSpan);
-  if (tEnd <= tStart + 1.0) {
+  float tEnd = -b + sqrt(discOuter);
+  float rawSpan = tEnd - tStart;
+  if (rawSpan <= 1.0) {
     discard;
   }
 
-  float stepSize = safeDiv(tEnd - tStart, float(steps));
-  float jitter = cloudBlueJitter(gl_FragCoord.xy);
+  float stepSize = rawSpan / float(steps);
+  float opticalStepSize = min(stepSize, 128.0);
 
   float nightClear = 1.0 - smoothstep(-0.45, -0.08, uSunDir.y);
   float cosSun = dot(rayDir, uSunDir);
-  float sunPhase0 = mix(hgPhase(cosSun, -0.22), hgPhase(cosSun, 0.78), 0.76);
-  float sunPhase1 = mix(hgPhase(cosSun, -0.14), hgPhase(cosSun, 0.48), 0.76);
-  float sunWeight = smoothstep(-0.09, 0.05, uSunDir.y);
-  float sunGlowVis = smoothstep(-0.12, 0.14, uSunDir.y);
-  float lowSun = 1.0 - smoothstep(0.04, 0.38, uSunDir.y);
-  vec3 warmDawnGold = srgbToLinear(vec3(1.0, 0.7373, 0.5176)); // #FFBC84 luminous apricot-gold
-  vec3 warmSunTint = mix(uSunColor, mix(uSunColor, warmDawnGold, 0.48), lowSun);
+  float sunPhase0 = mix(hgPhase(cosSun, -0.20), hgPhase(cosSun, 0.72), 0.74);
+  float sunWeight = smoothstep(-0.10, 0.05, uSunDir.y);
+  float sunGlowVis = smoothstep(-0.14, 0.14, uSunDir.y);
+  float lowSun = smoothstep(-0.14, 0.02, uSunDir.y) * (1.0 - smoothstep(0.08, 0.42, uSunDir.y));
+  vec3 warmDawnGold = srgbToLinear(vec3(1.0, 0.7451, 0.5490));  // #FFBE8C luminous apricot-gold
+  vec3 warmRoseEdge = srgbToLinear(vec3(0.9686, 0.6196, 0.5686));// #F79E91 soft Kappa rose-peach
+  vec3 warmSunTint = mix(uSunColor, mix(warmDawnGold, warmRoseEdge, 0.35), lowSun * 0.62);
 
   float moonWeight = smoothstep(-0.04, 0.12, uMoonDir.y) * (1.0 - sunWeight);
   float cosMoon = dot(rayDir, uMoonDir);
-  float moonPhase = mix(hgPhase(cosMoon, -0.20), hgPhase(cosMoon, 0.74), 0.74);
+  float moonPhase = mix(hgPhase(cosMoon, -0.20), hgPhase(cosMoon, 0.72), 0.72);
   vec3 moonColor = srgbToLinear(vec3(0.7843, 0.8627, 0.9490));
 
-  // Clean Kappa periwinkle-indigo cloud undersides & creamy sunlit gouache tops (never murky grey-brown)
-  vec3 kappaCloudShadow = srgbToLinear(vec3(0.2471, 0.2863, 0.5020)); // #3F4980 cool periwinkle-indigo
-  vec3 cloudBaseKappa = mix(uAmbientSkyColor * 0.62, mix(uShadowTintColor * 1.25, kappaCloudShadow, 0.52), 0.60);
-  vec3 cloudTopAmbient = mix(uAmbientSkyColor * 0.76, warmSunTint * 0.48 + uAmbientSkyColor * 0.48, sunGlowVis * 0.48);
+  // Luminous Kappa periwinkle / cerulean-lavender cloud undersides & rose-apricot twilight washes (zero muddy grey)
+  vec3 colKappaPeriwinkle = srgbToLinear(vec3(0.4235, 0.5020, 0.7451)); // #6C80BE clean cerulean-periwinkle
+  vec3 colKappaLavender = srgbToLinear(vec3(0.4941, 0.4392, 0.6902));   // #7E70B0 soft twilight lavender-violet
+  vec3 dayShadowWash = mix(uAmbientSkyColor * 0.90, colKappaPeriwinkle, 0.58);
+  vec3 twilightShadowWash = mix(colKappaLavender, warmRoseEdge * 0.78 + colKappaLavender * 0.42, 0.46 + 0.34 * saturate(cosSun * 0.5 + 0.5));
+  vec3 nightShadowWash = mix(uAmbientSkyColor * 0.82, srgbToLinear(vec3(0.11, 0.17, 0.34)), 0.55);
+
+  vec3 cloudBaseKappa = mix(dayShadowWash, twilightShadowWash, lowSun * 0.82);
+  cloudBaseKappa = mix(cloudBaseKappa, nightShadowWash, nightClear);
+
+  vec3 cloudTopAmbient = mix(
+    uAmbientSkyColor * 1.06,
+    warmSunTint * 0.54 + uAmbientSkyColor * 0.62,
+    sunGlowVis * (0.46 + 0.34 * lowSun)
+  );
+  cloudTopAmbient = mix(cloudTopAmbient, nightShadowWash * 1.25, nightClear);
 
   vec3 rayOrigin = vec3(cameraPosition.x, rayOriginY, cameraPosition.z);
   float sigmaScale = detailPass
-    ? mix(0.0098, 0.0054, nightClear)
-    : mix(0.0085, 0.0048, nightClear);
+    ? mix(0.0080, 0.0046, nightClear)
+    : mix(0.0074, 0.0042, nightClear);
+  float invSlab = 1.0 / (CLOUD_TOP_ALT - CLOUD_BASE_ALT);
+  float sunStepY = max(uSunDir.y, 0.12) * 72.0 * invSlab;
 
   vec3 accumColor = vec3(0.0);
   float transmittance = 1.0;
 
-  for (int i = 0; i < 18; i++) {
+  for (int i = 0; i < 24; i++) {
     if (i >= steps) {
       break;
     }
 
-    float t = tStart + (float(i) + jitter) * stepSize;
+    float s = (float(i) + 0.5) / float(steps);
+    float t = tStart + s * rawSpan;
     vec3 p = rayOrigin + rayDir * t;
     vec2 dXZ = p.xz - cameraPosition.xz;
     float alt = p.y + dot(dXZ, dXZ) / (2.0 * EARTH_RADIUS);
     float hNorm = saturate((alt - CLOUD_BASE_ALT) / (CLOUD_TOP_ALT - CLOUD_BASE_ALT));
 
-    float density = sampleCloudDensity(p, hNorm, nightClear, detailPass);
-    if (density > 0.002) {
-      float edgeRim = 1.0 - smoothstep(0.14, 0.72, density);
+    float density = detailPass
+      ? sampleCloudDensity(p, hNorm, nightClear, true)
+      : sampleCloudDensityFast(p, hNorm, nightClear);
+
+    if (density > 1e-4) {
+      float edgeRim = 1.0 - smoothstep(0.08, 0.68, density);
       vec3 directSunLight = vec3(0.0);
 
       if (sunWeight > 1e-3) {
-        float sunOD = sampleLightOpticalDepth(p, hNorm, uSunDir, nightClear, detailPass);
-        float beer0 = exp(-sunOD * 1.28);
-        float beer1 = exp(-sunOD * 0.48);
-        float scatter =
-          beer0 * (0.20 + sunPhase0 * 1.30) +
-          beer1 * (0.20 + sunPhase1 * 1.18) * 0.46;
-        float powderRim = (1.0 - exp(-sunOD * 2.2)) * (0.62 + 0.82 * edgeRim);
-        scatter *= mix(0.70, 1.44, powderRim);
-        directSunLight = warmSunTint * clamp(uSunIntensity * 0.94, 0.38, 2.25) * sunWeight * scatter;
+        float sunOcc = detailPass
+          ? sampleCloudDensityFast(p + uSunDir * 72.0, saturate(hNorm + sunStepY), nightClear) * 1.45
+          : (1.0 - hNorm) * 0.85;
+        // Soft painterly Beer-powder illumination keeping shaded bases luminous rather than dark grey
+        float sunTrans = mix(0.28, 1.0, exp(-sunOcc * 1.05));
+        float scatter = sunTrans * (0.34 + sunPhase0 * 1.12) * (0.88 + 0.34 * edgeRim);
+        // Warm apricot/rose under-lighting at dawn & sunset along lower cloud rims
+        float underGlow = lowSun * (1.0 - smoothstep(0.0, 0.48, hNorm)) * (0.35 + 0.65 * edgeRim) * 0.42;
+        directSunLight = warmSunTint * clamp(uSunIntensity * 0.78, 0.34, 1.85) * sunWeight * (scatter + underGlow);
       }
 
       vec3 moonLight = vec3(0.0);
       if (moonWeight > 1e-3) {
-        float moonOD = sampleLightOpticalDepth(p, hNorm, uMoonDir, nightClear, false);
-        float moonBeer = max(exp(-moonOD * 0.95), 0.35 * exp(-moonOD * 0.25));
-        moonLight = moonColor * moonWeight * (0.12 + moonPhase * 0.62) * moonBeer * (1.0 + 0.45 * edgeRim);
+        float moonTrans = mix(0.42, 1.0, hNorm);
+        moonLight = moonColor * moonWeight * (0.16 + moonPhase * 0.56) * moonTrans * (1.0 + 0.35 * edgeRim);
       }
 
-      float heightAmbientFactor = (0.50 + 0.50 * hNorm) * mix(1.0, 0.48, nightClear);
-      vec3 ambientLight =
-        mix(cloudBaseKappa, cloudTopAmbient, smoothstep(0.12, 0.86, hNorm)) *
-        heightAmbientFactor * mix(0.78, 1.02, sunGlowVis);
+      vec3 ambientLight = mix(cloudBaseKappa, cloudTopAmbient, smoothstep(0.08, 0.82, hNorm));
 
       float sigma = density * sigmaScale;
-      float stepTrans = exp(-sigma * stepSize);
+      float stepTrans = exp(-sigma * opticalStepSize);
       float stepAlpha = 1.0 - stepTrans;
       vec3 stepColor = directSunLight + ambientLight + moonLight;
 
       accumColor += transmittance * stepColor * stepAlpha;
       transmittance *= stepTrans;
-      if (transmittance < 0.02) {
+      if (transmittance < 0.025) {
         break;
       }
     }

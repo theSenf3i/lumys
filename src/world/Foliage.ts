@@ -57,8 +57,8 @@ const GRASS_CHUNK_SIZE = 64.0;
 const GRASS_GRID_COUNT = Math.floor(WORLD_SIZE / GRASS_CHUNK_SIZE); // 32
 const HALF_WORLD = WORLD_SIZE * 0.5;
 const POOL_SIZE = 42;
-const MAX_GRASS_INSTANCES_PER_CHUNK = 18500;
-const MAX_GRASS_ATTEMPTS_PER_CHUNK = 23000;
+const MAX_GRASS_INSTANCES_PER_CHUNK = 16500;
+const MAX_GRASS_ATTEMPTS_PER_CHUNK = 21500;
 const CHUNKS_PER_FRAME_BUDGET = 4;
 
 const TREE_VARIANT_COUNT = 2;
@@ -104,35 +104,53 @@ function deterministicNoise3D(x: number, y: number, z: number, seed: number): nu
 }
 
 function buildBladeGeometry(): THREE.BufferGeometry {
-  // 3-segment tapered painterly ribbon: 7 vertices, 5 triangles, height normalized [0..1]
+  // 2-blade asymmetrically fanned painterly tuft (12 vertices, 8 triangles, height normalized [0..1]):
+  // Primary sweeping gouache blade + angled companion blade (~54 deg yaw) for lush foreground fullness.
   const positions = new Float32Array([
-    -0.068, 0.0, 0.0,
-     0.068, 0.0, 0.0,
-    -0.054, 0.34, -0.008,
-     0.054, 0.34, -0.008,
-    -0.032, 0.68, -0.028,
-     0.032, 0.68, -0.028,
-     0.0,   1.0,  -0.062
+    // Primary sweeping blade (7 verts, 3 segments)
+    -0.084, 0.0,   0.0,
+     0.084, 0.0,   0.0,
+    -0.066, 0.34, -0.010,
+     0.066, 0.34, -0.010,
+    -0.040, 0.68, -0.032,
+     0.040, 0.68, -0.032,
+     0.0,   1.0,  -0.072,
+    // Secondary fanned companion blade (5 verts, 2 segments, rotated ~54 deg & offset)
+     0.048, 0.0,   0.082,
+     0.132, 0.0,  -0.034,
+     0.082, 0.42,  0.044,
+     0.144, 0.42, -0.042,
+     0.152, 0.82,  0.022
   ]);
 
   const normals = new Float32Array([
-    0.0, 0.25, 0.968,
-    0.0, 0.25, 0.968,
-    0.0, 0.32, 0.947,
-    0.0, 0.32, 0.947,
-    0.0, 0.40, 0.916,
-    0.0, 0.40, 0.916,
-    0.0, 0.50, 0.866
+    0.0,   0.26, 0.966,
+    0.0,   0.26, 0.966,
+    0.0,   0.33, 0.944,
+    0.0,   0.33, 0.944,
+    0.0,   0.42, 0.908,
+    0.0,   0.42, 0.908,
+    0.0,   0.52, 0.854,
+    0.780, 0.28, 0.560,
+    0.780, 0.28, 0.560,
+    0.745, 0.38, 0.548,
+    0.745, 0.38, 0.548,
+    0.695, 0.50, 0.517
   ]);
 
   const uvs = new Float32Array([
-    0.0, 0.0,
-    1.0, 0.0,
-    0.1, 0.34,
-    0.9, 0.34,
+    0.0,  0.0,
+    1.0,  0.0,
+    0.1,  0.34,
+    0.9,  0.34,
     0.25, 0.68,
     0.75, 0.68,
-    0.5, 1.0
+    0.5,  1.0,
+    0.0,  0.0,
+    1.0,  0.0,
+    0.18, 0.42,
+    0.82, 0.42,
+    0.5,  0.82
   ]);
 
   const indices = [
@@ -140,7 +158,10 @@ function buildBladeGeometry(): THREE.BufferGeometry {
     1, 3, 2,
     2, 3, 4,
     3, 5, 4,
-    4, 5, 6
+    4, 5, 6,
+    7, 8, 9,
+    8, 10, 9,
+    9, 10, 11
   ];
 
   const geom = new THREE.BufferGeometry();

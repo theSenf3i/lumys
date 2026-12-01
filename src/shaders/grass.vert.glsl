@@ -49,8 +49,9 @@ void main() {
   float midPatch = noise2D(instOriginWorld.xz * 0.048 + vec2(7.1, 3.9));
   vPatchBlend = smoothstep(0.24, 0.76, macroMeadow * 0.56 + midPatch * 0.44);
 
-  float hScale = aBladeMeta.y * mix(0.24, 1.0, distFade);
-  float wScale = aBladeMeta.z * mix(0.52, 1.08, distFade);
+  float nearFullness = 1.0 + 0.22 * (1.0 - smoothstep(2.0, 24.0, camDistXZ));
+  float hScale = aBladeMeta.y * mix(0.24, 1.04, distFade);
+  float wScale = aBladeMeta.z * mix(0.56, 1.14, distFade) * nearFullness;
   vec3 localPos = vec3(position.x * wScale, position.y * hScale, position.z * wScale);
 
   vec4 worldPos = modelMatrix * instanceMatrix * vec4(localPos, 1.0);

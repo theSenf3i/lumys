@@ -22,31 +22,32 @@ void main() {
   float camDist = length(viewVec);
   vec3 V = camDist > 1e-4 ? viewVec / camDist : vec3(0.0, 1.0, 0.0);
 
-  // Luminous Kappa palette harmonized seamlessly with terrain.frag.glsl
-  vec3 colMossDeep = srgbToLinear(vec3(0.1333, 0.2863, 0.1765));     // #22492D deep viridian-emerald root
-  vec3 colMeadowOlive = srgbToLinear(vec3(0.3216, 0.4980, 0.2157));  // #527F37 lush sunlit meadow green-olive
-  vec3 colGoldenTip = srgbToLinear(vec3(0.6353, 0.7451, 0.2863));    // #A2BE49 luminous golden-chartreuse tip
-  vec3 colReedBase = srgbToLinear(vec3(0.2588, 0.3765, 0.2000));     // #426033 deep olive reed
-  vec3 colReedTip = srgbToLinear(vec3(0.7373, 0.6784, 0.3686));      // #BCAD5E sunlit golden-wheat reed
-  vec3 colKappaViolet = srgbToLinear(vec3(0.1608, 0.1765, 0.3608));  // #292D5C KAPPA_SHADOW_VIOLET
-  vec3 colKappaIndigo = srgbToLinear(vec3(0.1843, 0.2784, 0.4980));  // #2F477F KAPPA_SHADOW_INDIGO
-  vec3 colKappaTwilight = srgbToLinear(vec3(0.3569, 0.3373, 0.5725));// #5B5692 KAPPA_SHADOW_TWILIGHT
-  vec3 colMoonSilver = srgbToLinear(vec3(0.7843, 0.8627, 0.9490));   // #C8DCF2 MOON_SILVER_CYAN
+  // Luminous Kappa palette harmonized seamlessly with terrain.frag.glsl root bed
+  vec3 colRootTeal = srgbToLinear(vec3(0.0627, 0.1686, 0.2118));      // #102B36 deep cool teal-indigo root
+  vec3 colMossDeep = srgbToLinear(vec3(0.0863, 0.2471, 0.1608));      // #163F29 deep viridian-emerald base
+  vec3 colMeadowOlive = srgbToLinear(vec3(0.2941, 0.4902, 0.2078));   // #4B7D35 lush sunlit meadow green-olive
+  vec3 colGoldenTip = srgbToLinear(vec3(0.6667, 0.7765, 0.2902));     // #AAC64A luminous golden-chartreuse tip
+  vec3 colReedBase = srgbToLinear(vec3(0.1098, 0.2588, 0.2039));      // #1C4234 deep viridian-teal reed root
+  vec3 colReedTip = srgbToLinear(vec3(0.7137, 0.6784, 0.3451));       // #B6AD58 sunlit golden-olive reed tip
+  vec3 colKappaViolet = srgbToLinear(vec3(0.1608, 0.1765, 0.3608));   // #292D5C KAPPA_SHADOW_VIOLET
+  vec3 colKappaIndigo = srgbToLinear(vec3(0.1843, 0.2784, 0.4980));   // #2F477F KAPPA_SHADOW_INDIGO
+  vec3 colKappaTwilight = srgbToLinear(vec3(0.3569, 0.3373, 0.5725)); // #5B5692 KAPPA_SHADOW_TWILIGHT
+  vec3 colMoonSilver = srgbToLinear(vec3(0.7843, 0.8627, 0.9490));    // #C8DCF2 MOON_SILVER_CYAN
 
   // Zero fragment noise: use vertex-interpolated vPatchBlend for painterly meadow brushstroke grouping
-  vec3 meadowBase = mix(colMossDeep, colMeadowOlive, 0.38 + 0.56 * vPatchBlend);
-  vec3 meadowMid = mix(colMeadowOlive, colGoldenTip, 0.28 + 0.44 * vBladeMeta.x);
-  vec3 meadowTop = mix(meadowMid, colGoldenTip * 1.12, smoothstep(0.34, 0.94, vHeightNorm));
-  vec3 meadowAlbedo = mix(meadowBase, meadowTop, smoothstep(0.06, 0.86, vHeightNorm));
+  vec3 meadowBase = mix(colRootTeal, colMossDeep, 0.42 + 0.50 * vPatchBlend);
+  vec3 meadowMid = mix(colMeadowOlive, colGoldenTip, 0.24 + 0.42 * vBladeMeta.x);
+  vec3 meadowTop = mix(meadowMid, colGoldenTip * 1.12, smoothstep(0.36, 0.94, vHeightNorm));
+  vec3 meadowAlbedo = mix(meadowBase, meadowTop, smoothstep(0.08, 0.86, vHeightNorm));
 
-  vec3 reedMid = mix(colReedBase, colMeadowOlive, 0.40);
-  vec3 reedAlbedo = mix(reedMid, colReedTip, smoothstep(0.30, 0.94, vHeightNorm));
+  vec3 reedMid = mix(colReedBase, colMeadowOlive, 0.46);
+  vec3 reedAlbedo = mix(colReedBase, mix(reedMid, colReedTip, smoothstep(0.24, 0.92, vHeightNorm)), smoothstep(0.04, 0.72, vHeightNorm));
 
   float isReed = step(0.75, vBladeMeta.w);
   vec3 albedo = mix(meadowAlbedo, reedAlbedo, isReed);
   albedo *= mix(0.90, 1.12, vBladeMeta.x);
 
-  float rootAO = mix(0.46, 1.0, smoothstep(0.0, 0.62, vHeightNorm));
+  float rootAO = mix(0.30, 1.0, smoothstep(0.02, 0.68, vHeightNorm));
 
   // Kappa painterly gouache lighting + golden chlorophyll backlit SSS
   float sunVis = smoothstep(-0.08, 0.02, uSunDir.y);

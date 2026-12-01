@@ -10,6 +10,7 @@ uniform float uGlowHueMix;
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying vec3 vLocalPos;
+varying vec3 vLocalNormal;
 varying vec4 vColossalData;
 varying vec2 vUv;
 
@@ -57,75 +58,134 @@ float evalSkyRayWingBio(vec2 uvCoord, vec3 N, float vertexBio) {
   return res;
 }
 
-vec3 evalTurtleAlbedo(vec3 localPos, vec3 N, float matZone, float waveCoord) {
-  vec3 colSlateCerulean = srgbToLinear(vec3(0.2471, 0.3373, 0.4314)); // #3F566E cool Kappa cliff slate
-  vec3 colBasaltDeep = srgbToLinear(vec3(0.1765, 0.2431, 0.3333));    // #2D3E55 deep blue-grey crevice stone
-  vec3 colStrataOchre = srgbToLinear(vec3(0.5451, 0.4824, 0.3608));   // #8B7B5C warm sunlit sandstone ledge
-  vec3 colMossDeep = srgbToLinear(vec3(0.1686, 0.3137, 0.1882));      // #2B5030 rich viridian-emerald moss
-  vec3 colMeadowOlive = srgbToLinear(vec3(0.3647, 0.5020, 0.2275));   // #5D803A sunlit meadow olive
-  vec3 colGoldenTip = srgbToLinear(vec3(0.6588, 0.7451, 0.3059));     // #A8BE4E luminous golden-chartreuse
-  vec3 colScuteArmor = srgbToLinear(vec3(0.2353, 0.3176, 0.3137));    // #3C5150 weathered chelonian scute
-  vec3 colScuteMoss = srgbToLinear(vec3(0.3255, 0.4392, 0.2784));     // #537047 mossy dorsal neck/limb plate
-  vec3 colThroatSlate = srgbToLinear(vec3(0.1843, 0.2275, 0.2863));   // #2F3A49 shaded throat/ventral hide
-  vec3 colBarkUmber = srgbToLinear(vec3(0.3451, 0.2824, 0.2118));     // #584836 gnarled carapace bark
+vec3 evalTurtleAlbedo(vec3 localPos, vec3 N, float matZone, float waveCoord, vec2 uvCoord, float vertAO) {
+  vec3 colSlateCerulean = srgbToLinear(vec3(0.2471, 0.3451, 0.4510)); // #3F5873 cool Kappa cliff slate
+  vec3 colBasaltDeep = srgbToLinear(vec3(0.1569, 0.2235, 0.3255));    // #283953 deep blue-indigo crevice stone
+  vec3 colStrataOchre = srgbToLinear(vec3(0.5569, 0.4902, 0.3608));   // #8E7D5C warm sunlit sandstone ledge
+  vec3 colMossDeep = srgbToLinear(vec3(0.1451, 0.3020, 0.1843));      // #254D2F rich viridian-emerald moss
+  vec3 colMeadowOlive = srgbToLinear(vec3(0.3686, 0.5216, 0.2275));   // #5E853A sunlit meadow olive
+  vec3 colGoldenTip = srgbToLinear(vec3(0.6784, 0.7647, 0.3059));     // #ADC34E luminous golden-chartreuse
+  vec3 colScuteCrease = srgbToLinear(vec3(0.1098, 0.1647, 0.2431));   // #1C2A3E crisp dark dermal groove
+  vec3 colScuteSlate = srgbToLinear(vec3(0.2824, 0.4000, 0.3882));    // #486663 weathered celadon-slate scute
+  vec3 colScuteMoss = srgbToLinear(vec3(0.4157, 0.5647, 0.2941));     // #6A904B mossy dorsal neck/limb plate
+  vec3 colScuteHighlight = srgbToLinear(vec3(0.5686, 0.6784, 0.3490));// #91AD59 sunlit moss-ochre plate edge
+  vec3 colThroatSlate = srgbToLinear(vec3(0.1490, 0.2039, 0.2824));   // #263448 shaded ventral throat hide
+  vec3 colBeakKeratin = srgbToLinear(vec3(0.3922, 0.4588, 0.3686));   // #64755E weathered chelonian horn beak
+  vec3 colBeakRidge = srgbToLinear(vec3(0.5451, 0.5765, 0.4275));     // #8B936D sunlit keratin tomium shield
+  vec3 colBarkUmber = srgbToLinear(vec3(0.3333, 0.2706, 0.2078));     // #554535 gnarled carapace bark
   vec3 colBarkRidge = srgbToLinear(vec3(0.4627, 0.4157, 0.3412));     // #766A57 weathered bark ridge
-  vec3 colFlowerCobalt = srgbToLinear(vec3(0.2392, 0.3373, 0.7216));  // #3D56B8 Kappa cobalt wildflower
-  vec3 colFlowerGold = srgbToLinear(vec3(0.8784, 0.6784, 0.3137));    // #E0AD50 warm golden blossom
+  vec3 colFlowerCobalt = srgbToLinear(vec3(0.1412, 0.3098, 0.9490));  // #244FF2 vibrant Kappa cobalt-ultramarine
+  vec3 colFlowerCoral = srgbToLinear(vec3(0.9294, 0.5451, 0.5294));   // #ED8B87 coral-blossom / orchid rim petal
+  vec3 colFlowerGold = srgbToLinear(vec3(0.9686, 0.8157, 0.3059));    // #F7D04E luminous primrose-gold spray
 
   float strata = fbm2DPainterly(vec2((localPos.x + localPos.z) * 0.11, localPos.y * 0.38));
   float brush = triplanarFbm(localPos * 0.24, N);
 
   if (matZone >= 2.5) {
-    return srgbToLinear(vec3(0.80, 0.60, 0.30));
+    float irisRing = smoothstep(0.45, 0.90, abs(N.x));
+    vec3 colAmberIris = srgbToLinear(vec3(0.92, 0.66, 0.24));
+    vec3 colDeepPupil = srgbToLinear(vec3(0.14, 0.11, 0.10));
+    return mix(colAmberIris, colDeepPupil, irisRing * 0.72);
   }
 
   if (matZone > 1.18 && matZone < 1.65) {
-    // Botanical wildflower tufts crowning carapace meadow ledges (turtle_t388s / turtle_t400s)
-    float blossomMix = smoothstep(1.22, 1.48, matZone);
-    vec3 petalCol = mix(colFlowerCobalt, colFlowerGold, blossomMix);
-    return mix(colMeadowOlive, petalCol, smoothstep(0.18, 0.72, waveCoord + (brush - 0.5) * 0.35));
+    // Botanical wildflower spires & rim blossoms (turtle_t388s / turtle_t400s)
+    vec3 petalCol = colFlowerCobalt;
+    if (matZone > 1.42) {
+      petalCol = colFlowerGold;
+    } else if (matZone > 1.31) {
+      petalCol = mix(colFlowerCoral, srgbToLinear(vec3(0.82, 0.42, 0.88)), smoothstep(0.38, 0.68, brush));
+    } else {
+      petalCol = mix(colFlowerCobalt, srgbToLinear(vec3(0.29, 0.46, 1.0)), smoothstep(0.35, 0.75, brush));
+    }
+    return mix(colMeadowOlive, petalCol, smoothstep(0.12, 0.52, waveCoord));
   }
 
   if (matZone > 0.75 && matZone <= 1.18) {
-    // Living island canopy crowns, cliff ferns, meadow tufts & hanging rim vines
-    vec3 shadowCrown = mix(colBasaltDeep * 0.65, colMossDeep, 0.72);
-    vec3 midCrown = mix(colMossDeep, colMeadowOlive, smoothstep(0.22, 0.74, brush));
-    vec3 litCrown = mix(colMeadowOlive, colGoldenTip, 0.55 + 0.35 * waveCoord);
-    float tuft = saturate(waveCoord * 0.68 + brush * 0.42);
-    return mix(shadowCrown, mix(midCrown, litCrown, smoothstep(0.32, 0.86, tuft)), smoothstep(0.08, 0.62, tuft));
+    if (matZone < 0.90) {
+      // Shaded hanging mossy rim draperies beneath carapace overhang (turtle_t400s / turtle_t412s)
+      vec3 deepDrape = mix(colBasaltDeep * 0.56, colMossDeep * 0.88, smoothstep(0.20, 0.78, brush));
+      vec3 leafVeil = mix(colMossDeep * 0.78, colScuteSlate * 0.76, smoothstep(0.45, 0.85, strata));
+      return mix(deepDrape, leafVeil, saturate(waveCoord * 0.55 + brush * 0.35));
+    }
+    // Living island canopy crowns, understory shrubs & crown sword-grass
+    vec3 shadowCrown = mix(colBasaltDeep * 0.62, colMossDeep, 0.78);
+    vec3 midCrown = mix(colMossDeep, colMeadowOlive, smoothstep(0.18, 0.72, brush));
+    vec3 litCrown = mix(colMeadowOlive, colGoldenTip, 0.60 + 0.36 * waveCoord);
+    float tuft = saturate(waveCoord * 0.66 + brush * 0.44);
+    return mix(shadowCrown, mix(midCrown, litCrown, smoothstep(0.28, 0.84, tuft)), smoothstep(0.06, 0.58, tuft));
   }
 
   if (matZone > 0.45 && matZone <= 0.75) {
     // Gnarled primordial tree trunks anchored on carapace terraces
     float barkGrain = fbm2DPainterly(vec2((localPos.x - localPos.z) * 1.45, localPos.y * 0.55));
     vec3 bark = mix(colBarkUmber, colBarkRidge, smoothstep(0.30, 0.74, barkGrain));
-    float mossCreep = smoothstep(0.28, 0.72, N.y + (brush - 0.5) * 0.45);
-    return mix(bark, colMossDeep, mossCreep * 0.58);
+    float mossCreep = smoothstep(0.22, 0.68, N.y + (brush - 0.5) * 0.45);
+    return mix(bark, colMossDeep, mossCreep * 0.66);
   }
 
-  if (matZone > 0.15 && matZone <= 0.45) {
-    // Elongated plated neck, ancient chelonian head & weighty pillar limbs (turtle_t400s / turtle_t432s)
-    float plateBand = abs(sin(localPos.z * 0.52 + (brush - 0.5) * 1.35));
-    float plateFace = smoothstep(0.22, 0.68, plateBand);
-    float dorsalMask = smoothstep(-0.18, 0.42, N.y + (brush - 0.5) * 0.28);
-    vec3 dorsalPlate = mix(colScuteArmor, colScuteMoss, smoothstep(0.32, 0.76, brush) * plateFace);
-    dorsalPlate = mix(dorsalPlate, colSlateCerulean * 1.08, (1.0 - plateFace) * 0.36);
-    vec3 mossFleck = mix(colMossDeep, colMeadowOlive, 0.45);
-    dorsalPlate = mix(dorsalPlate, mossFleck, smoothstep(0.50, 0.84, strata * 0.6 + brush * 0.4) * dorsalMask * 0.62);
-    return mix(colThroatSlate, dorsalPlate, dorsalMask);
+  if (matZone > 0.34 && matZone <= 0.45) {
+    // Chelonian keratinous beak shield, jaw rhamphotheca & stone-keratin toes (overview_t215s / turtle_t412s)
+    vec3 keratin = mix(colBeakKeratin, colBeakRidge, smoothstep(0.30, 0.74, brush * 0.65 + strata * 0.35));
+    keratin = mix(keratin, colScuteMoss * 0.92, smoothstep(0.35, 0.78, N.y) * 0.38);
+    float mouthSeamMask = 1.0 - smoothstep(0.18, 0.42, vertAO);
+    return mix(keratin, colScuteCrease * 0.55, mouthSeamMask * 0.88);
+  }
+
+  if (matZone > 0.31 && matZone <= 0.345) {
+    // Cranial, supraorbital brow & jugal cheek dermal armor (organic plaques, zero neck brick tiling)
+    float dorsalMask = smoothstep(-0.24, 0.38, N.y + (brush - 0.5) * 0.18);
+    float plaque = smoothstep(0.24, 0.74, brush * 0.60 + strata * 0.40);
+    vec3 cranialFace = mix(colScuteSlate, colScuteMoss, plaque);
+    cranialFace = mix(cranialFace, colScuteHighlight, smoothstep(0.56, 0.86, brush) * dorsalMask * 0.44);
+    float grooveAO = smoothstep(0.20, 0.58, vertAO);
+    vec3 armoredSkull = mix(colScuteCrease * 0.80, cranialFace, 0.24 + 0.76 * grooveAO);
+    vec3 jawUnderside = mix(colThroatSlate * 0.88, colScuteSlate * 0.76, smoothstep(0.28, 0.72, brush) * 0.42);
+    return mix(jawUnderside, armoredSkull, dorsalMask);
+  }
+
+  if (matZone > 0.26 && matZone <= 0.31) {
+    // Elongated Nohu neck armor synced in Z-origin (-3m), 15-row frequency (71m) & column phase with geometry
+    float rowCoord = (localPos.z + 3.0) * (15.0 / 71.0) + (brush - 0.5) * 0.16;
+    float rowIdx = floor(rowCoord);
+    float rowFrac = abs(fract(rowCoord) - 0.5) * 2.0;
+    float colStagger = mod(rowIdx, 2.0) * 0.5;
+    float colFrac = abs(fract(uvCoord.x * 7.0 + 0.5 + colStagger + (strata - 0.5) * 0.14) - 0.5) * 2.0;
+    float tileInterior = (1.0 - smoothstep(0.66, 0.92, rowFrac)) * (1.0 - smoothstep(0.64, 0.90, colFrac));
+
+    float dorsalMask = smoothstep(-0.22, 0.36, N.y + (brush - 0.5) * 0.20);
+    float mossTile = smoothstep(0.28, 0.72, brush * 0.62 + strata * 0.38);
+    vec3 plateFace = mix(colScuteSlate, colScuteMoss, mossTile);
+    plateFace = mix(plateFace, colScuteHighlight, smoothstep(0.58, 0.86, strata) * dorsalMask * 0.52);
+    vec3 armoredHide = mix(colScuteCrease, plateFace, 0.16 + 0.84 * tileInterior);
+    vec3 throatHide = mix(colThroatSlate * 0.88, colScuteSlate * 0.78, smoothstep(0.30, 0.75, brush) * 0.42);
+    return mix(throatHide, armoredHide, dorsalMask);
+  }
+
+  if (matZone > 0.15 && matZone <= 0.26) {
+    // Weighty pillar limbs & tail with bold polygonal stone-and-moss scute armor (turtle_t400s)
+    float lRowIdx = floor(localPos.y * 0.42 + (brush - 0.5) * 0.22);
+    float lRowFrac = abs(fract(localPos.y * 0.42 + (brush - 0.5) * 0.22) - 0.5) * 2.0;
+    float lColFrac = abs(fract(uvCoord.x * 6.0 + mod(lRowIdx, 2.0) * 0.5 + (strata - 0.5) * 0.20) - 0.5) * 2.0;
+    float limbTile = (1.0 - smoothstep(0.66, 0.92, lRowFrac)) * (1.0 - smoothstep(0.64, 0.90, lColFrac));
+    float outerMask = smoothstep(-0.35, 0.35, N.y + 0.35);
+    vec3 limbPlate = mix(colScuteSlate * 0.94, colScuteMoss, smoothstep(0.26, 0.70, brush));
+    limbPlate = mix(limbPlate, colGoldenTip * 0.78, smoothstep(0.60, 0.88, strata * 0.55 + brush * 0.45) * 0.46);
+    vec3 platedLimb = mix(colScuteCrease, limbPlate, 0.18 + 0.82 * limbTile);
+    return mix(colThroatSlate, platedLimb, outerMask);
   }
 
   // Terraced island carapace rock facets + lush mossy upper plateaus (turtle_t388s / turtle_t400s)
   float strataStep = smoothstep(0.40, 0.58, strata);
   float facetStep = smoothstep(0.36, 0.62, brush);
   vec3 cliffStone = mix(colBasaltDeep, colSlateCerulean * 1.10, facetStep);
-  cliffStone = mix(cliffStone, colStrataOchre, strataStep * smoothstep(0.02, 0.52, N.y) * 0.44);
+  cliffStone = mix(cliffStone, colStrataOchre, strataStep * smoothstep(0.02, 0.52, N.y) * 0.38);
 
   float mossNoise = fbm2DPainterly(localPos.xz * 0.14 + vec2(4.2, 9.7));
-  float mossUp = smoothstep(0.32, 0.62, N.y + (mossNoise - 0.48) * 0.36);
-  vec3 mossPatch = mix(colMossDeep, colMeadowOlive, smoothstep(0.30, 0.72, brush));
-  mossPatch = mix(mossPatch, colGoldenTip * 0.92, smoothstep(0.62, 0.88, mossNoise * 0.55 + brush * 0.45) * 0.46);
-  return mix(cliffStone, mossPatch, mossUp * 0.90);
+  float mossUp = smoothstep(0.26, 0.58, N.y + (mossNoise - 0.46) * 0.38);
+  vec3 mossPatch = mix(colMossDeep, colMeadowOlive, smoothstep(0.26, 0.70, brush));
+  mossPatch = mix(mossPatch, colGoldenTip * 0.94, smoothstep(0.58, 0.86, mossNoise * 0.55 + brush * 0.45) * 0.50);
+  return mix(cliffStone, mossPatch, mossUp * 0.94);
 }
 
 vec3 evalSkyRayAlbedo(vec3 localPos, vec3 N, float matZone, vec2 uvCoord, float bioMask) {
@@ -210,24 +270,29 @@ void main() {
   float camDist = length(viewVec);
   vec3 V = camDist > 1e-4 ? viewVec / camDist : vec3(0.0, 1.0, 0.0);
 
+  float lnLen = length(vLocalNormal);
+  vec3 localN_raw = lnLen > 1e-4 ? vLocalNormal / lnLen : N_raw;
+  vec3 localN = gl_FrontFacing ? localN_raw : -localN_raw;
+
   float matZone = vColossalData.x;
   float rawBioMask = saturate(vColossalData.y);
-  float ao = clamp(vColossalData.z, 0.36, 1.0);
+  float aoFloor = uSpecies < 0.5 ? 0.16 : 0.36;
+  float ao = clamp(vColossalData.z, aoFloor, 1.0);
   float waveCoord = saturate(vColossalData.w);
 
   float skyRayBio = uSpecies > 0.5 && uSpecies < 1.5
-    ? evalSkyRayWingBio(vUv, N, rawBioMask)
+    ? evalSkyRayWingBio(vUv, localN, rawBioMask)
     : rawBioMask;
 
   vec3 albedo = vec3(0.5);
   if (uSpecies < 0.5) {
-    albedo = evalTurtleAlbedo(vLocalPos, N, matZone, waveCoord);
+    albedo = evalTurtleAlbedo(vLocalPos, localN, matZone, waveCoord, vUv, ao);
   } else if (uSpecies < 1.5) {
-    albedo = evalSkyRayAlbedo(vLocalPos, N, matZone, vUv, skyRayBio);
+    albedo = evalSkyRayAlbedo(vLocalPos, localN, matZone, vUv, skyRayBio);
   } else if (uSpecies < 2.5) {
-    albedo = evalStriderAlbedo(vLocalPos, N, matZone);
+    albedo = evalStriderAlbedo(vLocalPos, localN, matZone);
   } else {
-    albedo = evalLeviathanAlbedo(vLocalPos, N, matZone, rawBioMask);
+    albedo = evalLeviathanAlbedo(vLocalPos, localN, matZone, rawBioMask);
   }
 
   // Painterly brushstroke relief anchored in rest object-local coordinates
@@ -256,7 +321,7 @@ void main() {
     0.38
   );
 
-  float isCarapaceFoliage = step(uSpecies, 0.5) * smoothstep(0.75, 1.05, matZone) * (1.0 - smoothstep(1.55, 1.75, matZone));
+  float isCarapaceFoliage = step(uSpecies, 0.5) * smoothstep(0.90, 1.05, matZone) * (1.0 - smoothstep(1.55, 1.75, matZone));
   float sunLuma = max(luma(uSunColor), 1e-4);
   vec3 sunGoldenFlora = vec3(sunLuma) * vec3(1.02, 1.14, 0.56);
   vec3 balancedSun = mix(uSunColor, sunGoldenFlora, lowSun * 0.38 * isCarapaceFoliage);
