@@ -27,12 +27,14 @@ vec3 computeFogScatterColor(vec3 rayDir) {
   float sunBroad = safePow(sunCos, 2.2) * sunVisScatter;
 
   vec3 kappaTwilightCool = computeKappaCoolFog();
-  // Anti-solar hemisphere shifts to cool Kappa twilight indigo/violet; solar hemisphere retains uFogColor.
-  float antiSolarWarm = mix(1.0, 0.0, coolShiftWeight);
+  // Sunset (0.68..0.81) wraps a warm copper-rose / golden-amber afterglow belt around the whole valley,
+  // while Misty Dawn (0.24..0.29) keeps cool lavender-periwinkle anti-solar mist.
+  float sunsetPhase = smoothstep(0.67, 0.72, uTimeOfDay) * (1.0 - smoothstep(0.79, 0.84, uTimeOfDay));
+  float antiSolarWarm = mix(1.0, 0.58 * sunsetPhase, coolShiftWeight);
   vec3 baseHorizon = mix(kappaTwilightCool, uFogColor, mix(antiSolarWarm, 1.0, sunBroad));
 
-  vec3 sunGlow = max(uFogColor, uSunColor * clamp(uSunIntensity * 0.58, 0.40, 1.10));
-  vec3 scatterColor = mix(baseHorizon, sunGlow, sunCone * 0.52);
+  vec3 sunGlow = max(uFogColor, uSunColor * clamp(uSunIntensity * mix(0.58, 0.74, sunsetPhase), 0.40, 1.25));
+  vec3 scatterColor = mix(baseHorizon, sunGlow, sunCone * mix(0.52, 0.68, sunsetPhase));
 
   float moonVisScatter = smoothstep(-0.05, 0.25, uMoonDir.y) * (1.0 - sunVisScatter * 0.9);
   float moonScatter = safePow(saturate(dot(dir, uMoonDir)), 8.0) * moonVisScatter * 0.18;

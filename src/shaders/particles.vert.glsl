@@ -80,7 +80,9 @@ void main() {
 
   vec3 centerWorld = vec3(worldXZ.x, worldY, worldXZ.y);
   float camDist = length(centerWorld - cameraPosition);
-  float distFade = 1.0 - smoothstep(42.0, 92.0, camDist);
+  float distFade = kind > 1.5
+    ? (1.0 - smoothstep(170.0, 350.0, camDist))
+    : (1.0 - smoothstep(46.0, 98.0, camDist));
   float totalAlpha = activeWeight * distFade;
 
   if (totalAlpha <= 0.015) {
@@ -88,10 +90,14 @@ void main() {
     return;
   }
 
+  float effectiveSize = kind > 1.5
+    ? max(sizeM, min(camDist * 0.0021, 0.44))
+    : sizeM;
+
   // Camera-facing world-meter quad (resolution & reflection-RT independent)
   vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
   vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-  vec3 worldPos = centerWorld + (camRight * position.x + camUp * position.y) * sizeM;
+  vec3 worldPos = centerWorld + (camRight * position.x + camUp * position.y) * effectiveSize;
 
   vAlpha = totalAlpha;
   vCamDist = camDist;

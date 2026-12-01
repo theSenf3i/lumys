@@ -4,8 +4,6 @@ import type { SharedUniformsContext } from './SharedUniforms';
 export const CYCLE_DURATION_SECONDS = 1200.0;
 export const DEFAULT_TIME_OF_DAY = 0.275;
 
-const TWO_PI = Math.PI * 2.0;
-
 interface TimeKeyframe {
   readonly t: number;
   readonly sunColor: THREE.Color;
@@ -50,15 +48,15 @@ const KEYFRAMES: readonly TimeKeyframe[] = [
   },
   {
     t: 0.26,
-    sunColor: linearColor('#FFB870'),
-    skyZenithColor: linearColor('#3A5E9C'),
-    ambientSkyColor: linearColor('#6D85B5'),
-    shadowTintColor: linearColor('#2E437A'),
-    fogColor: linearColor('#E4BC9C'),
-    sunIntensity: 1.88,
-    fogDensity: 0.00165,
-    heightFogDensity: 0.036,
-    bioluminescence: 0.25
+    sunColor: linearColor('#FFD09C'),
+    skyZenithColor: linearColor('#3C63A3'),
+    ambientSkyColor: linearColor('#768EC0'),
+    shadowTintColor: linearColor('#2E457E'),
+    fogColor: linearColor('#DFC6B8'),
+    sunIntensity: 1.84,
+    fogDensity: 0.00170,
+    heightFogDensity: 0.038,
+    bioluminescence: 0.22
   },
   {
     t: 0.35,
@@ -86,30 +84,42 @@ const KEYFRAMES: readonly TimeKeyframe[] = [
   },
   {
     t: 0.68,
-    sunColor: linearColor('#FFC876'),
-    skyZenithColor: linearColor('#3964A2'),
-    ambientSkyColor: linearColor('#748EB8'),
-    shadowTintColor: linearColor('#2F437A'),
-    fogColor: linearColor('#E6BF94'),
-    sunIntensity: 2.28,
-    fogDensity: 0.00095,
-    heightFogDensity: 0.015,
+    sunColor: linearColor('#FFC266'),
+    skyZenithColor: linearColor('#365EA0'),
+    ambientSkyColor: linearColor('#7D88B2'),
+    shadowTintColor: linearColor('#30417A'),
+    fogColor: linearColor('#EBB882'),
+    sunIntensity: 2.32,
+    fogDensity: 0.00092,
+    heightFogDensity: 0.014,
     bioluminescence: 0.05
   },
   {
-    t: 0.75,
-    sunColor: linearColor('#FF8050'),
-    skyZenithColor: linearColor('#2C3D76'),
-    ambientSkyColor: linearColor('#5B598C'),
-    shadowTintColor: linearColor('#292F63'),
-    fogColor: linearColor('#DC725E'),
-    sunIntensity: 1.55,
-    fogDensity: 0.00125,
-    heightFogDensity: 0.022,
-    bioluminescence: 0.55
+    t: 0.73,
+    sunColor: linearColor('#FF9B42'),
+    skyZenithColor: linearColor('#2B427A'),
+    ambientSkyColor: linearColor('#8E6C7C'),
+    shadowTintColor: linearColor('#322E6A'),
+    fogColor: linearColor('#F08B52'),
+    sunIntensity: 2.04,
+    fogDensity: 0.00108,
+    heightFogDensity: 0.016,
+    bioluminescence: 0.28
   },
   {
-    t: 0.81,
+    t: 0.77,
+    sunColor: linearColor('#FF6D48'),
+    skyZenithColor: linearColor('#222E64'),
+    ambientSkyColor: linearColor('#785274'),
+    shadowTintColor: linearColor('#27265A'),
+    fogColor: linearColor('#DC6652'),
+    sunIntensity: 1.52,
+    fogDensity: 0.00118,
+    heightFogDensity: 0.019,
+    bioluminescence: 0.60
+  },
+  {
+    t: 0.82,
     sunColor: linearColor('#886194'),
     skyZenithColor: linearColor('#131B3B'),
     ambientSkyColor: linearColor('#282E54'),
@@ -221,9 +231,23 @@ export class TimeOfDayController {
     const u = shared.uniforms;
     u.uTimeOfDay.value = t;
 
-    const sunAngle = (t - 0.25) * TWO_PI;
+    // Smooth C1 asymmetric daylight arc (sunrise t=0.235, sunset t=0.785) so Sunset [0.73..0.78]
+    // retains warm low-sun rim illumination above the horizon while Night [0.90..0.08] stays deep nocturnal
+    const sunriseT = 0.235;
+    const sunsetT = 0.785;
+    const daySpan = sunsetT - sunriseT; // 0.55
+    const nightSpan = 1.0 - daySpan;    // 0.45
+    let sunAngle: number;
+    let syScale = 1.0;
+    if (t >= sunriseT && t <= sunsetT) {
+      sunAngle = ((t - sunriseT) / daySpan) * Math.PI;
+    } else {
+      const nightProgress = ((t - sunsetT + 1.0) % 1.0) / nightSpan;
+      sunAngle = Math.PI + nightProgress * Math.PI;
+      syScale = nightSpan / daySpan;
+    }
     const sx = Math.cos(sunAngle) * 0.92;
-    const sy = Math.sin(sunAngle);
+    const sy = Math.sin(sunAngle) * syScale;
     const sz = 0.34;
     u.uSunDir.value.set(sx, sy, sz).normalize();
 

@@ -36,7 +36,15 @@ void main() {
     return;
   }
 
-  vec3 localPos = position * mix(0.25, 1.0, distFade);
+  // Prevent sub-pixel dropout of distant glowing lantern pods & blossoms at night
+  float nightBioScale = mix(
+    1.0,
+    1.58,
+    smoothstep(45.0, 240.0, camDist) * smoothstep(0.25, 0.85, uBioluminescence)
+  );
+  vec3 localPos = position * mix(0.28, 1.0, distFade);
+  localPos.xz *= nightBioScale;
+  localPos.y *= mix(1.0, 1.24, nightBioScale - 1.0);
   vec4 worldPos = worldMat * vec4(localPos, 1.0);
 
   if (aSpecMeta.z > 0.001) {

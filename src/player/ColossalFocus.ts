@@ -410,7 +410,7 @@ export class ColossalFocus {
     if (this.disposed || !this.enabled || this.menuOpen) {
       return;
     }
-    if (event.repeat || isEditableElement(event.target)) {
+    if (isEditableElement(event.target)) {
       return;
     }
     if (event.code === 'KeyF') {

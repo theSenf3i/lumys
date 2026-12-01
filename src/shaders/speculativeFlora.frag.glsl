@@ -106,9 +106,9 @@ void main() {
     bioColor = mix(colBioTurq, colBioCyan, smoothstep(0.25, 0.95, vSpecMeta.y));
   }
 
-  float hdrBoost = mix(1.0, 2.35, smoothstep(0.35, 1.0, vSpecMeta.y));
+  float hdrBoost = mix(1.18, 2.75, smoothstep(0.28, 1.0, vSpecMeta.y));
   // Preserve subtle 3D normal shading on nocturnal bioluminescence so shelf caps retain form
-  float nightRelief = mix(0.68, 1.08, saturate(dot(N, vec3(0.0, 1.0, 0.0)) * 0.5 + 0.5));
+  float nightRelief = mix(0.72, 1.10, saturate(dot(N, vec3(0.0, 1.0, 0.0)) * 0.5 + 0.5));
   litColor += bioColor * vSpecMeta.y * bioActivation * pulse * hdrBoost * nightRelief;
 
   vec3 fogged = applyAtmosphericFog(litColor, vWorldPos, cameraPosition);

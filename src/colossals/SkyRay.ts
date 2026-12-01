@@ -310,14 +310,26 @@ export class SkyRay extends ColossalBase {
       const rx = -fz;
       const rz = fx;
 
-      // Sweep gracefully across visible valley sky & above river/lake so Water.ts reflects it
-      const midX = lake.centerX * 0.55 + (spawn.x + fx * 340.0) * 0.45;
-      const midZ = lake.centerZ * 0.55 + (spawn.z + fz * 340.0) * 0.45;
-      const p0 = new THREE.Vector3(midX - rx * 620.0 - fx * 180.0, 295.0, midZ - rz * 620.0 - fz * 180.0);
-      const p1 = new THREE.Vector3(midX - rx * 280.0 - fx * 40.0, 212.0, midZ - rz * 280.0 - fz * 40.0);
-      const p2 = new THREE.Vector3(midX + rx * 40.0 + fx * 30.0, 192.0, midZ + rz * 40.0 + fz * 30.0);
-      const p3 = new THREE.Vector3(midX + rx * 340.0 + fx * 140.0, 224.0, midZ + rz * 340.0 + fz * 140.0);
-      const p4 = new THREE.Vector3(midX + rx * 680.0 + fx * 280.0, 365.0, midZ + rz * 680.0 + fz * 280.0);
+      // Sweep gracefully across the mid-upper valley sky & above river/lake so its full
+      // 104m wingspan and trailing filaments sit comfortably inside the spawn viewport
+      const midX = lake.centerX * 0.52 + (spawn.x + fx * 365.0) * 0.48;
+      const midZ = lake.centerZ * 0.52 + (spawn.z + fz * 365.0) * 0.48;
+      const p1x = midX - rx * 270.0 - fx * 35.0;
+      const p1z = midZ - rz * 270.0 - fz * 35.0;
+      const p2x = midX + rx * 30.0 + fx * 35.0;
+      const p2z = midZ + rz * 30.0 + fz * 35.0;
+      const p3x = midX + rx * 330.0 + fx * 135.0;
+      const p3z = midZ + rz * 330.0 + fz * 135.0;
+
+      const y1 = Math.max(138.0, this.terrainData.sampleHeight(p1x, p1z) + 68.0);
+      const y2 = Math.max(126.0, this.terrainData.sampleHeight(p2x, p2z) + 64.0);
+      const y3 = Math.max(144.0, this.terrainData.sampleHeight(p3x, p3z) + 70.0);
+
+      const p0 = new THREE.Vector3(midX - rx * 620.0 - fx * 180.0, 224.0, midZ - rz * 620.0 - fz * 180.0);
+      const p1 = new THREE.Vector3(p1x, y1, p1z);
+      const p2 = new THREE.Vector3(p2x, y2, p2z);
+      const p3 = new THREE.Vector3(p3x, y3, p3z);
+      const p4 = new THREE.Vector3(midX + rx * 680.0 + fx * 280.0, 268.0, midZ + rz * 680.0 + fz * 280.0);
 
       const curve = new THREE.CatmullRomCurve3([p0, p1, p2, p3, p4], false, 'catmullrom', 0.5);
       const len = curve.getLength();
@@ -325,14 +337,14 @@ export class SkyRay extends ColossalBase {
         curve,
         enterDist: len * 0.14,
         departDist: len * 0.82,
-        debugStartDist: len * 0.34
+        debugStartDist: len * 0.38
       };
     }
 
-    // Randomized valley sky glide (180..320m cruising altitude, passing near lake/river for reflections)
+    // Randomized valley sky glide (132..195m cruising altitude, framed cleanly below top screen edge)
     const entryAngle = this.rng.range(0, Math.PI * 2.0);
     const crossAngle = entryAngle + Math.PI + this.rng.range(-0.55, 0.55);
-    const cruiseAlt = this.rng.range(195.0, 295.0);
+    const cruiseAlt = this.rng.range(132.0, 195.0);
 
     // Offset mid-anchor around lake/valley center while keeping horizontal distance >= 180m from player
     let midX = lake.centerX * 0.65 + this.rng.range(-120.0, 120.0);
@@ -346,11 +358,16 @@ export class SkyRay extends ColossalBase {
       midZ = playerPos.z + dzP * push;
     }
 
-    const p0 = new THREE.Vector3(Math.cos(entryAngle) * 920.0, 390.0, Math.sin(entryAngle) * 920.0);
-    const p1 = new THREE.Vector3(Math.cos(entryAngle) * 460.0 + midX * 0.35, cruiseAlt + 42.0, Math.sin(entryAngle) * 460.0 + midZ * 0.35);
-    const p2 = new THREE.Vector3(midX, cruiseAlt, midZ);
-    const p3 = new THREE.Vector3(Math.cos(crossAngle) * 480.0 + midX * 0.35, cruiseAlt + 35.0, Math.sin(crossAngle) * 480.0 + midZ * 0.35);
-    const p4 = new THREE.Vector3(Math.cos(crossAngle) * 960.0, 440.0, Math.sin(crossAngle) * 960.0);
+    const p1x = Math.cos(entryAngle) * 460.0 + midX * 0.35;
+    const p1z = Math.sin(entryAngle) * 460.0 + midZ * 0.35;
+    const p3x = Math.cos(crossAngle) * 480.0 + midX * 0.35;
+    const p3z = Math.sin(crossAngle) * 480.0 + midZ * 0.35;
+
+    const p0 = new THREE.Vector3(Math.cos(entryAngle) * 920.0, 285.0, Math.sin(entryAngle) * 920.0);
+    const p1 = new THREE.Vector3(p1x, Math.max(cruiseAlt + 28.0, this.terrainData.sampleHeight(p1x, p1z) + 68.0), p1z);
+    const p2 = new THREE.Vector3(midX, Math.max(cruiseAlt, this.terrainData.sampleHeight(midX, midZ) + 64.0), midZ);
+    const p3 = new THREE.Vector3(p3x, Math.max(cruiseAlt + 24.0, this.terrainData.sampleHeight(p3x, p3z) + 68.0), p3z);
+    const p4 = new THREE.Vector3(Math.cos(crossAngle) * 960.0, 315.0, Math.sin(crossAngle) * 960.0);
 
     const curve = new THREE.CatmullRomCurve3([p0, p1, p2, p3, p4], false, 'catmullrom', 0.5);
     const len = curve.getLength();

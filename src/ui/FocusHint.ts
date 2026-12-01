@@ -46,7 +46,7 @@ export class FocusHint {
     this.rootEl = document.createElement('div');
     this.rootEl.className = 'lumyns-focus-hint';
     this.rootEl.setAttribute('aria-live', 'polite');
-    this.rootEl.textContent = 'Segure Botão Direito para focar';
+    this.rootEl.textContent = 'Segure Botão Direito ou F para focar';
     this.container.appendChild(this.rootEl);
   }
 

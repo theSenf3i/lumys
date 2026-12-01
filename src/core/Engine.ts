@@ -503,6 +503,10 @@ export class Engine {
               colossalDirector: this.colossalDirector
             });
 
+            // Present one immediate frame of the newly built valley terrain, water, and flora
+            // so the live canvas is guaranteed populated before valley-ready listeners fire
+            this.render(1 / 60);
+
             this.loadingIndicator.setProgress(1, 'Vale pronto');
             this.loadingIndicator.hide(280);
 

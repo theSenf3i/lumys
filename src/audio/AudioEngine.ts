@@ -15,6 +15,7 @@ import {
   createSeamlessBrownNoiseBuffer,
   createSeamlessPinkNoiseBuffer,
   createSoftClipCurve,
+  finiteOr,
   initParam,
   safeDisconnect,
   safeStopSource,
@@ -252,6 +253,19 @@ export class AudioEngine {
     return this.getVolumes();
   }
 
+  private rampBusGain(param: AudioParam, target: number, now: number): void {
+    const safeTarget = finiteOr(target, 0.0);
+    const safeNow = Math.max(0.0, finiteOr(now, 0.0));
+    const current = finiteOr(param.value, safeTarget);
+    param.cancelScheduledValues(safeNow);
+    if (!this.ctx || this.ctx.state !== 'running') {
+      param.setValueAtTime(safeTarget, safeNow);
+    } else {
+      param.setValueAtTime(current, safeNow);
+      param.linearRampToValueAtTime(safeTarget, safeNow + 0.03);
+    }
+  }
+
   private applyVolumeGains(): void {
     if (!this.ctx) {
       return;
@@ -263,16 +277,16 @@ export class AudioEngine {
     const co = this.volumes.colossals * this.volumes.colossals;
 
     if (this.masterGain) {
-      setTargetSafe(this.masterGain.gain, this.unlocked ? m : 0.0, now, 0.06, m);
+      this.rampBusGain(this.masterGain.gain, this.unlocked ? m : 0.0, now);
     }
     if (this.musicBusGain) {
-      setTargetSafe(this.musicBusGain.gain, mu, now, 0.06, mu);
+      this.rampBusGain(this.musicBusGain.gain, mu, now);
     }
     if (this.ambienceBusGain) {
-      setTargetSafe(this.ambienceBusGain.gain, am, now, 0.06, am);
+      this.rampBusGain(this.ambienceBusGain.gain, am, now);
     }
     if (this.colossalBusGain) {
-      setTargetSafe(this.colossalBusGain.gain, co, now, 0.06, co);
+      this.rampBusGain(this.colossalBusGain.gain, co, now);
     }
   }
 

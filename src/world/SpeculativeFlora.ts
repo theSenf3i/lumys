@@ -124,11 +124,11 @@ function buildLuminousReedGeometry(): THREE.BufferGeometry {
     // Stalk tapers up to t=0.68, then swells into terminal lantern pod [0.70..1.0]
     let radius = 0.028 * (1.0 - t * 0.45);
     let glow = 0.0;
-    if (t >= 0.68) {
-      const podT = clamp((t - 0.68) / 0.32, 0.0, 1.0);
+    if (t >= 0.66) {
+      const podT = clamp((t - 0.66) / 0.34, 0.0, 1.0);
       const bulge = Math.sin(podT * Math.PI);
-      radius = 0.016 + bulge * 0.062;
-      glow = bulge * 0.95 + podT * 0.05;
+      radius = 0.022 + bulge * 0.092;
+      glow = bulge * 0.96 + podT * 0.04;
     }
 
     const partMask = glow > 0.05 ? 0.6 : 0.0;
@@ -188,13 +188,13 @@ function buildSporeBlossomGeometry(): THREE.BufferGeometry {
   const indices: number[] = [];
 
   // 1. Central stamen orb (partMask = 1.0)
-  const orb = new THREE.IcosahedronGeometry(0.115, 1);
+  const orb = new THREE.IcosahedronGeometry(0.155, 1);
   const orbPos = orb.getAttribute('position');
   const orbNorm = orb.getAttribute('normal');
   const orbIdx = orb.getIndex();
   const orbBase = positions.length / 3;
   for (let i = 0; i < orbPos.count; i++) {
-    positions.push(orbPos.getX(i), orbPos.getY(i) + 0.42, orbPos.getZ(i));
+    positions.push(orbPos.getX(i), orbPos.getY(i) + 0.44, orbPos.getZ(i));
     normals.push(orbNorm.getX(i), orbNorm.getY(i), orbNorm.getZ(i));
     specMeta.push(1.0, 1.0, 0.16, 0.0);
   }
@@ -220,10 +220,10 @@ function buildSporeBlossomGeometry(): THREE.BufferGeometry {
     const rows = 5;
     for (let r = 0; r <= rows; r++) {
       const t = r / rows;
-      const dist = 0.05 + t * 0.36;
-      const y = 0.22 + Math.sin(t * Math.PI * 0.68) * 0.36;
-      const halfW = 0.125 * Math.sin(clamp(t * 0.88 + 0.12, 0, 1) * Math.PI);
-      const glow = 0.14 + 0.50 * (1.0 - t) + 0.28 * t * t;
+      const dist = 0.05 + t * 0.40;
+      const y = 0.22 + Math.sin(t * Math.PI * 0.68) * 0.38;
+      const halfW = 0.14 * Math.sin(clamp(t * 0.88 + 0.12, 0, 1) * Math.PI);
+      const glow = 0.22 + 0.56 * (1.0 - t) + 0.32 * t * t;
 
       for (let edge = -1; edge <= 1; edge++) {
         const lx = edge * halfW;
@@ -358,9 +358,9 @@ export class SpeculativeFlora {
       return mat;
     };
 
-    this.buildTreeFungi(treeAnchors, seedRng.fork('fungi'), makeSpecMat(0.0, 180.0, 245.0, false, THREE.DoubleSide), preset);
-    this.buildLuminousReeds(terrainData, seedRng.fork('reeds'), makeSpecMat(1.0, 145.0, 205.0, true, THREE.FrontSide), preset);
-    this.buildSporeBlossoms(terrainData, seedRng.fork('blossoms'), makeSpecMat(2.0, 130.0, 190.0, false, THREE.DoubleSide), preset);
+    this.buildTreeFungi(treeAnchors, seedRng.fork('fungi'), makeSpecMat(0.0, 240.0, 340.0, false, THREE.DoubleSide), preset);
+    this.buildLuminousReeds(terrainData, seedRng.fork('reeds'), makeSpecMat(1.0, 290.0, 410.0, true, THREE.FrontSide), preset);
+    this.buildSporeBlossoms(terrainData, seedRng.fork('blossoms'), makeSpecMat(2.0, 270.0, 385.0, false, THREE.DoubleSide), preset);
 
     // GPU Atmospheric Particles (borrowed read-only height & waterDepth textures from Terrain)
     this.particleGeometry = buildParticleGeometry();
@@ -444,11 +444,71 @@ export class SpeculativeFlora {
   ): void {
     const baseGeom = buildLuminousReedGeometry();
     const matrices: THREE.Matrix4[] = [];
-    const target = 1200;
+    const target = 1550;
     const sp = terrainData.spawnPoint;
     const dummy = new THREE.Object3D();
     const riverNodes = terrainData.riverPath;
     const lake = terrainData.deepWaterZone;
+
+    const vDx = sp.lookAtX - sp.x;
+    const vDz = sp.lookAtZ - sp.z;
+    const vLen = Math.max(1e-4, Math.hypot(vDx, vDz));
+    const vistaDirX = vDx / vLen;
+    const vistaDirZ = vDz / vLen;
+
+    const tryPlaceReed = (wx: number, wz: number, scMin = 0.90, scMax = 1.42): boolean => {
+      if (Math.abs(wx) > HALF_WORLD - 28.0 || Math.abs(wz) > HALF_WORLD - 28.0) return false;
+      const dx = wx - sp.x;
+      const dz = wz - sp.z;
+      if (dx * dx + dz * dz < 64.0) return false;
+      const slope = terrainData.sampleSlope(wx, wz);
+      if (slope > 0.42) return false;
+      const waterDepth = terrainData.sampleWaterDepth(wx, wz);
+      const moisture = terrainData.sampleMoisture(wx, wz);
+      const valid =
+        (waterDepth >= 0.01 && waterDepth <= 0.50) ||
+        (waterDepth >= 0.0 && waterDepth <= 0.50 && moisture > 0.72);
+      if (!valid) return false;
+      const h = terrainData.sampleHeight(wx, wz);
+      const sc = rng.range(scMin, scMax);
+      dummy.position.set(wx, h - 0.05, wz);
+      dummy.rotation.set(rng.range(0.02, 0.12), rng.range(0.0, Math.PI * 2.0), 0.0);
+      dummy.scale.set(sc, sc * rng.range(0.94, 1.22), sc);
+      dummy.updateMatrix();
+      matrices.push(dummy.matrix.clone());
+      return true;
+    };
+
+    // Pass 0: Organic shoreline reed colonies along mid-distance river/lake segments visible from spawn overlook
+    const vistaQuota = Math.floor(target * 0.36);
+    for (let c = 0; c < 420 && matrices.length < vistaQuota; c++) {
+      let cx = 0.0;
+      let cz = 0.0;
+      if (riverNodes.length > 0 && rng.chance(0.78)) {
+        const node = rng.pick(riverNodes);
+        const angle = rng.range(0.0, Math.PI * 2.0);
+        const offset = node.width * rng.range(0.30, 0.64);
+        cx = node.x + Math.cos(angle) * offset;
+        cz = node.z + Math.sin(angle) * offset;
+      } else {
+        const angle = rng.range(0.0, Math.PI * 2.0);
+        const radial = rng.range(0.74, 1.05);
+        cx = lake.centerX + Math.cos(angle) * lake.radiusX * radial;
+        cz = lake.centerZ + Math.sin(angle) * lake.radiusZ * radial;
+      }
+      const dx = cx - sp.x;
+      const dz = cz - sp.z;
+      const dist = Math.hypot(dx, dz);
+      const along = dx * vistaDirX + dz * vistaDirZ;
+      if (dist < 42.0 || dist > 365.0 || along < 24.0) continue;
+
+      const colonyCount = rng.int(5, 11);
+      for (let k = 0; k < colonyCount && matrices.length < vistaQuota; k++) {
+        const a = rng.range(0.0, Math.PI * 2.0);
+        const r = rng.range(0.4, 4.8);
+        tryPlaceReed(cx + Math.cos(a) * r, cz + Math.sin(a) * r, 0.96, 1.48);
+      }
+    }
 
     // Pass 1: Strongly bias toward actual shallow water & shoreline margins along river + lake
     const shoreAttempts = 28000;
@@ -467,54 +527,15 @@ export class SpeculativeFlora {
         wx = lake.centerX + Math.cos(angle) * lake.radiusX * radial;
         wz = lake.centerZ + Math.sin(angle) * lake.radiusZ * radial;
       }
-
-      if (Math.abs(wx) > HALF_WORLD - 28.0 || Math.abs(wz) > HALF_WORLD - 28.0) continue;
-      const dx = wx - sp.x;
-      const dz = wz - sp.z;
-      if (dx * dx + dz * dz < 64.0) continue;
-
-      const waterDepth = terrainData.sampleWaterDepth(wx, wz);
-      const slope = terrainData.sampleSlope(wx, wz);
-      if (slope > 0.42) continue;
-      if (waterDepth < 0.02 || waterDepth > 0.48) continue;
-
-      const h = terrainData.sampleHeight(wx, wz);
-      const sc = rng.range(0.85, 1.32);
-
-      dummy.position.set(wx, h - 0.05, wz);
-      dummy.rotation.set(rng.range(0.02, 0.12), rng.range(0.0, Math.PI * 2.0), 0.0);
-      dummy.scale.set(sc, sc * rng.range(0.92, 1.18), sc);
-      dummy.updateMatrix();
-
-      matrices.push(dummy.matrix.clone());
+      tryPlaceReed(wx, wz, 0.85, 1.35);
     }
 
-    // Pass 2: Fill any remaining quota across shallow water or immediate wet riverbank (moisture > 0.74)
+    // Pass 2: Fill any remaining quota across shallow water or immediate wet riverbank (moisture > 0.72)
     const fallbackAttempts = 18000;
     for (let a = 0; a < fallbackAttempts && matrices.length < target; a++) {
       const wx = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
       const wz = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
-      const dx = wx - sp.x;
-      const dz = wz - sp.z;
-      if (dx * dx + dz * dz < 64.0) continue;
-
-      const waterDepth = terrainData.sampleWaterDepth(wx, wz);
-      const slope = terrainData.sampleSlope(wx, wz);
-      if (slope > 0.40) continue;
-
-      const moisture = terrainData.sampleMoisture(wx, wz);
-      const valid = (waterDepth >= 0.02 && waterDepth <= 0.48) || (waterDepth >= 0.0 && waterDepth <= 0.48 && moisture > 0.74);
-      if (!valid) continue;
-
-      const h = terrainData.sampleHeight(wx, wz);
-      const sc = rng.range(0.85, 1.32);
-
-      dummy.position.set(wx, h - 0.05, wz);
-      dummy.rotation.set(rng.range(0.02, 0.12), rng.range(0.0, Math.PI * 2.0), 0.0);
-      dummy.scale.set(sc, sc * rng.range(0.92, 1.18), sc);
-      dummy.updateMatrix();
-
-      matrices.push(dummy.matrix.clone());
+      tryPlaceReed(wx, wz, 0.85, 1.35);
     }
 
     this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true);
@@ -528,37 +549,88 @@ export class SpeculativeFlora {
   ): void {
     const baseGeom = buildSporeBlossomGeometry();
     const matrices: THREE.Matrix4[] = [];
-    const target = 800;
-    const maxAttempts = 34000;
+    const target = 1150;
     const sp = terrainData.spawnPoint;
     const dummy = new THREE.Object3D();
 
+    const vDx = sp.lookAtX - sp.x;
+    const vDz = sp.lookAtZ - sp.z;
+    const vLen = Math.max(1e-4, Math.hypot(vDx, vDz));
+    const vistaDirX = vDx / vLen;
+    const vistaDirZ = vDz / vLen;
+    const vistaPerpX = -vistaDirZ;
+    const vistaPerpZ = vistaDirX;
+
+    const tryPlaceBlossom = (
+      wx: number,
+      wz: number,
+      minMoisture: number,
+      maxHeight: number,
+      scMin = 0.82,
+      scMax = 1.38
+    ): boolean => {
+      if (Math.abs(wx) > HALF_WORLD - 28.0 || Math.abs(wz) > HALF_WORLD - 28.0) return false;
+      const dx = wx - sp.x;
+      const dz = wz - sp.z;
+      if (dx * dx + dz * dz < 64.0) return false;
+      const waterDepth = terrainData.sampleWaterDepth(wx, wz);
+      if (waterDepth > 0.02) return false;
+      const slope = terrainData.sampleSlope(wx, wz);
+      if (slope > 0.36) return false;
+      const moisture = terrainData.sampleMoisture(wx, wz);
+      if (moisture <= minMoisture) return false;
+      const h = terrainData.sampleHeight(wx, wz);
+      if (h > maxHeight) return false;
+
+      const sc = rng.range(scMin, scMax);
+      dummy.position.set(wx, h - 0.04, wz);
+      dummy.rotation.set(
+        rng.range(-0.08, 0.08),
+        rng.range(0.0, Math.PI * 2.0),
+        rng.range(-0.08, 0.08)
+      );
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      matrices.push(dummy.matrix.clone());
+      return true;
+    };
+
+    // Pass 0: Clustered meadow & riverbank spore-blossom colonies along mid-distance overlook vista
+    const vistaBlossomQuota = Math.floor(target * 0.34);
+    for (let c = 0; c < 380 && matrices.length < vistaBlossomQuota; c++) {
+      const fwdDist = rng.range(30.0, 320.0);
+      const latSpread = 22.0 + fwdDist * 0.58;
+      const latOffset = rng.range(-latSpread, latSpread);
+      const cx = sp.x + vistaDirX * fwdDist + vistaPerpX * latOffset;
+      const cz = sp.z + vistaDirZ * fwdDist + vistaPerpZ * latOffset;
+
+      if (Math.abs(cx) > HALF_WORLD - 32.0 || Math.abs(cz) > HALF_WORLD - 32.0) continue;
+      if (terrainData.sampleWaterDepth(cx, cz) > 0.02) continue;
+      if (terrainData.sampleSlope(cx, cz) > 0.34) continue;
+      if (terrainData.sampleMoisture(cx, cz) <= 0.38) continue;
+      if (terrainData.sampleHeight(cx, cz) > 64.0) continue;
+
+      const clusterCount = rng.int(6, 13);
+      for (let k = 0; k < clusterCount && matrices.length < vistaBlossomQuota; k++) {
+        const a = rng.range(0.0, Math.PI * 2.0);
+        const r = rng.range(0.6, 7.5);
+        tryPlaceBlossom(cx + Math.cos(a) * r, cz + Math.sin(a) * r, 0.36, 65.0, 0.92, 1.48);
+      }
+    }
+
+    // Pass 1: Valley-wide meadow/riverbank clusters + scattered blossoms
+    const maxAttempts = 34000;
     for (let a = 0; a < maxAttempts && matrices.length < target; a++) {
       const wx = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
       const wz = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
-      const dx = wx - sp.x;
-      const dz = wz - sp.z;
-      if (dx * dx + dz * dz < 64.0) continue;
-
-      const waterDepth = terrainData.sampleWaterDepth(wx, wz);
-      if (waterDepth > 0.02) continue;
-
-      const slope = terrainData.sampleSlope(wx, wz);
-      if (slope > 0.35) continue;
-
-      const moisture = terrainData.sampleMoisture(wx, wz);
-      if (moisture <= 0.52) continue;
-
-      const h = terrainData.sampleHeight(wx, wz);
-      if (h > 55.0) continue;
-
-      const sc = rng.range(0.80, 1.35);
-      dummy.position.set(wx, h - 0.04, wz);
-      dummy.rotation.set(rng.range(-0.08, 0.08), rng.range(0.0, Math.PI * 2.0), rng.range(-0.08, 0.08));
-      dummy.scale.set(sc, sc, sc);
-      dummy.updateMatrix();
-
-      matrices.push(dummy.matrix.clone());
+      if (tryPlaceBlossom(wx, wz, 0.48, 56.0, 0.82, 1.38) && rng.chance(0.45)) {
+        const neighbors = rng.int(2, 5);
+        for (let n = 0; n < neighbors && matrices.length < target; n++) {
+          const ang = rng.range(0.0, Math.PI * 2.0);
+          const rad = rng.range(1.0, 5.5);
+          tryPlaceBlossom(wx + Math.cos(ang) * rad, wz + Math.sin(ang) * rad, 0.44, 58.0, 0.82, 1.40);
+        }
+      }
     }
 
     this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true);

@@ -62,14 +62,17 @@ void main() {
   upperSkyColor *= mix(0.90, 1.08, saturate(rayleighPhase * 0.35 + 0.40));
 
   vec3 horizonBase = computeFogScatterColor(normalize(vec3(viewDir.x, 1e-4, viewDir.z)));
-  // Painterly lavender-periwinkle mid-sky transition observed in Kappa frames (turtle_t388s)
+  float sunsetPhase = smoothstep(0.67, 0.72, uTimeOfDay) * (1.0 - smoothstep(0.79, 0.84, uTimeOfDay));
+  // Painterly lavender-periwinkle mid-sky at Dawn vs warm copper-mauve mid-sky at Sunset
   float lowSunLavender = smoothstep(-0.18, 0.04, uSunDir.y) * (1.0 - smoothstep(0.16, 0.46, uSunDir.y));
   vec3 kappaLavenderMid = srgbToLinear(vec3(0.5608, 0.5020, 0.7255)); // #8F80B9 soft painterly mauve-periwinkle
-  vec3 midDomeTarget = mix(upperSkyColor, mix(upperSkyColor, kappaLavenderMid, 0.42), lowSunLavender * (1.0 - smoothstep(0.10, 0.44, elev)));
+  vec3 sunsetCopperMid = srgbToLinear(vec3(0.7843, 0.4667, 0.4902));  // #C8777D warm copper-rose mid-sky
+  vec3 midTint = mix(kappaLavenderMid, sunsetCopperMid, sunsetPhase * 0.76);
+  vec3 midDomeTarget = mix(upperSkyColor, mix(upperSkyColor, midTint, 0.46), lowSunLavender * (1.0 - smoothstep(0.10, 0.48, elev)));
   vec3 skyColor = mix(horizonBase, midDomeTarget, smoothstep(0.035, 0.54, elev));
 
-  // Luminous rose-apricot-to-violet twilight transition band along horizon
-  float twilightWeight = smoothstep(-0.22, -0.02, uSunDir.y) * (1.0 - smoothstep(0.14, 0.45, uSunDir.y));
+  // Luminous horizon transition band: cool misty peach-lavender at Dawn vs golden-amber & copper-rose at Sunset
+  float twilightWeight = smoothstep(-0.22, -0.02, uSunDir.y) * (1.0 - smoothstep(0.16, 0.46, uSunDir.y));
   if (twilightWeight > 1e-4) {
     float viewXZLen = length(viewDir.xz);
     vec2 viewDirH = viewXZLen > 1e-4 ? viewDir.xz / viewXZLen : vec2(0.0, 1.0);
@@ -77,12 +80,18 @@ void main() {
     vec2 sunDirH = sunXZLen > 1e-4 ? uSunDir.xz / sunXZLen : vec2(1.0, 0.0);
     float sunAzimuth = saturate(0.5 + 0.5 * dot(viewDirH, sunDirH));
 
-    vec3 twilightApricot = mix(srgbToLinear(vec3(0.9176, 0.5882, 0.4863)), uSunColor, 0.52); // #EA967C luminous peach-rose
-    vec3 twilightViolet = srgbToLinear(vec3(0.3882, 0.3569, 0.5961)); // #635B98 Kappa twilight lavender-violet
-    vec3 twilightBand = mix(twilightViolet, twilightApricot, smoothstep(0.15, 0.88, sunAzimuth));
+    vec3 dawnApricot = mix(srgbToLinear(vec3(0.9098, 0.7608, 0.7098)), uSunColor, 0.42); // #E8C2B5 misty pearl-apricot
+    vec3 dawnViolet = srgbToLinear(vec3(0.4157, 0.4471, 0.6667));                        // #6A72AA cool morning lavender
+    vec3 dawnBand = mix(dawnViolet, dawnApricot, smoothstep(0.18, 0.88, sunAzimuth));
 
-    float bandMask = exp(-elev * 4.6) * smoothstep(-0.01, 0.06, viewDir.y) * twilightWeight;
-    skyColor = mix(skyColor, max(skyColor, twilightBand * 0.98), bandMask * 0.68);
+    vec3 sunsetGoldAmber = mix(srgbToLinear(vec3(1.0, 0.6235, 0.3020)), uSunColor, 0.45); // #FF9F4D molten golden-amber
+    vec3 sunsetCopperRose = srgbToLinear(vec3(0.8471, 0.4196, 0.3882));                   // #D86B63 copper-rose belt
+    vec3 sunsetBand = mix(sunsetCopperRose, sunsetGoldAmber, smoothstep(0.05, 0.84, sunAzimuth));
+
+    vec3 twilightBand = mix(dawnBand, sunsetBand, sunsetPhase);
+    float bandFalloff = mix(4.6, 3.4, sunsetPhase);
+    float bandMask = exp(-elev * bandFalloff) * smoothstep(-0.01, 0.06, viewDir.y) * twilightWeight;
+    skyColor = mix(skyColor, max(skyColor, twilightBand * mix(0.96, 1.12, sunsetPhase)), bandMask * mix(0.64, 0.80, sunsetPhase));
   }
 
   // Mie scattering (g = 0.80 tight solar aureole + g = 0.42 wide glow)

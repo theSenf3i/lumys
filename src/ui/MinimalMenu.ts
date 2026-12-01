@@ -1,5 +1,6 @@
 import type { AudioVolumes } from '../audio/audioUtils';
 import type { QualityPresetName } from '../core/QualityPresets';
+import { generateReadableSeed } from '../core/SeedRNG';
 
 export interface MinimalMenuOptions {
   container?: HTMLElement | null;
@@ -30,9 +31,14 @@ export function getPtBrPhaseName(timeOfDay: number): string {
   return 'Noite';
 }
 
-function generateFallbackSeed(): string {
-  const num = Math.floor(1000 + Math.random() * 9000);
-  return `LUMYNS-${num}`;
+function generateFallbackSeed(currentSeed: string): string {
+  for (let i = 0; i < 6; i++) {
+    const candidate = generateReadableSeed();
+    if (candidate !== currentSeed) {
+      return candidate;
+    }
+  }
+  return generateReadableSeed(Date.now() + 137);
 }
 
 async function copyTextWithFallback(text: string): Promise<boolean> {
@@ -97,6 +103,7 @@ export class MinimalMenu {
   private readonly colossalsPctEl: HTMLSpanElement;
 
   private currentSeed: string;
+  private lastVolumes: AudioVolumes;
   private open = false;
   private uiHidden = false;
   private generating = false;
@@ -111,6 +118,7 @@ export class MinimalMenu {
     this.container =
       options.container ?? document.getElementById('app') ?? document.body;
     this.currentSeed = options.initialSeed;
+    this.lastVolumes = { ...options.initialVolumes };
 
     this.styleEl = document.createElement('style');
     this.styleEl.textContent = `
@@ -127,12 +135,13 @@ export class MinimalMenu {
         -webkit-backdrop-filter: blur(4px);
         opacity: 0;
         pointer-events: none;
-        transition: opacity 260ms ease;
+        transition: opacity 190ms ease-out;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
       }
       .lumyns-menu-backdrop.is-open {
         opacity: 1;
         pointer-events: auto;
+        transition: opacity 200ms ease-out;
       }
       .lumyns-menu-backdrop.is-ui-hidden {
         opacity: 0 !important;
@@ -142,7 +151,7 @@ export class MinimalMenu {
         width: min(460px, calc(100vw - 28px));
         max-height: calc(100vh - 36px);
         overflow-y: auto;
-        padding: 22px 24px 18px;
+        padding: 18px 22px 15px;
         border-radius: 18px;
         background: rgba(11, 17, 38, 0.78);
         border: 1px solid rgba(200, 220, 242, 0.17);
@@ -152,8 +161,8 @@ export class MinimalMenu {
         backdrop-filter: blur(18px);
         -webkit-backdrop-filter: blur(18px);
         color: #EBF1FA;
-        transform: translateY(8px) scale(0.985);
-        transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+        transform: translateY(6px) scale(0.988);
+        transition: transform 190ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       .lumyns-menu-backdrop.is-open .lumyns-menu-panel {
         transform: translateY(0) scale(1);
@@ -163,8 +172,8 @@ export class MinimalMenu {
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        padding-bottom: 14px;
-        margin-bottom: 14px;
+        padding-bottom: 11px;
+        margin-bottom: 12px;
         border-bottom: 1px solid rgba(200, 220, 242, 0.12);
       }
       .lumyns-menu-title {
@@ -218,7 +227,7 @@ export class MinimalMenu {
         color: #DDFDF9;
       }
       .lumyns-menu-section {
-        margin-bottom: 15px;
+        margin-bottom: 12px;
       }
       .lumyns-section-head {
         display: flex;
@@ -351,8 +360,8 @@ export class MinimalMenu {
         font-variant-numeric: tabular-nums;
       }
       .lumyns-menu-footer {
-        margin-top: 14px;
-        padding-top: 12px;
+        margin-top: 11px;
+        padding-top: 10px;
         border-top: 1px solid rgba(200, 220, 242, 0.11);
         font-size: 0.73rem;
         line-height: 1.5;
@@ -567,7 +576,7 @@ export class MinimalMenu {
     const footerEl = document.createElement('div');
     footerEl.className = 'lumyns-menu-footer';
     footerEl.textContent =
-      'WASD Mover · Shift Acelerar · C/Ctrl Contemplar · Botão Direito/F Focar · H Ocultar Interface';
+      'WASD Mover · Mouse/QE Olhar · Shift Acelerar · C/Ctrl Contemplar · Botão Direito/F Focar · H Ocultar Interface';
     this.panelEl.appendChild(footerEl);
 
     this.container.appendChild(this.rootEl);
@@ -580,6 +589,9 @@ export class MinimalMenu {
 
   public setOpen(nextOpen: boolean): void {
     if (this.disposed || this.open === nextOpen) return;
+    if (!nextOpen && this.open) {
+      this.flushSliderVolumesIfChanged();
+    }
     this.open = nextOpen;
     this.rootEl.classList.toggle('is-open', nextOpen);
     this.rootEl.setAttribute('aria-hidden', nextOpen ? 'false' : 'true');
@@ -630,10 +642,16 @@ export class MinimalMenu {
 
   public setVolumes(volumes: AudioVolumes): void {
     if (this.disposed) return;
-    this.syncVolumeControl(this.masterSlider, this.masterPctEl, volumes.master);
-    this.syncVolumeControl(this.musicSlider, this.musicPctEl, volumes.music);
-    this.syncVolumeControl(this.ambienceSlider, this.ambiencePctEl, volumes.ambience);
-    this.syncVolumeControl(this.colossalsSlider, this.colossalsPctEl, volumes.colossals);
+    this.lastVolumes = {
+      master: Number.isFinite(volumes.master) ? Math.max(0, Math.min(1, volumes.master)) : this.lastVolumes.master,
+      music: Number.isFinite(volumes.music) ? Math.max(0, Math.min(1, volumes.music)) : this.lastVolumes.music,
+      ambience: Number.isFinite(volumes.ambience) ? Math.max(0, Math.min(1, volumes.ambience)) : this.lastVolumes.ambience,
+      colossals: Number.isFinite(volumes.colossals) ? Math.max(0, Math.min(1, volumes.colossals)) : this.lastVolumes.colossals
+    };
+    this.syncVolumeControl(this.masterSlider, this.masterPctEl, this.lastVolumes.master);
+    this.syncVolumeControl(this.musicSlider, this.musicPctEl, this.lastVolumes.music);
+    this.syncVolumeControl(this.ambienceSlider, this.ambiencePctEl, this.lastVolumes.ambience);
+    this.syncVolumeControl(this.colossalsSlider, this.colossalsPctEl, this.lastVolumes.colossals);
   }
 
   public dispose(): void {
@@ -726,12 +744,14 @@ export class MinimalMenu {
     window.addEventListener('pointerup', endScrub);
     this.cleanups.push(() => window.removeEventListener('pointerup', endScrub));
 
-    this.addListener(this.timeSlider, 'input', () => {
+    const handleTimeChange = (): void => {
       const val = Number(this.timeSlider.value);
       if (Number.isFinite(val)) {
         this.options.onTimeOfDayChange(val);
       }
-    });
+    };
+    this.addListener(this.timeSlider, 'input', handleTimeChange);
+    this.addListener(this.timeSlider, 'change', handleTimeChange);
 
     this.addListener(this.pauseTimeBtn, 'click', () => {
       const paused = this.options.onToggleTimePause();
@@ -757,7 +777,7 @@ export class MinimalMenu {
     const triggerGenerate = (): void => {
       if (this.generating || this.disposed) return;
       const raw = this.seedInput.value.trim();
-      const targetSeed = raw.length > 0 ? raw : generateFallbackSeed();
+      const targetSeed = raw.length > 0 ? raw : generateFallbackSeed(this.currentSeed);
       this.setGenerating(true);
       void this.options.onGenerateValley(targetSeed).finally(() => {
         if (!this.disposed) {
@@ -788,18 +808,46 @@ export class MinimalMenu {
       pctEl: HTMLSpanElement,
       key: keyof AudioVolumes
     ): void => {
-      this.addListener(slider, 'input', () => {
+      const applySliderValue = (): void => {
         const val = Number(slider.value);
         if (!Number.isFinite(val)) return;
         const clamped = Math.max(0, Math.min(1, val));
+        this.lastVolumes[key] = clamped;
         pctEl.textContent = `${Math.round(clamped * 100)}%`;
         this.options.onVolumesChange({ [key]: clamped });
-      });
+      };
+      this.addListener(slider, 'input', applySliderValue);
+      this.addListener(slider, 'change', applySliderValue);
     };
 
     bindVolumeSlider(this.masterSlider, this.masterPctEl, 'master');
     bindVolumeSlider(this.musicSlider, this.musicPctEl, 'music');
     bindVolumeSlider(this.ambienceSlider, this.ambiencePctEl, 'ambience');
     bindVolumeSlider(this.colossalsSlider, this.colossalsPctEl, 'colossals');
+  }
+
+  private flushSliderVolumesIfChanged(): void {
+    const entries: Array<[keyof AudioVolumes, HTMLInputElement, HTMLSpanElement]> = [
+      ['master', this.masterSlider, this.masterPctEl],
+      ['music', this.musicSlider, this.musicPctEl],
+      ['ambience', this.ambienceSlider, this.ambiencePctEl],
+      ['colossals', this.colossalsSlider, this.colossalsPctEl]
+    ];
+    const diff: Partial<AudioVolumes> = {};
+    let hasDiff = false;
+    for (const [key, slider, pctEl] of entries) {
+      const val = Number(slider.value);
+      if (!Number.isFinite(val)) continue;
+      const clamped = Math.max(0, Math.min(1, val));
+      if (Math.abs(clamped - this.lastVolumes[key]) > 0.002) {
+        this.lastVolumes[key] = clamped;
+        pctEl.textContent = `${Math.round(clamped * 100)}%`;
+        diff[key] = clamped;
+        hasDiff = true;
+      }
+    }
+    if (hasDiff) {
+      this.options.onVolumesChange(diff);
+    }
   }
 }

@@ -7,6 +7,7 @@ import type {
 import type { ColossalSpecies, ColossalState } from './colossals/ColossalBase';
 import { Engine } from './core/Engine';
 import type { QualityPresetName } from './core/QualityPresets';
+import { generateReadableSeed, normalizeSeed } from './core/SeedRNG';
 import type { DeepWaterZone, RiverPathNode, TerrainSpawnPoint } from './core/TerrainData';
 import type { FocusStateSnapshot } from './player/ColossalFocus';
 import type { PlayerInputState, PlayerStateSnapshot } from './player/FirstPersonController';
@@ -16,6 +17,7 @@ import { TitleOverlay } from './ui/TitleOverlay';
 
 export interface UiStateSnapshot {
   titleVisible: boolean;
+  titleReady: boolean;
   menuOpen: boolean;
   uiHidden: boolean;
   focusHintVisible: boolean;
@@ -130,6 +132,25 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
+function syncUrlSeed(seed: string, debugColossals: boolean): void {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set('seed', seed);
+    if (debugColossals) {
+      url.searchParams.set('debugColossals', '1');
+    } else {
+      url.searchParams.delete('debugColossals');
+    }
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${url.pathname}${url.search}${url.hash}`
+    );
+  } catch {
+    // Ignore history.replaceState errors in restricted origins
+  }
+}
+
 function bootstrap(): void {
   const canvas = document.getElementById('lumyns-canvas');
   if (!(canvas instanceof HTMLCanvasElement)) {
@@ -139,7 +160,10 @@ function bootstrap(): void {
   const appContainer = canvas.parentElement ?? document.body;
   const params = new URLSearchParams(window.location.search);
   const seedParam = params.get('seed');
-  const initialSeed = seedParam && seedParam.trim().length > 0 ? seedParam : undefined;
+  const initialSeed =
+    seedParam && seedParam.trim().length > 0
+      ? normalizeSeed(seedParam)
+      : generateReadableSeed();
   const initialQuality = parseQualityParam(params.get('quality'));
   const debugColossals = params.get('debugColossals') === '1';
 
@@ -192,6 +216,7 @@ function bootstrap(): void {
 
   const titleOverlay = new TitleOverlay({
     container: appContainer,
+    initialReady: false,
     onEnter: () => {
       void engine.unlockAudio();
       engine.enterGameplay(!suppressNextTitleLock);
@@ -255,7 +280,9 @@ function bootstrap(): void {
     },
     onGenerateValley: async (seed) => {
       await engine.generateValley(seed);
-      minimalMenu.setCurrentSeed(engine.getSeed());
+      const activeSeed = engine.getSeed();
+      minimalMenu.setCurrentSeed(activeSeed);
+      syncUrlSeed(activeSeed, debugColossals);
     },
     onQualityChange: (quality) => {
       engine.setQualityPreset(quality);
@@ -270,6 +297,7 @@ function bootstrap(): void {
     const tod = engine.timeOfDay.getTimeOfDay();
     return {
       titleVisible: titleOverlay.isVisible(),
+      titleReady: titleOverlay.isReady(),
       menuOpen: minimalMenu.isOpen(),
       uiHidden,
       focusHintVisible: focusHint.isVisible(),
@@ -284,6 +312,9 @@ function bootstrap(): void {
 
   const handleValleyReady = (): void => {
     minimalMenu.setCurrentSeed(engine.getSeed());
+    if (!titleOverlay.isReady()) {
+      titleOverlay.setReady(true);
+    }
   };
   canvas.addEventListener('lumyns:valley-ready', handleValleyReady);
 
@@ -378,7 +409,9 @@ function bootstrap(): void {
     },
     async generateValley(seed?: string): Promise<boolean> {
       const result = await engine.generateValley(seed);
-      minimalMenu.setCurrentSeed(engine.getSeed());
+      const activeSeed = engine.getSeed();
+      minimalMenu.setCurrentSeed(activeSeed);
+      syncUrlSeed(activeSeed, debugColossals);
       return result !== null;
     },
     sampleHeight(x: number, z: number): number | null {
@@ -456,7 +489,7 @@ function bootstrap(): void {
     dismissTitle(): void {
       if (titleOverlay.isVisible()) {
         suppressNextTitleLock = true;
-        titleOverlay.dismiss();
+        titleOverlay.dismiss(true);
         suppressNextTitleLock = false;
       } else if (engine.isTitleActive()) {
         engine.enterGameplay(false);
@@ -465,7 +498,7 @@ function bootstrap(): void {
     openMenu(open: boolean): void {
       if (open && engine.isTitleActive()) {
         suppressNextTitleLock = true;
-        titleOverlay.dismiss();
+        titleOverlay.dismiss(true);
         suppressNextTitleLock = false;
       }
       setMenuOpen(open, false);

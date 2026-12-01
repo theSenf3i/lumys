@@ -1,5 +1,6 @@
 export interface TitleOverlayOptions {
   container?: HTMLElement | null;
+  initialReady?: boolean;
   onEnter: () => void;
 }
 
@@ -8,9 +9,11 @@ export class TitleOverlay {
   private readonly onEnter: () => void;
   private readonly styleEl: HTMLStyleElement;
   private readonly rootEl: HTMLDivElement;
+  private readonly statusEl: HTMLDivElement;
   private readonly enterButton: HTMLButtonElement;
 
   private visible = true;
+  private ready: boolean;
   private disposed = false;
 
   private readonly onEnterClickBound: () => void;
@@ -19,6 +22,7 @@ export class TitleOverlay {
     this.container =
       options.container ?? document.getElementById('app') ?? document.body;
     this.onEnter = options.onEnter;
+    this.ready = options.initialReady ?? false;
 
     this.styleEl = document.createElement('style');
     this.styleEl.textContent = `
@@ -68,6 +72,29 @@ export class TitleOverlay {
           0 2px 24px rgba(8, 13, 31, 0.65),
           0 1px 6px rgba(43, 45, 84, 0.45);
       }
+      .lumyns-title-action {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 48px;
+        min-width: 220px;
+      }
+      .lumyns-title-status {
+        position: absolute;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+        font-size: 0.86rem;
+        font-weight: 400;
+        letter-spacing: 0.12em;
+        color: rgba(200, 220, 242, 0.82);
+        text-shadow: 0 2px 14px rgba(8, 13, 31, 0.68);
+        pointer-events: none;
+        opacity: 1;
+        transition: opacity 260ms ease;
+      }
+      .lumyns-title-status.is-hidden {
+        opacity: 0;
+      }
       .lumyns-title-enter {
         appearance: none;
         border: 1px solid rgba(255, 230, 190, 0.34);
@@ -86,14 +113,23 @@ export class TitleOverlay {
         box-shadow:
           0 10px 32px rgba(8, 13, 31, 0.42),
           inset 0 1px 0 rgba(255, 243, 220, 0.14);
+        opacity: 1;
         transition:
+          opacity 340ms ease,
           background-color 240ms ease,
           border-color 240ms ease,
           box-shadow 240ms ease,
-          transform 200ms ease,
+          transform 240ms ease,
           color 240ms ease;
       }
-      .lumyns-title-enter:hover {
+      .lumyns-title-enter.is-loading,
+      .lumyns-title-enter:disabled {
+        opacity: 0;
+        pointer-events: none;
+        cursor: default;
+        transform: translateY(4px);
+      }
+      .lumyns-title-enter:hover:not(:disabled) {
         background: rgba(51, 69, 117, 0.56);
         border-color: rgba(255, 230, 190, 0.68);
         color: #FFF3DC;
@@ -103,7 +139,7 @@ export class TitleOverlay {
           inset 0 1px 0 rgba(255, 243, 220, 0.25);
         transform: translateY(-1px);
       }
-      .lumyns-title-enter:active {
+      .lumyns-title-enter:active:not(:disabled) {
         transform: translateY(0);
       }
       .lumyns-title-enter:focus-visible {
@@ -125,15 +161,28 @@ export class TitleOverlay {
     titleEl.className = 'lumyns-title-heading';
     titleEl.textContent = 'Lumyns - Another World';
 
+    const actionEl = document.createElement('div');
+    actionEl.className = 'lumyns-title-action';
+
+    this.statusEl = document.createElement('div');
+    this.statusEl.className = 'lumyns-title-status';
+    this.statusEl.setAttribute('role', 'status');
+    this.statusEl.setAttribute('aria-live', 'polite');
+    this.statusEl.textContent = 'Preparando vale...';
+
     this.enterButton = document.createElement('button');
     this.enterButton.type = 'button';
     this.enterButton.className = 'lumyns-title-enter';
     this.enterButton.textContent = 'Entrar';
 
+    actionEl.appendChild(this.statusEl);
+    actionEl.appendChild(this.enterButton);
     stackEl.appendChild(titleEl);
-    stackEl.appendChild(this.enterButton);
+    stackEl.appendChild(actionEl);
     this.rootEl.appendChild(stackEl);
     this.container.appendChild(this.rootEl);
+
+    this.syncReadyDom();
 
     this.onEnterClickBound = () => this.handleEnterClick();
     this.enterButton.addEventListener('click', this.onEnterClickBound);
@@ -143,8 +192,23 @@ export class TitleOverlay {
     return this.visible && !this.disposed;
   }
 
-  public dismiss(): void {
+  public isReady(): boolean {
+    return this.ready && !this.disposed;
+  }
+
+  public setReady(ready: boolean): void {
+    if (this.disposed || this.ready === ready) {
+      return;
+    }
+    this.ready = ready;
+    this.syncReadyDom();
+  }
+
+  public dismiss(force = false): void {
     if (this.disposed || !this.visible) {
+      return;
+    }
+    if (!force && !this.ready) {
       return;
     }
     this.visible = false;
@@ -164,7 +228,21 @@ export class TitleOverlay {
     this.styleEl.remove();
   }
 
+  private syncReadyDom(): void {
+    this.enterButton.disabled = !this.ready;
+    this.enterButton.classList.toggle('is-loading', !this.ready);
+    if (this.ready) {
+      this.enterButton.removeAttribute('aria-busy');
+    } else {
+      this.enterButton.setAttribute('aria-busy', 'true');
+    }
+    this.statusEl.classList.toggle('is-hidden', this.ready);
+  }
+
   private handleEnterClick(): void {
+    if (!this.ready) {
+      return;
+    }
     this.dismiss();
   }
 }

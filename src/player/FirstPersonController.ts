@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { PointerLockControls } from 'three/examples/jsm/controls/PointerLockControls.js';
 import type { FootstepSurface } from '../audio/audioUtils';
 import type { TerrainData } from '../core/TerrainData';
 import {
@@ -13,6 +12,8 @@ export interface PlayerInputState {
   right: number;
   brisk: boolean;
   stroll: boolean;
+  turn?: number;
+  pitch?: number;
 }
 
 export interface PlayerStateSnapshot {
@@ -56,6 +57,12 @@ const WATER_MIN_SPEED_FACTOR = 0.58;
 const BASE_FOV_DEG = 65.0;
 const MIN_POLAR_ANGLE = 0.08;
 const MAX_POLAR_ANGLE = Math.PI - 0.08;
+const MIN_PITCH_RAD = Math.PI * 0.5 - MAX_POLAR_ANGLE;
+const MAX_PITCH_RAD = Math.PI * 0.5 - MIN_POLAR_ANGLE;
+const KEY_YAW_SPEED = 1.55;
+const KEY_PITCH_SPEED = 1.10;
+const UNLOCKED_DRAG_SENSITIVITY = 0.0032;
+const LOCKED_MOVE_SENSITIVITY = 0.002;
 const WAKE_RIPPLE_INTERVAL = 0.28;
 
 function clamp(v: number, min: number, max: number): number {
@@ -91,9 +98,17 @@ export class FirstPersonController {
   private readonly onWaterRipple?: (x: number, z: number, strength: number) => void;
   private readonly onLockChange?: (locked: boolean) => void;
 
-  private readonly lookProxy: THREE.PerspectiveCamera;
-  private readonly controls: PointerLockControls;
   private readonly basePointerSpeed = 0.85;
+  private currentPointerSpeed = 0.85;
+  private locked = false;
+  private targetYaw = 0;
+  private targetPitch = 0;
+  private readonly lookTargetQuat = new THREE.Quaternion();
+
+  private isDraggingLook = false;
+  private dragLastX = 0;
+  private dragLastY = 0;
+  private dragTravelPx = 0;
 
   private terrainData: TerrainData | null = null;
   private enabled = true;
@@ -123,9 +138,12 @@ export class FirstPersonController {
   private readonly onKeyDownBound: (event: KeyboardEvent) => void;
   private readonly onKeyUpBound: (event: KeyboardEvent) => void;
   private readonly onBlurBound: () => void;
+  private readonly onMouseDownBound: (event: MouseEvent) => void;
+  private readonly onMouseMoveBound: (event: MouseEvent) => void;
+  private readonly onMouseUpBound: (event: MouseEvent) => void;
   private readonly onCanvasClickBound: () => void;
-  private readonly onControlsLockBound: () => void;
-  private readonly onControlsUnlockBound: () => void;
+  private readonly onPointerLockChangeBound: () => void;
+  private readonly onPointerLockErrorBound: () => void;
 
   constructor(options: FirstPersonControllerOptions) {
     this.camera = options.camera;
@@ -134,28 +152,30 @@ export class FirstPersonController {
     this.onWaterRipple = options.onWaterRipple;
     this.onLockChange = options.onLockChange;
 
-    this.lookProxy = new THREE.PerspectiveCamera();
-    this.lookProxy.rotation.order = 'YXZ';
-    this.controls = new PointerLockControls(this.lookProxy, this.domElement);
-    this.controls.minPolarAngle = MIN_POLAR_ANGLE;
-    this.controls.maxPolarAngle = MAX_POLAR_ANGLE;
-    this.controls.pointerSpeed = this.basePointerSpeed;
-
     this.syncFromCamera();
+
+    const doc = this.domElement.ownerDocument;
+    this.locked = doc.pointerLockElement === this.domElement;
 
     this.onKeyDownBound = (event: KeyboardEvent) => this.handleKeyDown(event);
     this.onKeyUpBound = (event: KeyboardEvent) => this.handleKeyUp(event);
     this.onBlurBound = () => this.resetInput();
+    this.onMouseDownBound = (event: MouseEvent) => this.handleMouseDown(event);
+    this.onMouseMoveBound = (event: MouseEvent) => this.handleMouseMove(event);
+    this.onMouseUpBound = (event: MouseEvent) => this.handleMouseUp(event);
     this.onCanvasClickBound = () => this.handleCanvasClick();
-    this.onControlsLockBound = () => this.handleLock();
-    this.onControlsUnlockBound = () => this.handleUnlock();
+    this.onPointerLockChangeBound = () => this.handlePointerLockChange();
+    this.onPointerLockErrorBound = () => this.handlePointerLockError();
 
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
     window.addEventListener('blur', this.onBlurBound);
+    this.domElement.addEventListener('mousedown', this.onMouseDownBound);
+    window.addEventListener('mousemove', this.onMouseMoveBound);
+    window.addEventListener('mouseup', this.onMouseUpBound);
     this.domElement.addEventListener('click', this.onCanvasClickBound);
-    this.controls.addEventListener('lock', this.onControlsLockBound);
-    this.controls.addEventListener('unlock', this.onControlsUnlockBound);
+    doc.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
+    doc.addEventListener('pointerlockerror', this.onPointerLockErrorBound);
   }
 
   public setTerrainData(terrainData: TerrainData | null): void {
@@ -164,12 +184,11 @@ export class FirstPersonController {
 
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
-    this.controls.enabled = enabled && !this.menuOpen;
     if (!enabled) {
       this.resetInput();
       this.velX = 0;
       this.velZ = 0;
-      if (this.controls.isLocked) {
+      if (this.locked) {
         this.unlock();
       }
     }
@@ -181,10 +200,9 @@ export class FirstPersonController {
 
   public setMenuOpen(menuOpen: boolean): void {
     this.menuOpen = menuOpen;
-    this.controls.enabled = this.enabled && !menuOpen;
     if (menuOpen) {
       this.resetInput();
-      if (this.controls.isLocked) {
+      if (this.locked) {
         this.unlock();
       }
     }
@@ -195,7 +213,7 @@ export class FirstPersonController {
   }
 
   public isLocked(): boolean {
-    return this.controls.isLocked;
+    return this.locked;
   }
 
   public lock(): void {
@@ -203,30 +221,15 @@ export class FirstPersonController {
       return;
     }
     const doc = this.domElement.ownerDocument;
-    if (!this.controls.isLocked && doc.pointerLockElement !== this.domElement) {
+    if (!this.locked && doc.pointerLockElement !== this.domElement) {
       this.customCameraOverride = false;
       try {
-        const req = this.domElement.requestPointerLock as unknown as (
-          options?: { unadjustedMovement?: boolean }
-        ) => Promise<void> | void;
-        const maybePromise = req.call(this.domElement, {
-          unadjustedMovement: false
-        });
-        if (maybePromise && typeof maybePromise.catch === 'function') {
-          maybePromise.catch(() => {
-            // Ignore browser pointer lock rejection on rapid Esc -> click or non-gesture calls
-          });
+        const p = this.domElement.requestPointerLock?.() as unknown as Promise<void> | void;
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {});
         }
       } catch {
-        try {
-          const fallback =
-            this.domElement.requestPointerLock() as unknown as Promise<void> | void;
-          if (fallback && typeof fallback.catch === 'function') {
-            fallback.catch(() => undefined);
-          }
-        } catch {
-          // Ignore browser pointer lock rejection when not triggered by a valid gesture
-        }
+        // Ignore synchronous Pointer Lock rejection in restricted contexts
       }
     }
   }
@@ -236,9 +239,9 @@ export class FirstPersonController {
       return;
     }
     const doc = this.domElement.ownerDocument;
-    if (this.controls.isLocked || doc.pointerLockElement === this.domElement) {
+    if (this.locked || doc.pointerLockElement === this.domElement) {
       try {
-        this.controls.unlock();
+        doc.exitPointerLock?.();
       } catch {
         // Ignore browser pointer lock unlock errors
       }
@@ -261,13 +264,12 @@ export class FirstPersonController {
     }
 
     this.tmpEuler.setFromQuaternion(this.camera.quaternion, 'YXZ');
-    const minPitch = Math.PI * 0.5 - MAX_POLAR_ANGLE;
-    const maxPitch = Math.PI * 0.5 - MIN_POLAR_ANGLE;
-    this.tmpEuler.x = clamp(this.tmpEuler.x, minPitch, maxPitch);
-    this.tmpEuler.z = 0;
+    this.targetPitch = clamp(this.tmpEuler.x, MIN_PITCH_RAD, MAX_PITCH_RAD);
+    this.targetYaw = Number.isFinite(this.tmpEuler.y) ? this.tmpEuler.y : 0;
+    this.tmpEuler.set(this.targetPitch, this.targetYaw, 0, 'YXZ');
 
-    this.lookProxy.quaternion.setFromEuler(this.tmpEuler);
-    this.camera.quaternion.copy(this.lookProxy.quaternion);
+    this.lookTargetQuat.setFromEuler(this.tmpEuler);
+    this.camera.quaternion.copy(this.lookTargetQuat);
 
     this.velX = 0;
     this.velZ = 0;
@@ -287,13 +289,16 @@ export class FirstPersonController {
       forward: clamp(input.forward ?? 0, -1, 1),
       right: clamp(input.right ?? 0, -1, 1),
       brisk: Boolean(input.brisk),
-      stroll: Boolean(input.stroll)
+      stroll: Boolean(input.stroll),
+      turn: clamp(input.turn ?? 0, -1, 1),
+      pitch: clamp(input.pitch ?? 0, -1, 1)
     };
   }
 
   public resetInput(): void {
     this.pressedKeys.clear();
     this.syntheticInput = null;
+    this.isDraggingLook = false;
   }
 
   public update(dt: number): void {
@@ -309,8 +314,12 @@ export class FirstPersonController {
     const input = this.readInputState();
     const hasMoveInput =
       Math.abs(input.forward) > 1e-4 || Math.abs(input.right) > 1e-4;
+    const keyTurn = input.turn ?? 0;
+    const keyPitch = input.pitch ?? 0;
+    const hasKeyLookInput =
+      Math.abs(keyTurn) > 1e-4 || Math.abs(keyPitch) > 1e-4;
 
-    if (hasMoveInput || this.controls.isLocked) {
+    if (hasMoveInput || hasKeyLookInput || this.isDraggingLook || this.locked) {
       this.customCameraOverride = false;
     }
 
@@ -320,11 +329,18 @@ export class FirstPersonController {
 
     // Scale look sensitivity smoothly during optical ColossalFocus zoom
     const fovScale = clamp(this.camera.fov / BASE_FOV_DEG, 0.35, 1.25);
-    this.controls.pointerSpeed = this.basePointerSpeed * fovScale;
+    this.currentPointerSpeed = this.basePointerSpeed * fovScale;
 
-    // Smoothly damp camera orientation toward PointerLockControls target
+    if (hasKeyLookInput && !this.menuOpen) {
+      this.applyLookDelta(
+        keyTurn * KEY_YAW_SPEED * fovScale * safeDt,
+        -keyPitch * KEY_PITCH_SPEED * fovScale * safeDt
+      );
+    }
+
+    // Smoothly damp camera orientation toward target look quaternion
     const lookAlpha = 1.0 - Math.exp(-LOOK_DAMPING * safeDt);
-    this.camera.quaternion.slerp(this.lookProxy.quaternion, lookAlpha);
+    this.camera.quaternion.slerp(this.lookTargetQuat, lookAlpha);
 
     if (!terrain || terrain.isDisposed()) {
       return;
@@ -458,7 +474,7 @@ export class FirstPersonController {
     return {
       enabled: this.enabled,
       menuOpen: this.menuOpen,
-      locked: this.controls.isLocked,
+      locked: this.locked,
       grounded: !this.customCameraOverride,
       position: {
         x: this.camera.position.x,
@@ -483,13 +499,23 @@ export class FirstPersonController {
     }
     this.disposed = true;
     this.resetInput();
+    const doc = this.domElement.ownerDocument;
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
     window.removeEventListener('blur', this.onBlurBound);
+    this.domElement.removeEventListener('mousedown', this.onMouseDownBound);
+    window.removeEventListener('mousemove', this.onMouseMoveBound);
+    window.removeEventListener('mouseup', this.onMouseUpBound);
     this.domElement.removeEventListener('click', this.onCanvasClickBound);
-    this.controls.removeEventListener('lock', this.onControlsLockBound);
-    this.controls.removeEventListener('unlock', this.onControlsUnlockBound);
-    this.controls.dispose();
+    doc.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
+    doc.removeEventListener('pointerlockerror', this.onPointerLockErrorBound);
+    if (doc.pointerLockElement === this.domElement) {
+      try {
+        doc.exitPointerLock?.();
+      } catch {
+        // Ignore unlock errors on dispose
+      }
+    }
   }
 
   private resolveMovement(
@@ -635,28 +661,61 @@ export class FirstPersonController {
 
     let forward = 0;
     let right = 0;
+    let turn = 0;
+    let pitch = 0;
 
-    if (this.pressedKeys.has('KeyW') || this.pressedKeys.has('ArrowUp')) {
-      forward += 1;
-    }
-    if (this.pressedKeys.has('KeyS') || this.pressedKeys.has('ArrowDown')) {
-      forward -= 1;
-    }
-    if (this.pressedKeys.has('KeyD') || this.pressedKeys.has('ArrowRight')) {
-      right += 1;
-    }
-    if (this.pressedKeys.has('KeyA') || this.pressedKeys.has('ArrowLeft')) {
-      right -= 1;
+    if (!this.menuOpen) {
+      if (this.pressedKeys.has('KeyW') || this.pressedKeys.has('ArrowUp')) {
+        forward += 1;
+      }
+      if (this.pressedKeys.has('KeyS') || this.pressedKeys.has('ArrowDown')) {
+        forward -= 1;
+      }
+      if (this.pressedKeys.has('KeyD') || this.pressedKeys.has('ArrowRight')) {
+        right += 1;
+      }
+      if (this.pressedKeys.has('KeyA') || this.pressedKeys.has('ArrowLeft')) {
+        right -= 1;
+      }
+      if (this.pressedKeys.has('KeyE')) {
+        turn += 1;
+      }
+      if (this.pressedKeys.has('KeyQ')) {
+        turn -= 1;
+      }
+      if (this.pressedKeys.has('KeyR') || this.pressedKeys.has('PageUp')) {
+        pitch += 1;
+      }
+      if (this.pressedKeys.has('KeyG') || this.pressedKeys.has('PageDown')) {
+        pitch -= 1;
+      }
     }
 
     const brisk =
-      this.pressedKeys.has('ShiftLeft') || this.pressedKeys.has('ShiftRight');
+      !this.menuOpen &&
+      (this.pressedKeys.has('ShiftLeft') || this.pressedKeys.has('ShiftRight'));
     const stroll =
-      this.pressedKeys.has('ControlLeft') ||
-      this.pressedKeys.has('ControlRight') ||
-      this.pressedKeys.has('KeyC');
+      !this.menuOpen &&
+      (this.pressedKeys.has('ControlLeft') ||
+        this.pressedKeys.has('ControlRight') ||
+        this.pressedKeys.has('KeyC'));
 
-    return { forward, right, brisk, stroll };
+    return { forward, right, brisk, stroll, turn, pitch };
+  }
+
+  private applyLookDelta(deltaYawRad: number, deltaPitchRad: number): void {
+    if (!Number.isFinite(deltaYawRad) || !Number.isFinite(deltaPitchRad)) {
+      return;
+    }
+    this.customCameraOverride = false;
+    this.targetYaw -= deltaYawRad;
+    this.targetPitch = clamp(
+      this.targetPitch - deltaPitchRad,
+      MIN_PITCH_RAD,
+      MAX_PITCH_RAD
+    );
+    this.tmpEuler.set(this.targetPitch, this.targetYaw, 0, 'YXZ');
+    this.lookTargetQuat.setFromEuler(this.tmpEuler);
   }
 
   private handleKeyDown(event: KeyboardEvent): void {
@@ -671,7 +730,9 @@ export class FirstPersonController {
       code === 'ArrowUp' ||
       code === 'ArrowDown' ||
       code === 'ArrowLeft' ||
-      code === 'ArrowRight'
+      code === 'ArrowRight' ||
+      code === 'PageUp' ||
+      code === 'PageDown'
     ) {
       event.preventDefault();
     }
@@ -682,22 +743,86 @@ export class FirstPersonController {
     this.pressedKeys.delete(event.code);
   }
 
+  private handleMouseDown(event: MouseEvent): void {
+    if (this.disposed || !this.enabled || this.menuOpen) {
+      return;
+    }
+    if (event.button === 0 && !this.locked) {
+      this.isDraggingLook = true;
+      this.dragLastX = event.clientX;
+      this.dragLastY = event.clientY;
+      this.dragTravelPx = 0;
+    }
+  }
+
+  private handleMouseMove(event: MouseEvent): void {
+    if (this.disposed || !this.enabled || this.menuOpen) {
+      return;
+    }
+    if (this.locked) {
+      const mx = Number.isFinite(event.movementX) ? event.movementX : 0;
+      const my = Number.isFinite(event.movementY) ? event.movementY : 0;
+      if (mx !== 0 || my !== 0) {
+        const sens = LOCKED_MOVE_SENSITIVITY * this.currentPointerSpeed;
+        this.applyLookDelta(mx * sens, my * sens);
+      }
+      return;
+    }
+    if (this.isDraggingLook) {
+      let dx = event.clientX - this.dragLastX;
+      let dy = event.clientY - this.dragLastY;
+      if (dx === 0 && dy === 0) {
+        dx = Number.isFinite(event.movementX) ? event.movementX : 0;
+        dy = Number.isFinite(event.movementY) ? event.movementY : 0;
+      }
+      this.dragLastX = event.clientX;
+      this.dragLastY = event.clientY;
+      if (dx !== 0 || dy !== 0) {
+        this.dragTravelPx += Math.hypot(dx, dy);
+        const sens = UNLOCKED_DRAG_SENSITIVITY * this.currentPointerSpeed;
+        this.applyLookDelta(dx * sens, dy * sens);
+      }
+    }
+  }
+
+  private handleMouseUp(event: MouseEvent): void {
+    if (event.button === 0) {
+      this.isDraggingLook = false;
+    }
+  }
+
   private handleCanvasClick(): void {
     if (this.disposed || !this.enabled || this.menuOpen) {
       return;
     }
-    if (!this.controls.isLocked) {
+    if (!this.locked && this.dragTravelPx < 5.0) {
       this.lock();
+    }
+    this.dragTravelPx = 0;
+  }
+
+  private handlePointerLockChange(): void {
+    if (this.disposed) {
+      return;
+    }
+    const doc = this.domElement.ownerDocument;
+    const nowLocked = doc.pointerLockElement === this.domElement;
+    if (nowLocked === this.locked) {
+      return;
+    }
+    this.locked = nowLocked;
+    if (nowLocked) {
+      this.isDraggingLook = false;
+      this.customCameraOverride = false;
+      this.onLockChange?.(true);
+    } else {
+      this.resetInput();
+      this.onLockChange?.(false);
     }
   }
 
-  private handleLock(): void {
-    this.customCameraOverride = false;
-    this.onLockChange?.(true);
-  }
-
-  private handleUnlock(): void {
-    this.resetInput();
-    this.onLockChange?.(false);
+  private handlePointerLockError(): void {
+    // Silent fallback: Pointer Lock may be denied in restricted webviews or rapid Esc->click;
+    // unlocked drag-look + Q/E rotation + WASD exploration stays active without console noise.
   }
 }

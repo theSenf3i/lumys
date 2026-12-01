@@ -18,12 +18,13 @@ export class LoadingIndicator {
       .lumyns-loading-overlay {
         position: absolute;
         left: 50%;
-        bottom: 42px;
-        transform: translateX(-50%) translateY(6px);
+        top: 24px;
+        bottom: auto;
+        transform: translateX(-50%) translateY(-6px);
         z-index: 40;
         min-width: 280px;
         max-width: min(380px, calc(100vw - 32px));
-        padding: 14px 20px 16px;
+        padding: 12px 18px 14px;
         border-radius: 14px;
         background: rgba(8, 13, 31, 0.72);
         border: 1px solid rgba(200, 220, 242, 0.16);
@@ -33,7 +34,7 @@ export class LoadingIndicator {
         color: #C8DCF2;
         pointer-events: none;
         opacity: 0;
-        transition: opacity 380ms ease, transform 380ms ease;
+        transition: opacity 320ms ease, transform 320ms ease;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
       }
       .lumyns-loading-overlay.is-visible {

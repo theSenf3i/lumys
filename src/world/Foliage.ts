@@ -936,6 +936,9 @@ export class Foliage {
     const chunkRng = this.grassRng.fork(`g:${cx}:${cz}`);
     const dummy = new THREE.Object3D();
     const chunkBoulders = this.boulderFootprintsByChunk.get(cz * GRASS_GRID_COUNT + cx);
+    const sp = this.terrainData.spawnPoint;
+    const spawnTaperRadius = 6.5;
+    const spawnTaperRadiusSq = spawnTaperRadius * spawnTaperRadius;
 
     let count = 0;
     let minY = Number.POSITIVE_INFINITY;
@@ -969,6 +972,18 @@ export class Foliage {
         }
       }
 
+      const spDx = wx - sp.x;
+      const spDz = wz - sp.z;
+      const spDistSq = spDx * spDx + spDz * spDz;
+      let spawnSmooth = 1.0;
+      if (spDistSq < spawnTaperRadiusSq) {
+        const tSp = clamp(Math.sqrt(spDistSq) / spawnTaperRadius, 0.0, 1.0);
+        spawnSmooth = tSp * tSp * (3.0 - 2.0 * tSp);
+        if (!chunkRng.chance(0.42 + 0.58 * spawnSmooth)) {
+          continue;
+        }
+      }
+
       let bladeType = 0.0;
       let heightMeters = 0.9;
       let widthScale = 1.0;
@@ -979,7 +994,7 @@ export class Foliage {
           continue;
         }
         bladeType = 1.0;
-        heightMeters = chunkRng.range(1.25, 2.35);
+        heightMeters = chunkRng.range(1.25, 2.35) * (0.35 + 0.65 * spawnSmooth);
         widthScale = chunkRng.range(1.20, 1.80);
       } else if (waterDepth <= 0.25 && slope <= 0.55) {
         const hCheck = this.terrainData.sampleHeight(wx, wz);
@@ -990,9 +1005,10 @@ export class Foliage {
           }
         }
         const moisture = this.terrainData.sampleMoisture(wx, wz);
-        const isTallTuft = moisture > 0.50 && chunkRng.chance(0.45);
+        const isTallTuft = spawnSmooth >= 0.98 && moisture > 0.50 && chunkRng.chance(0.45);
         bladeType = isTallTuft ? 0.4 : 0.0;
-        heightMeters = isTallTuft ? chunkRng.range(1.05, 1.45) : chunkRng.range(0.68, 1.15);
+        const rawHeight = isTallTuft ? chunkRng.range(1.05, 1.45) : chunkRng.range(0.68, 1.15);
+        heightMeters = rawHeight * (0.28 + 0.72 * spawnSmooth);
         widthScale = isTallTuft ? chunkRng.range(0.95, 1.35) : chunkRng.range(0.80, 1.25);
       } else {
         continue;
