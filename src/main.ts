@@ -12,7 +12,14 @@ import type { DeepWaterZone, RiverPathNode, TerrainSpawnPoint } from './core/Ter
 import type { FocusStateSnapshot } from './player/ColossalFocus';
 import type { PlayerInputState, PlayerStateSnapshot } from './player/FirstPersonController';
 import { FocusHint } from './ui/FocusHint';
-import { MinimalMenu, getPtBrPhaseName } from './ui/MinimalMenu';
+import {
+  MinimalMenu,
+  getPtBrPhaseName,
+  loadPersistedQuality,
+  loadPersistedVolumes,
+  savePersistedQuality,
+  savePersistedVolumes
+} from './ui/MinimalMenu';
 import { TitleOverlay } from './ui/TitleOverlay';
 
 export interface UiStateSnapshot {
@@ -164,7 +171,9 @@ function bootstrap(): void {
     seedParam && seedParam.trim().length > 0
       ? normalizeSeed(seedParam)
       : generateReadableSeed();
-  const initialQuality = parseQualityParam(params.get('quality'));
+  const initialQuality = params.has('quality')
+    ? parseQualityParam(params.get('quality'))
+    : (loadPersistedQuality() ?? 'Ultra');
   const debugColossals = params.get('debugColossals') === '1';
 
   let uiHidden = false;
@@ -206,6 +215,11 @@ function bootstrap(): void {
     }
   });
 
+  const persistedVolumes = loadPersistedVolumes();
+  if (persistedVolumes) {
+    engine.getAudioEngine().setVolumes(persistedVolumes);
+  }
+
   const timeParam = params.get('t');
   if (timeParam !== null) {
     const parsedTime = Number(timeParam);
@@ -226,13 +240,17 @@ function bootstrap(): void {
   const focusHint = new FocusHint(appContainer);
   focusHintRef = focusHint;
 
-  const setMenuOpen = (open: boolean, requestLockOnClose = false): void => {
+  const setMenuOpen = (
+    open: boolean,
+    requestLockOnClose = false,
+    immediate = false
+  ): void => {
     if (!menuRef) return;
     if (engine.isTitleActive()) {
-      menuRef.setOpen(false);
+      menuRef.setOpen(false, true);
       return;
     }
-    menuRef.setOpen(open);
+    menuRef.setOpen(open, immediate);
     engine.getPlayerController().setMenuOpen(open);
     engine.getColossalFocus().setMenuOpen(open);
     if (open) {
@@ -279,16 +297,22 @@ function bootstrap(): void {
       return paused;
     },
     onGenerateValley: async (seed) => {
-      await engine.generateValley(seed);
+      const result = await engine.generateValley(seed);
       const activeSeed = engine.getSeed();
       minimalMenu.setCurrentSeed(activeSeed);
       syncUrlSeed(activeSeed, debugColossals);
+      if (result !== null) {
+        setMenuOpen(false, false);
+      }
+      return result !== null;
     },
     onQualityChange: (quality) => {
       engine.setQualityPreset(quality);
+      savePersistedQuality(quality);
     },
     onVolumesChange: (volumes) => {
-      engine.getAudioEngine().setVolumes(volumes);
+      const next = engine.getAudioEngine().setVolumes(volumes);
+      savePersistedVolumes(next);
     }
   });
   menuRef = minimalMenu;
@@ -403,6 +427,7 @@ function bootstrap(): void {
     setQualityPreset(name: QualityPresetName): void {
       engine.setQualityPreset(name);
       minimalMenu.setQualityPreset(name);
+      savePersistedQuality(name);
     },
     addRipple(x: number, z: number, strength = 1.0): void {
       engine.addRipple(x, z, strength);
@@ -454,6 +479,7 @@ function bootstrap(): void {
     setAudioVolumes(volumes: Partial<AudioVolumes>): AudioVolumes {
       const next = engine.getAudioEngine().setVolumes(volumes);
       minimalMenu.setVolumes(next);
+      savePersistedVolumes(next);
       return next;
     },
     triggerFootstep(
@@ -501,7 +527,7 @@ function bootstrap(): void {
         titleOverlay.dismiss(true);
         suppressNextTitleLock = false;
       }
-      setMenuOpen(open, false);
+      setMenuOpen(open, false, true);
     },
     getUiState(): UiStateSnapshot {
       return getUiState();

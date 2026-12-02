@@ -13,10 +13,14 @@ export class TitleOverlay {
   private readonly enterButton: HTMLButtonElement;
 
   private visible = true;
+  private dismissing = false;
+  private entered = false;
   private ready: boolean;
+  private hideFallbackTimer: number | null = null;
   private disposed = false;
 
   private readonly onEnterClickBound: () => void;
+  private readonly onTransitionEndBound: (event: TransitionEvent) => void;
 
   constructor(options: TitleOverlayOptions) {
     this.container =
@@ -42,11 +46,14 @@ export class TitleOverlay {
         );
         opacity: 1;
         pointer-events: auto;
-        transition: opacity 680ms cubic-bezier(0.22, 1, 0.36, 1);
+        transition: opacity 150ms ease-out;
       }
       .lumyns-title-overlay.is-hidden {
         opacity: 0;
         pointer-events: none;
+      }
+      .lumyns-title-overlay[hidden] {
+        display: none !important;
       }
       .lumyns-title-stack {
         display: flex;
@@ -55,10 +62,10 @@ export class TitleOverlay {
         gap: 30px;
         text-align: center;
         transform: translateY(-10px);
-        transition: transform 680ms cubic-bezier(0.22, 1, 0.36, 1);
+        transition: transform 150ms ease-out;
       }
       .lumyns-title-overlay.is-hidden .lumyns-title-stack {
-        transform: translateY(-20px);
+        transform: translateY(-16px);
       }
       .lumyns-title-heading {
         margin: 0;
@@ -90,7 +97,7 @@ export class TitleOverlay {
         text-shadow: 0 2px 14px rgba(8, 13, 31, 0.68);
         pointer-events: none;
         opacity: 1;
-        transition: opacity 260ms ease;
+        transition: opacity 150ms ease-out;
       }
       .lumyns-title-status.is-hidden {
         opacity: 0;
@@ -115,12 +122,12 @@ export class TitleOverlay {
           inset 0 1px 0 rgba(255, 243, 220, 0.14);
         opacity: 1;
         transition:
-          opacity 340ms ease,
-          background-color 240ms ease,
-          border-color 240ms ease,
-          box-shadow 240ms ease,
-          transform 240ms ease,
-          color 240ms ease;
+          opacity 150ms ease-out,
+          background-color 150ms ease,
+          border-color 150ms ease,
+          box-shadow 150ms ease,
+          transform 150ms ease,
+          color 150ms ease;
       }
       .lumyns-title-enter.is-loading,
       .lumyns-title-enter:disabled {
@@ -153,6 +160,8 @@ export class TitleOverlay {
     this.rootEl.className = 'lumyns-title-overlay';
     this.rootEl.setAttribute('role', 'dialog');
     this.rootEl.setAttribute('aria-label', 'Lumyns - Another World');
+    this.rootEl.setAttribute('aria-hidden', 'false');
+    this.rootEl.hidden = false;
 
     const stackEl = document.createElement('div');
     stackEl.className = 'lumyns-title-stack';
@@ -185,7 +194,13 @@ export class TitleOverlay {
     this.syncReadyDom();
 
     this.onEnterClickBound = () => this.handleEnterClick();
+    this.onTransitionEndBound = (event: TransitionEvent) => {
+      if (event.target === this.rootEl && event.propertyName === 'opacity' && this.dismissing) {
+        this.completeHide();
+      }
+    };
     this.enterButton.addEventListener('click', this.onEnterClickBound);
+    this.rootEl.addEventListener('transitionend', this.onTransitionEndBound);
   }
 
   public isVisible(): boolean {
@@ -205,17 +220,38 @@ export class TitleOverlay {
   }
 
   public dismiss(force = false): void {
-    if (this.disposed || !this.visible) {
+    if (this.disposed || (!this.visible && !this.dismissing)) {
       return;
     }
     if (!force && !this.ready) {
       return;
     }
-    this.visible = false;
+
     this.rootEl.classList.add('is-hidden');
-    this.rootEl.setAttribute('aria-hidden', 'true');
+    this.enterButton.disabled = true;
+    this.enterButton.blur();
     this.enterButton.tabIndex = -1;
-    this.onEnter();
+
+    if (!this.entered) {
+      this.entered = true;
+      this.onEnter();
+    }
+
+    if (force) {
+      this.completeHide();
+      return;
+    }
+
+    if (this.dismissing) {
+      return;
+    }
+
+    this.dismissing = true;
+    this.clearHideTimer();
+    this.hideFallbackTimer = window.setTimeout(() => {
+      this.hideFallbackTimer = null;
+      this.completeHide();
+    }, 170);
   }
 
   public dispose(): void {
@@ -223,12 +259,36 @@ export class TitleOverlay {
       return;
     }
     this.disposed = true;
+    this.clearHideTimer();
     this.enterButton.removeEventListener('click', this.onEnterClickBound);
+    this.rootEl.removeEventListener('transitionend', this.onTransitionEndBound);
     this.rootEl.remove();
     this.styleEl.remove();
   }
 
+  private completeHide(): void {
+    this.clearHideTimer();
+    if (this.disposed) {
+      return;
+    }
+    this.dismissing = false;
+    this.visible = false;
+    this.rootEl.hidden = true;
+    this.rootEl.style.display = 'none';
+    this.rootEl.setAttribute('aria-hidden', 'true');
+  }
+
+  private clearHideTimer(): void {
+    if (this.hideFallbackTimer !== null) {
+      window.clearTimeout(this.hideFallbackTimer);
+      this.hideFallbackTimer = null;
+    }
+  }
+
   private syncReadyDom(): void {
+    if (this.dismissing || !this.visible) {
+      return;
+    }
     this.enterButton.disabled = !this.ready;
     this.enterButton.classList.toggle('is-loading', !this.ready);
     if (this.ready) {
@@ -240,7 +300,7 @@ export class TitleOverlay {
   }
 
   private handleEnterClick(): void {
-    if (!this.ready) {
+    if (!this.ready || this.dismissing || !this.visible) {
       return;
     }
     this.dismiss();

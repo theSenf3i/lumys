@@ -616,10 +616,14 @@ function selectScenicSpawnPoint(
   riverPath: readonly RiverPathNode[],
   deepWaterZone: DeepWaterZone
 ): TerrainSpawnPoint {
-  const midRiver = riverPath[Math.floor(riverPath.length * 0.55)];
-  const lookAtX = deepWaterZone.centerX * 0.65 + midRiver.x * 0.35;
-  const lookAtZ = deepWaterZone.centerZ * 0.65 + midRiver.z * 0.35;
-  const lookAtY = WATER_LEVEL + 1.5;
+  const mouthRiver = riverPath[Math.floor(riverPath.length * 0.74)];
+  let lookAtX = deepWaterZone.centerX * 0.68 + mouthRiver.x * 0.32;
+  let lookAtZ = deepWaterZone.centerZ * 0.68 + mouthRiver.z * 0.32;
+  if (sampleGridBilinear(waterDepthMap, lookAtX, lookAtZ) < 0.75) {
+    lookAtX = deepWaterZone.centerX;
+    lookAtZ = deepWaterZone.centerZ;
+  }
+  const lookAtY = WATER_LEVEL + 1.25;
 
   const isDryRingClear = (cx: number, cz: number, radius: number): boolean => {
     if (sampleGridBilinear(waterDepthMap, cx, cz) > 0.0) return false;
@@ -633,24 +637,146 @@ function selectScenicSpawnPoint(
     return true;
   };
 
-  const hasClearSightline = (cx: number, eyeY: number, cz: number): boolean => {
+  const nearSteps = [2.0, 3.5, 6.0, 8.0, 11.0, 14.0, 18.0, 22.0, 27.0, 32.0, 38.0, 45.0, 52.0, 59.0, 65.0];
+
+  const evaluateCandidate = (
+    cx: number,
+    cz: number
+  ): { score: number; h: number; strictOk: boolean } | null => {
+    if (Math.abs(cx) > HALF - 180 || Math.abs(cz) > HALF - 180) return null;
+    if (!isDryRingClear(cx, cz, 15.0)) return null;
+
+    const h = sampleGridBilinear(heightMap, cx, cz);
+    const slope = sampleGridBilinear(slopeMap, cx, cz);
+    if (h < 4.5 || h > 36.0 || slope > 0.24) return null;
+
+    let localMin = h;
+    let localMax = h;
+    for (let k = 0; k < 4; k++) {
+      const ka = (k / 4) * TWO_PI;
+      const kh = sampleGridBilinear(heightMap, cx + Math.cos(ka) * 5.0, cz + Math.sin(ka) * 5.0);
+      localMin = Math.min(localMin, kh);
+      localMax = Math.max(localMax, kh);
+    }
+    if (localMax - localMin > 2.65) return null;
+
     const dx = lookAtX - cx;
     const dz = lookAtZ - cz;
     const dist = Math.hypot(dx, dz);
-    if (dist < 40.0) return true;
-    const targetEyeY = lookAtY + 4.0;
-    const steps = 28;
-    for (let s = 1; s < steps; s++) {
-      const t = (s / steps) * 0.85;
-      const rx = cx + dx * t;
-      const rz = cz + dz * t;
-      const rayY = eyeY + (targetEyeY - eyeY) * t;
-      const terrainY = sampleGridBilinear(heightMap, rx, rz);
-      if (terrainY >= rayY - 0.5) {
-        return false;
+    if (dist < 95.0 || dist > 520.0) return null;
+
+    const fx = dx / dist;
+    const fz = dz / dist;
+    const eyeY = h + PLAYER_EYE_HEIGHT;
+
+    // 1. Penalize any crest bump in 3.5m..65m rising toward/above the eye-to-lake sightline
+    let crestPenalty = 0.0;
+    let minEffClearance = Number.POSITIVE_INFINITY;
+    let hasCrestBump = false;
+
+    for (let i = 0; i < nearSteps.length; i++) {
+      const d = nearSteps[i];
+      if (d >= dist * 0.85) break;
+      const rayWaterY = eyeY + (WATER_LEVEL - eyeY) * (d / dist);
+      const th = sampleGridBilinear(heightMap, cx + fx * d, cz + fz * d);
+      const grassAllowance = d <= 6.0 ? 0.28 : d <= 14.0 ? 0.56 : 1.02;
+      const rawClearance = rayWaterY - th;
+      const effClearance = rawClearance - grassAllowance;
+      if (d >= 8.0) {
+        minEffClearance = Math.min(minEffClearance, effClearance);
+      }
+      if (rawClearance <= 0.0) {
+        hasCrestBump = true;
+        crestPenalty += 34.0 + -rawClearance * 42.0;
+      } else if (effClearance < 0.0) {
+        hasCrestBump = true;
+        crestPenalty += -effClearance * 20.0;
       }
     }
-    return true;
+    if (!Number.isFinite(minEffClearance)) {
+      minEffClearance = 1.0;
+    }
+
+    // 2. Verify mid-to-far valley sightline (70m..0.92*dist) to water vista AND lake center
+    let farBlocked = false;
+    const farSteps = 18;
+    const farStart = Math.min(70.0, dist * 0.45);
+    const farEnd = dist * 0.92;
+    for (let s = 0; s <= farSteps; s++) {
+      const d = farStart + ((farEnd - farStart) * s) / farSteps;
+      const rayY = eyeY + (WATER_LEVEL + 0.25 - eyeY) * (d / dist);
+      const th = sampleGridBilinear(heightMap, cx + fx * d, cz + fz * d);
+      if (th >= rayY - 0.35) {
+        farBlocked = true;
+        crestPenalty += 28.0 + (th - (rayY - 0.35)) * 18.0;
+      }
+    }
+
+    const ldx = deepWaterZone.centerX - cx;
+    const ldz = deepWaterZone.centerZ - cz;
+    const distLake = Math.hypot(ldx, ldz);
+    if (distLake > 60.0) {
+      const lfx = ldx / distLake;
+      const lfz = ldz / distLake;
+      for (let s = 1; s <= 16; s++) {
+        const d = (distLake * 0.90 * s) / 16;
+        const rayLakeY = eyeY + (WATER_LEVEL + 0.35 - eyeY) * (d / distLake);
+        const th = sampleGridBilinear(heightMap, cx + lfx * d, cz + lfz * d);
+        if (th >= rayLakeY - 0.45) {
+          farBlocked = true;
+          crestPenalty += 16.0;
+          break;
+        }
+      }
+    }
+
+    // 3. Score standing right on the downhill brow/crest of the overlook hill
+    const hFwd6 = sampleGridBilinear(heightMap, cx + fx * 6.0, cz + fz * 6.0);
+    const hFwd14 = sampleGridBilinear(heightMap, cx + fx * 14.0, cz + fz * 14.0);
+    const hFwd28 = sampleGridBilinear(heightMap, cx + fx * 28.0, cz + fz * 28.0);
+    const hBack10 = sampleGridBilinear(heightMap, cx - fx * 10.0, cz - fz * 10.0);
+
+    const drop6 = h - hFwd6;
+    const drop14 = h - hFwd14;
+    const drop28 = h - hFwd28;
+
+    const browDropScore =
+      clamp(drop6 / 0.75, -1.8, 1.25) * 1.25 +
+      clamp(drop14 / 1.75, -1.8, 1.45) * 1.55 +
+      clamp(drop28 / 3.2, -1.2, 1.5) * 1.25;
+    const crestBackScore = hBack10 >= h - 1.2 ? 0.55 : -0.35;
+
+    let visibleWaterSpan = 0;
+    for (let w = 0; w < 5; w++) {
+      const wd = dist * (0.72 + w * 0.08);
+      if (sampleGridBilinear(waterDepthMap, cx + fx * wd, cz + fz * wd) > 0.25) {
+        visibleWaterSpan++;
+      }
+    }
+
+    const elevScore = 1.0 - Math.min(1.0, Math.abs(h - 16.0) / 18.0);
+    const standScore = 1.0 - Math.abs(slope - 0.11) / 0.20;
+    const distScore = 1.0 - Math.min(1.0, Math.abs(distLake - 230.0) / 155.0);
+    const clearanceScore = clamp(minEffClearance, -2.0, 3.2) * 1.2;
+
+    const score =
+      elevScore * 2.2 +
+      standScore * 1.1 +
+      distScore * 1.6 +
+      browDropScore +
+      crestBackScore +
+      clearanceScore +
+      visibleWaterSpan * 0.45 -
+      crestPenalty;
+
+    const strictOk =
+      !hasCrestBump &&
+      !farBlocked &&
+      drop6 >= 0.0 &&
+      drop14 >= 0.28 &&
+      minEffClearance >= 0.25;
+
+    return { score, h, strictOk };
   };
 
   let bestScore = Number.NEGATIVE_INFINITY;
@@ -659,50 +785,59 @@ function selectScenicSpawnPoint(
   let bestZ = 0;
   let foundStrict = false;
 
-  const rings = [175, 220, 270, 325, 385];
+  let relaxedBestScore = Number.NEGATIVE_INFINITY;
+  let relaxedBestX = 0;
+  let relaxedBestY = 10;
+  let relaxedBestZ = 0;
+
+  const rings = [150, 185, 220, 260, 305, 355, 405];
+  const advanceSteps = [0.0, 6.0, 12.0, 18.0, 24.0, 30.0];
+
   for (let rIdx = 0; rIdx < rings.length; rIdx++) {
     const radius = rings[rIdx];
-    const angleSteps = 36;
+    const angleSteps = 48;
     for (let aIdx = 0; aIdx < angleSteps; aIdx++) {
       const angle = (aIdx / angleSteps) * TWO_PI;
-      const cx = deepWaterZone.centerX + Math.cos(angle) * radius;
-      const cz = deepWaterZone.centerZ + Math.sin(angle) * radius;
-      if (Math.abs(cx) > HALF - 180 || Math.abs(cz) > HALF - 180) continue;
+      const baseX = deepWaterZone.centerX + Math.cos(angle) * radius;
+      const baseZ = deepWaterZone.centerZ + Math.sin(angle) * radius;
 
-      if (!isDryRingClear(cx, cz, 16.0)) continue;
+      const bdx = lookAtX - baseX;
+      const bdz = lookAtZ - baseZ;
+      const bLen = Math.hypot(bdx, bdz);
+      if (bLen < 95.0) continue;
+      const bfx = bdx / bLen;
+      const bfz = bdz / bLen;
 
-      const h = sampleGridBilinear(heightMap, cx, cz);
-      const slope = sampleGridBilinear(slopeMap, cx, cz);
-      if (h < 3.5 || h > 34.0 || slope > 0.22) continue;
+      for (let sIdx = 0; sIdx < advanceSteps.length; sIdx++) {
+        const adv = advanceSteps[sIdx];
+        const cx = baseX + bfx * adv;
+        const cz = baseZ + bfz * adv;
+        const res = evaluateCandidate(cx, cz);
+        if (!res) continue;
 
-      let localMin = h;
-      let localMax = h;
-      for (let k = 0; k < 4; k++) {
-        const ka = (k / 4) * TWO_PI;
-        const kh = sampleGridBilinear(heightMap, cx + Math.cos(ka) * 8.0, cz + Math.sin(ka) * 8.0);
-        localMin = Math.min(localMin, kh);
-        localMax = Math.max(localMax, kh);
-      }
-      if (localMax - localMin > 2.2) continue;
-
-      const eyeY = h + PLAYER_EYE_HEIGHT;
-      const sightlineClear = hasClearSightline(cx, eyeY, cz);
-      if (!sightlineClear) continue;
-
-      const elevScore = 1.0 - Math.min(1.0, Math.abs(h - 14.0) / 20.0);
-      const flatScore = 1.0 - slope / 0.22;
-      const distLake = Math.hypot(cx - deepWaterZone.centerX, cz - deepWaterZone.centerZ);
-      const distScore = 1.0 - Math.min(1.0, Math.abs(distLake - 245.0) / 160.0);
-      const score = elevScore * 2.4 + flatScore * 1.6 + distScore * 1.8;
-
-      if (score > bestScore) {
-        bestScore = score;
-        bestX = cx;
-        bestY = h;
-        bestZ = cz;
-        foundStrict = true;
+        if (res.strictOk && res.score > bestScore) {
+          bestScore = res.score;
+          bestX = cx;
+          bestY = res.h;
+          bestZ = cz;
+          foundStrict = true;
+        }
+        if (res.score > relaxedBestScore) {
+          relaxedBestScore = res.score;
+          relaxedBestX = cx;
+          relaxedBestY = res.h;
+          relaxedBestZ = cz;
+        }
       }
     }
+  }
+
+  if (!foundStrict && Number.isFinite(relaxedBestScore)) {
+    bestScore = relaxedBestScore;
+    bestX = relaxedBestX;
+    bestY = relaxedBestY;
+    bestZ = relaxedBestZ;
+    foundStrict = true;
   }
 
   if (!foundStrict) {

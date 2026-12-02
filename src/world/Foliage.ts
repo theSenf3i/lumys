@@ -939,6 +939,13 @@ export class Foliage {
     const sp = this.terrainData.spawnPoint;
     const spawnTaperRadius = 6.5;
     const spawnTaperRadiusSq = spawnTaperRadius * spawnTaperRadius;
+    const spLookDx = sp.lookAtX - sp.x;
+    const spLookDz = sp.lookAtZ - sp.z;
+    const spLookLen = Math.hypot(spLookDx, spLookDz);
+    const spFwdX = spLookLen > 1e-4 ? spLookDx / spLookLen : 0.0;
+    const spFwdZ = spLookLen > 1e-4 ? spLookDz / spLookLen : -1.0;
+    const vistaTaperLength = 14.5;
+    const maxVistaCheckSq = 21.0 * 21.0;
 
     let count = 0;
     let minY = Number.POSITIVE_INFINITY;
@@ -976,11 +983,26 @@ export class Foliage {
       const spDz = wz - sp.z;
       const spDistSq = spDx * spDx + spDz * spDz;
       let spawnSmooth = 1.0;
-      if (spDistSq < spawnTaperRadiusSq) {
-        const tSp = clamp(Math.sqrt(spDistSq) / spawnTaperRadius, 0.0, 1.0);
-        spawnSmooth = tSp * tSp * (3.0 - 2.0 * tSp);
-        if (!chunkRng.chance(0.42 + 0.58 * spawnSmooth)) {
-          continue;
+      if (spDistSq < maxVistaCheckSq) {
+        if (spDistSq < spawnTaperRadiusSq) {
+          const tSp = clamp(Math.sqrt(spDistSq) / spawnTaperRadius, 0.0, 1.0);
+          spawnSmooth = tSp * tSp * (3.0 - 2.0 * tSp);
+          if (!chunkRng.chance(0.42 + 0.58 * spawnSmooth)) {
+            continue;
+          }
+        }
+        const along = spDx * spFwdX + spDz * spFwdZ;
+        if (along > -1.5 && along < vistaTaperLength) {
+          const halfWidth = 6.2 + Math.max(0.0, along) * 0.52;
+          const perp = Math.abs(-spDx * spFwdZ + spDz * spFwdX);
+          if (perp < halfWidth) {
+            const tAlong = clamp(Math.max(0.0, along) / vistaTaperLength, 0.0, 1.0);
+            const sAlong = tAlong * tAlong * (3.0 - 2.0 * tAlong);
+            const tPerp = clamp(perp / halfWidth, 0.0, 1.0);
+            const sPerp = tPerp * tPerp * (3.0 - 2.0 * tPerp);
+            const vistaSmooth = sAlong + (1.0 - sAlong) * (sPerp * 0.85);
+            spawnSmooth = Math.min(spawnSmooth, vistaSmooth);
+          }
         }
       }
 

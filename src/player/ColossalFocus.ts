@@ -30,11 +30,12 @@ const FOV_DAMP_IN = 6.2;
 const FOV_DAMP_OUT = 5.0;
 const FOCUS_AMOUNT_DAMP = 6.5;
 
-const ACQUIRE_HALF_ANGLE_RAD = THREE.MathUtils.degToRad(13.0);
-const HOLD_HALF_ANGLE_RAD = THREE.MathUtils.degToRad(20.0);
-const MAX_ANGULAR_RADIUS_BONUS_RAD = THREE.MathUtils.degToRad(6.0);
-const TERRAIN_OCCLUSION_TOLERANCE_M = 0.8;
-const LEVIATHAN_MIN_TARGET_Y = WATER_LEVEL - 0.6;
+const INNER_ACQUIRE_HALF_ANGLE_RAD = THREE.MathUtils.degToRad(11.0);
+const OUTER_ACQUIRE_HALF_ANGLE_RAD = THREE.MathUtils.degToRad(15.5);
+const HOLD_HALF_ANGLE_RAD = THREE.MathUtils.degToRad(22.5);
+const MAX_ANGULAR_RADIUS_BONUS_RAD = THREE.MathUtils.degToRad(7.5);
+const TERRAIN_OCCLUSION_TOLERANCE_M = 0.9;
+const LEVIATHAN_MIN_TARGET_Y = WATER_LEVEL - 0.85;
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -78,8 +79,13 @@ export class ColossalFocus {
   private currentFov = BASE_FOV_DEG;
 
   private readonly tmpCamForward = new THREE.Vector3();
+  private readonly tmpBasePos = new THREE.Vector3();
   private readonly tmpTargetPos = new THREE.Vector3();
+  private readonly tmpHeadPos = new THREE.Vector3();
+  private readonly tmpExtraPosA = new THREE.Vector3();
+  private readonly tmpExtraPosB = new THREE.Vector3();
   private readonly tmpToTarget = new THREE.Vector3();
+  private readonly tmpSamplePoints: readonly THREE.Vector3[];
 
   private readonly onMouseDownBound: (event: MouseEvent) => void;
   private readonly onMouseUpBound: (event: MouseEvent) => void;
@@ -94,6 +100,13 @@ export class ColossalFocus {
     this.getTerrainData = options.getTerrainData;
     this.getColossalDirector = options.getColossalDirector;
     this.onFocusTargetChange = options.onFocusTargetChange;
+    this.tmpSamplePoints = [
+      this.tmpBasePos,
+      this.tmpTargetPos,
+      this.tmpHeadPos,
+      this.tmpExtraPosA,
+      this.tmpExtraPosB
+    ];
 
     this.currentFov = Number.isFinite(this.camera.fov)
       ? this.camera.fov
@@ -278,58 +291,110 @@ export class ColossalFocus {
         continue;
       }
 
+      colossal.getPosition(this.tmpBasePos);
       colossal.getFocusTargetPosition(this.tmpTargetPos);
-      if (
-        !Number.isFinite(this.tmpTargetPos.x) ||
-        !Number.isFinite(this.tmpTargetPos.y) ||
-        !Number.isFinite(this.tmpTargetPos.z)
-      ) {
-        continue;
+      colossal.getHeadPosition(this.tmpHeadPos);
+
+      let sampleCount = 3;
+      if (colossal.species === 'tall_strider') {
+        this.tmpExtraPosA.copy(this.tmpBasePos);
+        this.tmpBasePos.y = Math.max(
+          terrainData.sampleHeight(this.tmpBasePos.x, this.tmpBasePos.z) + 3.6,
+          this.tmpBasePos.y - 39.6
+        );
+        sampleCount = 4;
+      } else if (colossal.species === 'sky_ray') {
+        this.tmpTargetPos.set(0.0, -0.8, -36.0);
+        colossal.root.localToWorld(this.tmpTargetPos);
+        this.tmpExtraPosA.set(-34.0, 0.0, -6.0);
+        colossal.root.localToWorld(this.tmpExtraPosA);
+        this.tmpExtraPosB.set(34.0, 0.0, -6.0);
+        colossal.root.localToWorld(this.tmpExtraPosB);
+        sampleCount = 5;
+      } else if (colossal.species === 'island_turtle') {
+        this.tmpBasePos.y += 4.5;
+      } else if (colossal.species === 'deep_leviathan') {
+        this.tmpBasePos.y += 1.6;
+        this.tmpTargetPos.y += 1.4;
       }
 
       if (
         colossal.species === 'deep_leviathan' &&
-        this.tmpTargetPos.y <= LEVIATHAN_MIN_TARGET_Y
+        this.tmpBasePos.y <= LEVIATHAN_MIN_TARGET_Y &&
+        this.tmpTargetPos.y <= LEVIATHAN_MIN_TARGET_Y &&
+        this.tmpHeadPos.y <= LEVIATHAN_MIN_TARGET_Y
       ) {
         continue;
       }
 
-      this.tmpToTarget.subVectors(this.tmpTargetPos, camPos);
-      const dist = this.tmpToTarget.length();
-      if (dist < 1.0 || !Number.isFinite(dist)) {
-        continue;
-      }
-
-      const cosAngle = clamp(
-        this.tmpCamForward.dot(this.tmpToTarget) / dist,
-        -1.0,
-        1.0
-      );
-      const angle = Math.acos(cosAngle);
-
       const isHeldCurrent = inputHeld && this.focusedColossal === colossal;
-      const baseHalfAngle = isHeldCurrent
+      const outerHalfAngle = isHeldCurrent
         ? HOLD_HALF_ANGLE_RAD
-        : ACQUIRE_HALF_ANGLE_RAD;
-      const radiusBonus = Math.min(
-        MAX_ANGULAR_RADIUS_BONUS_RAD,
-        Math.atan2(colossal.boundingRadius * 0.45, dist)
-      );
-      const maxAngle = baseHalfAngle + radiusBonus;
+        : OUTER_ACQUIRE_HALF_ANGLE_RAD;
 
-      if (angle > maxAngle) {
-        continue;
+      let colossalBestAngleScore = Number.POSITIVE_INFINITY;
+
+      for (let p = 0; p < sampleCount; p++) {
+        const samplePt = this.tmpSamplePoints[p];
+        if (
+          !Number.isFinite(samplePt.x) ||
+          !Number.isFinite(samplePt.y) ||
+          !Number.isFinite(samplePt.z)
+        ) {
+          continue;
+        }
+        if (
+          colossal.species === 'deep_leviathan' &&
+          samplePt.y <= LEVIATHAN_MIN_TARGET_Y
+        ) {
+          continue;
+        }
+
+        this.tmpToTarget.subVectors(samplePt, camPos);
+        const dist = this.tmpToTarget.length();
+        if (dist < 1.0 || !Number.isFinite(dist)) {
+          continue;
+        }
+
+        const cosAngle = clamp(
+          this.tmpCamForward.dot(this.tmpToTarget) / dist,
+          -1.0,
+          1.0
+        );
+        const angle = Math.acos(cosAngle);
+
+        const radiusBonus = Math.min(
+          MAX_ANGULAR_RADIUS_BONUS_RAD,
+          Math.atan2(colossal.boundingRadius * 0.55, dist)
+        );
+        const maxAngle = outerHalfAngle + radiusBonus;
+        if (angle > maxAngle) {
+          continue;
+        }
+
+        if (!this.isLineOfSightClear(camPos, samplePt, dist, terrainData)) {
+          continue;
+        }
+
+        const innerBonus =
+          angle <= INNER_ACQUIRE_HALF_ANGLE_RAD + radiusBonus * 0.5
+            ? 0.86
+            : 1.0;
+        const pointScore = angle * innerBonus;
+        if (pointScore < colossalBestAngleScore) {
+          colossalBestAngleScore = pointScore;
+        }
       }
 
-      if (!this.isLineOfSightClear(camPos, this.tmpTargetPos, dist, terrainData)) {
+      if (!Number.isFinite(colossalBestAngleScore)) {
         continue;
       }
 
       const stickyFactor =
         colossal === this.focusedColossal || colossal === this.aimedColossal
-          ? 0.82
+          ? 0.80
           : 1.0;
-      const score = angle * stickyFactor;
+      const score = colossalBestAngleScore * stickyFactor;
       if (score < bestScore) {
         bestScore = score;
         bestTarget = colossal;

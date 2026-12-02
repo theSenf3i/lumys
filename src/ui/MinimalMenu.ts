@@ -2,6 +2,83 @@ import type { AudioVolumes } from '../audio/audioUtils';
 import type { QualityPresetName } from '../core/QualityPresets';
 import { generateReadableSeed } from '../core/SeedRNG';
 
+const STORAGE_KEY_VOLUMES = 'lumyns:audioVolumes';
+const STORAGE_KEY_QUALITY = 'lumyns:qualityPreset';
+
+export function loadPersistedVolumes(): Partial<AudioVolumes> | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return null;
+    }
+    const raw = window.localStorage.getItem(STORAGE_KEY_VOLUMES);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') {
+      return null;
+    }
+    const out: Partial<AudioVolumes> = {};
+    let hasAny = false;
+    const keys: Array<keyof AudioVolumes> = ['master', 'music', 'ambience', 'colossals'];
+    for (const k of keys) {
+      const val = parsed[k];
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        out[k] = Math.max(0, Math.min(1, val));
+        hasAny = true;
+      }
+    }
+    return hasAny ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePersistedVolumes(volumes: AudioVolumes): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return;
+    }
+    const payload: AudioVolumes = {
+      master: Number.isFinite(volumes.master) ? Math.max(0, Math.min(1, volumes.master)) : 0.85,
+      music: Number.isFinite(volumes.music) ? Math.max(0, Math.min(1, volumes.music)) : 0.78,
+      ambience: Number.isFinite(volumes.ambience) ? Math.max(0, Math.min(1, volumes.ambience)) : 0.82,
+      colossals: Number.isFinite(volumes.colossals) ? Math.max(0, Math.min(1, volumes.colossals)) : 0.88
+    };
+    window.localStorage.setItem(STORAGE_KEY_VOLUMES, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota / privacy restrictions
+  }
+}
+
+export function loadPersistedQuality(): QualityPresetName | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return null;
+    }
+    const raw = window.localStorage.getItem(STORAGE_KEY_QUALITY);
+    if (raw === 'Alto' || raw === 'Ultra') {
+      return raw;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePersistedQuality(quality: QualityPresetName): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return;
+    }
+    if (quality === 'Alto' || quality === 'Ultra') {
+      window.localStorage.setItem(STORAGE_KEY_QUALITY, quality);
+    }
+  } catch {
+    // Ignore storage quota / privacy restrictions
+  }
+}
+
 export interface MinimalMenuOptions {
   container?: HTMLElement | null;
   initialSeed: string;
@@ -13,7 +90,7 @@ export interface MinimalMenuOptions {
   onResume: () => void;
   onTimeOfDayChange: (value: number) => void;
   onToggleTimePause: () => boolean;
-  onGenerateValley: (seed: string) => Promise<void>;
+  onGenerateValley: (seed: string) => Promise<boolean>;
   onQualityChange: (quality: QualityPresetName) => void;
   onVolumesChange: (volumes: Partial<AudioVolumes>) => void;
 }
@@ -105,10 +182,12 @@ export class MinimalMenu {
   private currentSeed: string;
   private lastVolumes: AudioVolumes;
   private open = false;
+  private closing = false;
   private uiHidden = false;
   private generating = false;
   private scrubbingTime = false;
   private copyFeedbackTimer: number | null = null;
+  private closeFallbackTimer: number | null = null;
   private disposed = false;
 
   private readonly cleanups: Array<() => void> = [];
@@ -135,13 +214,16 @@ export class MinimalMenu {
         -webkit-backdrop-filter: blur(4px);
         opacity: 0;
         pointer-events: none;
-        transition: opacity 190ms ease-out;
+        transition: opacity 150ms ease-out;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
       }
       .lumyns-menu-backdrop.is-open {
         opacity: 1;
         pointer-events: auto;
-        transition: opacity 200ms ease-out;
+        transition: opacity 150ms ease-out;
+      }
+      .lumyns-menu-backdrop[hidden] {
+        display: none !important;
       }
       .lumyns-menu-backdrop.is-ui-hidden {
         opacity: 0 !important;
@@ -162,7 +244,7 @@ export class MinimalMenu {
         -webkit-backdrop-filter: blur(18px);
         color: #EBF1FA;
         transform: translateY(6px) scale(0.988);
-        transition: transform 190ms cubic-bezier(0.22, 1, 0.36, 1);
+        transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       .lumyns-menu-backdrop.is-open .lumyns-menu-panel {
         transform: translateY(0) scale(1);
@@ -378,6 +460,8 @@ export class MinimalMenu {
     this.rootEl.setAttribute('aria-modal', 'true');
     this.rootEl.setAttribute('aria-label', 'Menu de exploração');
     this.rootEl.setAttribute('aria-hidden', 'true');
+    this.rootEl.hidden = true;
+    this.rootEl.style.display = 'none';
 
     this.panelEl = document.createElement('div');
     this.panelEl.className = 'lumyns-menu-panel';
@@ -587,20 +671,81 @@ export class MinimalMenu {
     return this.open && !this.disposed;
   }
 
-  public setOpen(nextOpen: boolean): void {
-    if (this.disposed || this.open === nextOpen) return;
-    if (!nextOpen && this.open) {
+  public setOpen(nextOpen: boolean, immediate = false): void {
+    if (this.disposed) return;
+
+    if (nextOpen) {
+      if (this.open && !this.closing) {
+        return;
+      }
+      this.clearCloseTimer();
+      this.closing = false;
+      this.open = true;
+      if (!this.uiHidden) {
+        this.rootEl.hidden = false;
+        this.rootEl.style.display = 'flex';
+        this.rootEl.setAttribute('aria-hidden', 'false');
+        if (!immediate) {
+          void this.rootEl.offsetWidth;
+        }
+      }
+      this.rootEl.classList.add('is-open');
+      return;
+    }
+
+    if (!this.open && !this.closing) {
+      if (immediate && !this.rootEl.hidden) {
+        this.completeClose();
+      }
+      return;
+    }
+
+    if (this.open) {
       this.flushSliderVolumesIfChanged();
     }
-    this.open = nextOpen;
-    this.rootEl.classList.toggle('is-open', nextOpen);
-    this.rootEl.setAttribute('aria-hidden', nextOpen ? 'false' : 'true');
+    this.open = false;
+
+    if (
+      typeof document !== 'undefined' &&
+      document.activeElement instanceof HTMLElement &&
+      this.rootEl.contains(document.activeElement)
+    ) {
+      document.activeElement.blur();
+    }
+
+    this.rootEl.classList.remove('is-open');
+
+    if (immediate || this.uiHidden || this.rootEl.hidden) {
+      this.completeClose();
+      return;
+    }
+
+    if (!this.closing) {
+      this.closing = true;
+      this.clearCloseTimer();
+      this.closeFallbackTimer = window.setTimeout(() => {
+        this.closeFallbackTimer = null;
+        this.completeClose();
+      }, 170);
+    }
   }
 
   public setUiHidden(hidden: boolean): void {
     if (this.disposed) return;
     this.uiHidden = hidden;
     this.rootEl.classList.toggle('is-ui-hidden', hidden);
+    if (hidden) {
+      this.clearCloseTimer();
+      this.closing = false;
+      this.rootEl.hidden = true;
+      this.rootEl.style.display = 'none';
+      this.rootEl.setAttribute('aria-hidden', 'true');
+    } else if (this.open) {
+      this.rootEl.hidden = false;
+      this.rootEl.style.display = 'flex';
+      this.rootEl.setAttribute('aria-hidden', 'false');
+      this.rootEl.classList.add('is-open');
+    }
   }
 
   public setCurrentSeed(seed: string): void {
@@ -657,6 +802,7 @@ export class MinimalMenu {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearCloseTimer();
     if (this.copyFeedbackTimer !== null) {
       window.clearTimeout(this.copyFeedbackTimer);
       this.copyFeedbackTimer = null;
@@ -667,6 +813,24 @@ export class MinimalMenu {
     this.cleanups.length = 0;
     this.rootEl.remove();
     this.styleEl.remove();
+  }
+
+  private completeClose(): void {
+    this.clearCloseTimer();
+    if (this.disposed || this.open) {
+      return;
+    }
+    this.closing = false;
+    this.rootEl.hidden = true;
+    this.rootEl.style.display = 'none';
+    this.rootEl.setAttribute('aria-hidden', 'true');
+  }
+
+  private clearCloseTimer(): void {
+    if (this.closeFallbackTimer !== null) {
+      window.clearTimeout(this.closeFallbackTimer);
+      this.closeFallbackTimer = null;
+    }
   }
 
   private createVolumeRow(
@@ -725,6 +889,12 @@ export class MinimalMenu {
   }
 
   private bindEvents(): void {
+    this.addListener(this.rootEl, 'transitionend', (event: TransitionEvent) => {
+      if (event.target === this.rootEl && event.propertyName === 'opacity' && this.closing) {
+        this.completeClose();
+      }
+    });
+
     this.addListener(this.rootEl, 'click', (event: MouseEvent) => {
       if (event.target === this.rootEl && this.open && !this.uiHidden) {
         this.options.onResume();
@@ -779,11 +949,19 @@ export class MinimalMenu {
       const raw = this.seedInput.value.trim();
       const targetSeed = raw.length > 0 ? raw : generateFallbackSeed(this.currentSeed);
       this.setGenerating(true);
-      void this.options.onGenerateValley(targetSeed).finally(() => {
-        if (!this.disposed) {
-          this.setGenerating(false);
-        }
-      });
+      void this.options
+        .onGenerateValley(targetSeed)
+        .then((ok) => {
+          if (!this.disposed && ok) {
+            this.seedInput.value = '';
+            this.setOpen(false);
+          }
+        })
+        .finally(() => {
+          if (!this.disposed) {
+            this.setGenerating(false);
+          }
+        });
     };
 
     this.addListener(this.generateBtn, 'click', triggerGenerate);
@@ -796,10 +974,12 @@ export class MinimalMenu {
 
     this.addListener(this.altoBtn, 'click', () => {
       this.setQualityPreset('Alto');
+      savePersistedQuality('Alto');
       this.options.onQualityChange('Alto');
     });
     this.addListener(this.ultraBtn, 'click', () => {
       this.setQualityPreset('Ultra');
+      savePersistedQuality('Ultra');
       this.options.onQualityChange('Ultra');
     });
 
@@ -814,6 +994,7 @@ export class MinimalMenu {
         const clamped = Math.max(0, Math.min(1, val));
         this.lastVolumes[key] = clamped;
         pctEl.textContent = `${Math.round(clamped * 100)}%`;
+        savePersistedVolumes(this.lastVolumes);
         this.options.onVolumesChange({ [key]: clamped });
       };
       this.addListener(slider, 'input', applySliderValue);
@@ -847,6 +1028,7 @@ export class MinimalMenu {
       }
     }
     if (hasDiff) {
+      savePersistedVolumes(this.lastVolumes);
       this.options.onVolumesChange(diff);
     }
   }
