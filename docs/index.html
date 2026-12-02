@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lumyns - Another World</title>
+  <meta name="description" content="Um simulador de caminhada contemplativo, procedural e em primeira pessoa. Um vale vivo, quatro Colossais pacíficos e uma trilha sonora gerada em tempo real." />
+  <meta property="og:title" content="Lumyns - Another World" />
+  <meta property="og:description" content="Caminhe devagar por um vale procedural onde Colossais pacíficos atravessam a paisagem." />
+  <meta property="og:image" content="img/dawn.jpg" />
+  <meta name="theme-color" content="#080d1f" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23080d1f'/%3E%3Ccircle cx='16' cy='14' r='6' fill='%23ffb076'/%3E%3Cpath d='M4 23 Q16 17 28 23 L28 28 L4 28 Z' fill='%2349e6d4' fill-opacity='0.85'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="progress" id="progress"></div>
+
+  <header class="nav" id="nav">
+    <a class="brand" href="#topo">Lumyns</a>
+    <nav>
+      <a href="#mundo">O mundo</a>
+      <a href="#ciclo">Ciclo do dia</a>
+      <a href="#colossais">Colossais</a>
+      <a href="#galeria">Galeria</a>
+      <a href="#como-jogar">Como jogar</a>
+      <a class="cta-mini" href="play/">Jogar agora</a>
+    </nav>
+  </header>
+
+  <section class="hero" id="topo">
+    <div class="hero-bg" id="heroBg" style="background-image:url('img/dawn.jpg')"></div>
+    <div class="hero-shade"></div>
+    <div class="hero-content">
+      <p class="eyebrow">Simulador de caminhada contemplativo</p>
+      <h1>Lumyns <span>- Another World</span></h1>
+      <p class="lead">Um vale que nunca se repete, quatro criaturas gigantes que só passam e uma música que nasce do próprio mundo. Não há pressa, nem objetivo. Apenas caminhar.</p>
+      <div class="hero-actions">
+        <a class="btn primary" href="play/">Jogar agora</a>
+        <a class="btn ghost" href="#mundo">Conhecer o mundo</a>
+      </div>
+      <p class="hint">Roda direto no navegador. Recomendado: Chrome ou Edge com aceleração gráfica, fones de ouvido.</p>
+    </div>
+    <a class="scroll-cue" href="#mundo" aria-label="Rolar para baixo"><span></span></a>
+  </section>
+
+  <section class="section" id="mundo">
+    <div class="wrap">
+      <p class="eyebrow reveal">O mundo</p>
+      <h2 class="reveal">Um lugar pintado à mão, gerado a cada visita</h2>
+      <p class="sub reveal">Cada semente produz um vale diferente. A paisagem é inteiramente procedural, com estética pictórica inspirada em animações feitas à mão.</p>
+      <div class="cards three">
+        <article class="card reveal">
+          <h3>Vale procedural</h3>
+          <p>Montanhas, rios, lagos de águas rasas e florestas primordiais surgem de uma única semente. A mesma semente leva sempre ao mesmo lugar.</p>
+        </article>
+        <article class="card reveal">
+          <h3>Visual pictórico</h3>
+          <p>Contornos suaves, nuvens volumosas e luz de pintura. A atmosfera muda continuamente do amanhecer à noite bioluminescente.</p>
+        </article>
+        <article class="card reveal">
+          <h3>Som gerado em tempo real</h3>
+          <p>Nada de arquivos de áudio. Música, vento, água, passos e a voz dos Colossais são sintetizados na hora com a Web Audio API.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section dark" id="ciclo">
+    <div class="wrap">
+      <p class="eyebrow reveal">Ciclo do dia</p>
+      <h2 class="reveal">O mesmo vale, em cada hora</h2>
+      <p class="sub reveal">Arraste o controle para atravessar o dia. Dentro do jogo, o ciclo corre sozinho e você pode pausar ou escolher o horário no menu.</p>
+      <div class="daybox reveal" id="daybox">
+        <div class="day-stage" id="dayStage">
+          <img src="img/dawn.jpg" alt="Amanhecer no vale" data-i="0" class="on" />
+          <img src="img/morning.jpg" alt="Manhã no vale" data-i="1" loading="lazy" />
+          <img src="img/golden_hour.jpg" alt="Hora dourada" data-i="2" loading="lazy" />
+          <img src="img/sunset.jpg" alt="Pôr do sol" data-i="3" loading="lazy" />
+          <img src="img/night.jpg" alt="Noite bioluminescente" data-i="4" loading="lazy" />
+          <div class="day-label" id="dayLabel">Amanhecer</div>
+        </div>
+        <input type="range" id="daySlider" min="0" max="4" step="0.01" value="0" aria-label="Horário do dia" />
+        <div class="day-ticks">
+          <button data-t="0">Amanhecer</button>
+          <button data-t="1">Manhã</button>
+          <button data-t="2">Hora dourada</button>
+          <button data-t="3">Pôr do sol</button>
+          <button data-t="4">Noite</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="colossais">
+    <div class="wrap">
+      <p class="eyebrow reveal">Os Colossais</p>
+      <h2 class="reveal">Quatro gigantes, nenhum perigo</h2>
+      <p class="sub reveal">Eles não perseguem, não atacam e não pedem nada. Atravessam o mundo no próprio ritmo. Segure o botão direito ou a tecla F para focar em um deles.</p>
+      <div class="colossi">
+        <article class="colossus reveal">
+          <div class="c-art" style="background-image:url('img/turtle_gazing_34.jpg')"></div>
+          <div class="c-body">
+            <h3>IslandTurtle</h3>
+            <p class="tag">A tartaruga-ilha</p>
+            <p>Um casco coberto de floresta, pescoço longo e olhar sereno. Caminha pelo vale como uma pequena ilha em movimento.</p>
+          </div>
+        </article>
+        <article class="colossus reveal">
+          <div class="c-art sky"></div>
+          <div class="c-body">
+            <h3>SkyRay</h3>
+            <p class="tag">A arraia do céu</p>
+            <p>Plana muito acima das nuvens, projetando uma sombra lenta e enorme sobre a paisagem.</p>
+          </div>
+        </article>
+        <article class="colossus reveal">
+          <div class="c-art strider"></div>
+          <div class="c-body">
+            <h3>TallStrider</h3>
+            <p class="tag">O caminhante alto</p>
+            <p>Pernas finas e altíssimas, visto quase sempre à distância, atravessando o horizonte em passos calmos.</p>
+          </div>
+        </article>
+        <article class="colossus reveal">
+          <div class="c-art deep"></div>
+          <div class="c-body">
+            <h3>DeepLeviathan</h3>
+            <p class="tag">O leviatã das profundezas</p>
+            <p>Habita os lagos profundos. Quase nunca aparece inteiro, e a sua voz grave se espalha pela água.</p>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section dark" id="galeria">
+    <div class="wrap">
+      <p class="eyebrow reveal">Galeria</p>
+      <h2 class="reveal">Capturas do jogo</h2>
+      <p class="sub reveal">Imagens reais, direto do navegador. Clique para ampliar.</p>
+      <div class="gallery" id="gallery">
+        <button class="g big reveal" data-src="img/turtle_closeup_side.jpg" data-cap="IslandTurtle de perto"><img src="img/turtle_closeup_side.jpg" alt="IslandTurtle de perto" loading="lazy" /></button>
+        <button class="g reveal" data-src="img/riverbank.jpg" data-cap="Margem do rio"><img src="img/riverbank.jpg" alt="Margem do rio" loading="lazy" /></button>
+        <button class="g reveal" data-src="img/turtle_distant.jpg" data-cap="Um Colossal ao longe"><img src="img/turtle_distant.jpg" alt="Um Colossal ao longe" loading="lazy" /></button>
+        <button class="g reveal" data-src="img/turtle_night_bio.jpg" data-cap="Bioluminescência à noite"><img src="img/turtle_night_bio.jpg" alt="Bioluminescência à noite" loading="lazy" /></button>
+        <button class="g reveal" data-src="img/turtle_distant_zoom.jpg" data-cap="Foco no Colossal"><img src="img/turtle_distant_zoom.jpg" alt="Foco no Colossal" loading="lazy" /></button>
+        <button class="g reveal" data-src="img/title_screen.jpg" data-cap="Tela de entrada"><img src="img/title_screen.jpg" alt="Tela de entrada" loading="lazy" /></button>
+        </div>
+    </div>
+  </section>
+
+  <section class="section" id="sementes">
+    <div class="wrap">
+      <p class="eyebrow reveal">Sementes</p>
+      <h2 class="reveal">Três lugares para começar</h2>
+      <p class="sub reveal">Toda semente leva sempre ao mesmo vale. Escolha uma para entrar direto, ou deixe o jogo sortear.</p>
+      <div class="cards three">
+        <a class="card seed reveal" href="play/?seed=LUMYNS-4821">
+          <span class="code">LUMYNS-4821</span>
+          <p>Vale amplo com lago profundo ao centro e ótima linha de visada para os Colossais.</p>
+          <span class="go">Entrar neste vale</span>
+        </a>
+        <a class="card seed reveal" href="play/?seed=LUMYNS-7734">
+          <span class="code">LUMYNS-7734</span>
+          <p>Bacia fluvial sinuosa, margens rasas extensas e florestas densas.</p>
+          <span class="go">Entrar neste vale</span>
+        </a>
+        <a class="card seed reveal" href="play/?seed=LUMYNS-8192">
+          <span class="code">LUMYNS-8192</span>
+          <p>Anfiteatro montanhoso dramático, com contraste forte no amanhecer e no pôr do sol.</p>
+          <span class="go">Entrar neste vale</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section dark" id="como-jogar">
+    <div class="wrap">
+      <p class="eyebrow reveal">Como jogar</p>
+      <h2 class="reveal">Controles</h2>
+      <div class="controls reveal">
+        <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Caminhar (ou setas)</span></div>
+        <div><kbd>Shift</kbd><span>Passo mais rápido</span></div>
+        <div><kbd>C</kbd><span>Caminhada lenta e contemplativa</span></div>
+        <div><kbd>Mouse</kbd><span>Olhar ao redor (ou arraste, ou Q e E)</span></div>
+        <div><kbd>F</kbd><span>Foco no Colossal (ou botão direito)</span></div>
+        <div><kbd>Esc</kbd><span>Menu: horário, semente, qualidade, volumes</span></div>
+        <div><kbd>H</kbd><span>Ocultar toda a interface</span></div>
+      </div>
+      <details class="reveal">
+        <summary>Informações técnicas</summary>
+        <ul>
+          <li>Vite, TypeScript em modo estrito, Three.js sobre WebGL2.</li>
+          <li>Áudio 100% procedural com Web Audio API, sem nenhum arquivo de som.</li>
+          <li>Mais de 65 FPS em uma GTX 1650 (medido entre 70 e 103 FPS).</li>
+          <li>Parâmetros de URL: <code>?seed=LUMYNS-4821</code>, <code>?quality=high</code>.</li>
+        </ul>
+      </details>
+      <details class="reveal">
+        <summary>Se o jogo não abrir</summary>
+        <ul>
+          <li>Ative a aceleração de hardware nas configurações do navegador.</li>
+          <li>Use um navegador atual com suporte a WebGL2.</li>
+          <li>Se a imagem pesar, reduza a qualidade para Alto pelo menu.</li>
+        </ul>
+      </details>
+    </div>
+  </section>
+
+  <section class="final">
+    <div class="wrap center">
+      <h2 class="reveal">Respire fundo. O vale está esperando.</h2>
+      <a class="btn primary big reveal" href="play/">Jogar agora</a>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <div class="wrap">
+      <p><strong>Lumyns - Another World</strong> · versão 1.0.0</p>
+      <p class="small">Inspirado na sensibilidade visual de Kappa: The World of Turtles. Nenhum material de terceiros é usado no jogo; tudo é gerado por código.</p>
+    </div>
+  </footer>
+
+  <div class="lightbox" id="lightbox" hidden>
+    <button class="lb-close" aria-label="Fechar">Fechar</button>
+    <img alt="" id="lbImg" />
+    <p id="lbCap"></p>
+  </div>
+
+  <script src="main.js"></script>
+</body>
+</html>
