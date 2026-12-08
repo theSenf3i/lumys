@@ -153,31 +153,31 @@ void main() {
   float sunWeight = smoothstep(-0.10, 0.05, uSunDir.y);
   float sunGlowVis = smoothstep(-0.14, 0.14, uSunDir.y);
   float lowSun = smoothstep(-0.14, 0.02, uSunDir.y) * (1.0 - smoothstep(0.08, 0.42, uSunDir.y));
-  vec3 warmDawnGold = srgbToLinear(vec3(1.0, 0.7451, 0.5490));  // #FFBE8C luminous apricot-gold
-  vec3 warmRoseEdge = srgbToLinear(vec3(0.9686, 0.6196, 0.5686));// #F79E91 soft Kappa rose-peach
-  vec3 warmSunTint = mix(uSunColor, mix(warmDawnGold, warmRoseEdge, 0.35), lowSun * 0.62);
+  vec3 warmDawnGold = srgbToLinear(vec3(1.0, 0.8000, 0.5176));   // #FFCC84 luminous peach-gold
+  vec3 warmRoseEdge = srgbToLinear(vec3(0.9608, 0.6039, 0.6902));// #F59AB0 Kappa rose-pink edge
+  vec3 warmSunTint = mix(uSunColor, mix(warmDawnGold, warmRoseEdge, 0.42), lowSun * 0.68);
 
   float moonWeight = smoothstep(-0.04, 0.12, uMoonDir.y) * (1.0 - sunWeight);
   float cosMoon = dot(rayDir, uMoonDir);
   float moonPhase = mix(hgPhase(cosMoon, -0.20), hgPhase(cosMoon, 0.72), 0.72);
   vec3 moonColor = srgbToLinear(vec3(0.7843, 0.8627, 0.9490));
 
-  // Luminous Kappa periwinkle / cerulean-lavender cloud undersides & rose-apricot twilight washes (zero muddy grey)
-  vec3 colKappaPeriwinkle = srgbToLinear(vec3(0.4235, 0.5020, 0.7451)); // #6C80BE clean cerulean-periwinkle
-  vec3 colKappaLavender = srgbToLinear(vec3(0.4941, 0.4392, 0.6902));   // #7E70B0 soft twilight lavender-violet
-  vec3 dayShadowWash = mix(uAmbientSkyColor * 0.90, colKappaPeriwinkle, 0.58);
-  vec3 twilightShadowWash = mix(colKappaLavender, warmRoseEdge * 0.78 + colKappaLavender * 0.42, 0.46 + 0.34 * saturate(cosSun * 0.5 + 0.5));
-  vec3 nightShadowWash = mix(uAmbientSkyColor * 0.82, srgbToLinear(vec3(0.11, 0.17, 0.34)), 0.55);
+  // Vivid sculptural Ghibli/Kappa cloud volumes: rich periwinkle-lavender bases vs sunlit cream-gold rims
+  vec3 colKappaPeriwinkle = srgbToLinear(vec3(0.3294, 0.4431, 0.7843)); // #5471C8 rich azure-periwinkle underside
+  vec3 colKappaLavender = srgbToLinear(vec3(0.5608, 0.4510, 0.7686));   // #8F73C4 vivid lilac-lavender underside
+  vec3 dayShadowWash = mix(uAmbientSkyColor * 0.82, colKappaPeriwinkle, 0.62);
+  vec3 twilightShadowWash = mix(colKappaLavender, warmRoseEdge * 0.74 + colKappaLavender * 0.46, 0.48 + 0.36 * saturate(cosSun * 0.5 + 0.5));
+  vec3 nightShadowWash = mix(uAmbientSkyColor * 0.78, srgbToLinear(vec3(0.09, 0.14, 0.32)), 0.58);
 
-  vec3 cloudBaseKappa = mix(dayShadowWash, twilightShadowWash, lowSun * 0.82);
+  vec3 cloudBaseKappa = mix(dayShadowWash, twilightShadowWash, lowSun * 0.86);
   cloudBaseKappa = mix(cloudBaseKappa, nightShadowWash, nightClear);
 
   vec3 cloudTopAmbient = mix(
-    uAmbientSkyColor * 1.06,
-    warmSunTint * 0.54 + uAmbientSkyColor * 0.62,
-    sunGlowVis * (0.46 + 0.34 * lowSun)
+    uAmbientSkyColor * 1.08,
+    warmSunTint * 0.62 + uAmbientSkyColor * 0.56,
+    sunGlowVis * (0.50 + 0.36 * lowSun)
   );
-  cloudTopAmbient = mix(cloudTopAmbient, nightShadowWash * 1.25, nightClear);
+  cloudTopAmbient = mix(cloudTopAmbient, nightShadowWash * 1.28, nightClear);
 
   vec3 rayOrigin = vec3(cameraPosition.x, rayOriginY, cameraPosition.z);
   float sigmaScale = detailPass

@@ -19,13 +19,13 @@ float fbm2DPainterly(vec2 p) {
 float triplanarBrush(vec3 p, vec3 triW, float scale, float yStretch) {
   float sum = 0.0;
   if (triW.x > 0.03) {
-    sum += fbm2DPainterly(vec2(p.z, p.y * yStretch) * scale) * triW.x;
+    sum += kappaBrushPatch(vec2(p.z, p.y * yStretch) * scale) * triW.x;
   }
   if (triW.y > 0.03) {
-    sum += fbm2DPainterly(p.xz * scale) * triW.y;
+    sum += kappaBrushPatch(p.xz * scale) * triW.y;
   }
   if (triW.z > 0.03) {
-    sum += fbm2DPainterly(vec2(p.x, p.y * yStretch) * scale) * triW.z;
+    sum += kappaBrushPatch(vec2(p.x, p.y * yStretch) * scale) * triW.z;
   }
   return sum;
 }
@@ -42,63 +42,61 @@ void main() {
   float moisture = saturate(sampleTerrainR(uMoistureMap, vWorldPos.xz));
   float waterDepth = max(sampleTerrainR(uWaterDepthMap, vWorldPos.xz), 0.0);
 
-  // Sharp triplanar weights keep horizontal valley floor single-plane while crisply projecting steep cliffs
   vec3 triW = pow(max(abs(N), vec3(1e-4)), vec3(4.0));
   triW /= max(dot(triW, vec3(1.0)), 1e-5);
 
-  // Broad directional brushstroke flow warp across the 2km valley (zero tiling, cohesive painted patches)
+  // Broad directional gouache/oil painted value patches (zero noisy per-pixel CG grit)
   vec2 warp = isReflectionPass
     ? vec2(0.0)
     : vec2(
         noise2D(vWorldPos.xz * 0.0052 + vec2(3.7, 9.1)),
         noise2D(vWorldPos.xz * 0.0052 + vec2(21.4, 5.2))
       );
-  float macroMeadow = fbm2DPainterly(vWorldPos.xz * 0.011 + warp * 1.25);
+  float macroMeadow = fbm2DPainterly(vWorldPos.xz * 0.011 + warp * 1.35);
   float midPatch = isReflectionPass
     ? macroMeadow
-    : fbm2DPainterly(vWorldPos.xz * 0.036 - warp * 0.60);
+    : kappaBrushPatch(vWorldPos.xz * 0.038 - warp * 0.55);
 
-  // Directional gouache brushstroke patches (fade smoothly with distance to prevent shimmer)
-  float brushFade = isReflectionPass ? 0.0 : (1.0 - smoothstep(28.0, 125.0, camDist));
-  vec2 strokeUv = vec2(vWorldPos.x * 0.34 + vWorldPos.z * 0.15, vWorldPos.z * 0.56 - vWorldPos.x * 0.13);
-  float grassStroke = brushFade > 0.01 ? noise2D(strokeUv + warp * 1.4) : 0.5;
-  float fineStroke = brushFade > 0.04 ? noise2D(strokeUv * 2.55 + vec2(grassStroke * 1.3)) : 0.5;
-  float strokeGroup = smoothstep(0.24, 0.76, mix(0.5, grassStroke * 0.68 + fineStroke * 0.32, brushFade));
+  // Broad painted brushstroke dabs (clean gouache bands rather than fine high-freq grain)
+  float brushFade = isReflectionPass ? 0.0 : (1.0 - smoothstep(32.0, 145.0, camDist));
+  float strokePatch = brushFade > 0.01
+    ? mix(0.5, kappaBrushPatch(vWorldPos.xz * 0.14 + warp * 0.9), brushFade)
+    : 0.5;
+  float strokeGroup = smoothstep(0.22, 0.78, strokePatch);
 
-  // Broad Kappa gouache mountain/cliff planes (50m-95m scale, zero small mottled blotches) + close cliff detail
-  float rockPotential = smoothstep(0.18, 0.42, slope) + smoothstep(105.0, 180.0, vWorldPos.y);
+  // Broad Kappa sculpted cliff & mountain planes
+  float rockPotential = smoothstep(0.18, 0.42, slope) + smoothstep(95.0, 175.0, vWorldPos.y);
   float rockBroadPlane = rockPotential > 0.01
-    ? fbm2DPainterly(vec2((vWorldPos.x - vWorldPos.z) * 0.013, vWorldPos.y * 0.022) + warp * 0.55)
+    ? kappaBrushPatch(vec2((vWorldPos.x - vWorldPos.z) * 0.014, vWorldPos.y * 0.024) + warp * 0.45)
     : 0.5;
-  float closeRockFade = isReflectionPass ? 0.0 : (1.0 - smoothstep(70.0, 240.0, camDist));
+  float closeRockFade = isReflectionPass ? 0.0 : (1.0 - smoothstep(75.0, 260.0, camDist));
   float rockFacet = (rockPotential > 0.01 && closeRockFade > 0.02)
-    ? mix(0.5, triplanarBrush(vWorldPos, triW, 0.14, 1.35), closeRockFade)
+    ? mix(0.5, triplanarBrush(vWorldPos, triW, 0.075, 1.25), closeRockFade)
     : 0.5;
 
-  // Luminous Kappa palette (sRGB -> linear)
-  vec3 colRootTealBed = srgbToLinear(vec3(0.0588, 0.1608, 0.2078));    // #0F2935 deep teal-indigo grass bed
-  vec3 colRootViridian = srgbToLinear(vec3(0.0824, 0.2353, 0.1569));   // #153C28 deep viridian-emerald moss bed
-  vec3 colMossDeep = srgbToLinear(vec3(0.1373, 0.2980, 0.1804));       // #234C2E lush emerald moss
-  vec3 colMeadowOlive = srgbToLinear(vec3(0.3255, 0.4980, 0.2157));    // #537F37 sunlit meadow green-olive
-  vec3 colGoldenTip = srgbToLinear(vec3(0.6275, 0.7333, 0.2902));      // #A0BB4A luminous golden-chartreuse
-  vec3 colRiverSand = srgbToLinear(vec3(0.4157, 0.3961, 0.3137));      // #6A6550 muted wet river silt
-  vec3 colRiverSlate = srgbToLinear(vec3(0.2235, 0.3373, 0.4667));     // #395677 cool cerulean river/cliff slate
-  vec3 colCliffCerulean = srgbToLinear(vec3(0.1882, 0.2824, 0.4510));  // #304873 Kappa cerulean-indigo rock shadow
-  vec3 colAlpinePeriwinkle = srgbToLinear(vec3(0.3451, 0.4392, 0.6196));// #58709E clean periwinkle mountain plane
-  vec3 colCliffOchre = srgbToLinear(vec3(0.6078, 0.5333, 0.3608));     // #9B885C warm sunlit ochre gouache plane
-  vec3 colKappaViolet = srgbToLinear(vec3(0.1608, 0.1765, 0.3608));    // #292D5C KAPPA_SHADOW_VIOLET
-  vec3 colKappaIndigo = srgbToLinear(vec3(0.1843, 0.2784, 0.4980));    // #2F477F KAPPA_SHADOW_INDIGO
-  vec3 colKappaTwilight = srgbToLinear(vec3(0.3569, 0.3373, 0.5725));  // #5B5692 KAPPA_SHADOW_TWILIGHT
-  vec3 colMoonSilver = srgbToLinear(vec3(0.7843, 0.8627, 0.9490));     // #C8DCF2 MOON_SILVER_CYAN
+  // Vibrant illustrated Kappa hex palette (sRGB -> linear)
+  vec3 colShadowTeal = srgbToLinear(vec3(0.0471, 0.2118, 0.2196));      // #0C3638 deep cool teal-emerald shadow
+  vec3 colRootMidnight = srgbToLinear(vec3(0.0510, 0.1333, 0.1608));    // #0D2229 velvety midnight-teal bed
+  vec3 colEmerald = srgbToLinear(vec3(0.1804, 0.5608, 0.2431));         // #2E8F3E lush vibrant emerald
+  vec3 colChartreuse = srgbToLinear(vec3(0.7098, 0.9020, 0.2392));      // #B5E63D electric sunlit chartreuse-gold
+  vec3 colRiverSand = srgbToLinear(vec3(0.5490, 0.4314, 0.2980));       // #8C6E4C warm riverbank earth
+  vec3 colCobaltSlate = srgbToLinear(vec3(0.1451, 0.2667, 0.4392));     // #254470 cool painted cerulean/cobalt-slate
+  vec3 colIndigoRock = srgbToLinear(vec3(0.1137, 0.1725, 0.3294));      // #1D2C54 deep painted rock shadow plane
+  vec3 colAlpineLilac = srgbToLinear(vec3(0.3255, 0.4157, 0.6784));     // #536AAD alpine cerulean-periwinkle
+  vec3 colSandstoneOchre = srgbToLinear(vec3(0.7882, 0.5098, 0.3216));  // #C98252 warm sunlit sandstone/ochre
+  vec3 colShadowIndigo = srgbToLinear(vec3(0.0745, 0.1490, 0.2588));    // #132642 chiaroscuro indigo fill
+  vec3 colShadowViolet = srgbToLinear(vec3(0.1098, 0.1059, 0.2706));    // #1C1B45 chiaroscuro emerald-violet
+  vec3 colMoonSilver = srgbToLinear(vec3(0.7843, 0.8627, 0.9490));      // #C8DCF2 moonlight silver-cyan
 
-  // 1. Distant/unoccluded valley meadow vs deep viridian-indigo root bed beneath 3D grass blades (turtle_t388s)
-  float patchTone = smoothstep(0.24, 0.76, macroMeadow * 0.60 + midPatch * 0.40);
-  vec3 farMeadow = mix(colMossDeep, colMeadowOlive, 0.38 + 0.52 * patchTone);
-  farMeadow = mix(farMeadow, colGoldenTip * 0.92, patchTone * 0.46);
-  farMeadow = mix(farMeadow, colMossDeep * 0.88, smoothstep(0.40, 0.86, moisture) * 0.48);
+  // 1. Rich emerald & chartreuse painted meadow vs deep teal-emerald root bed beneath 3D grass
+  float patchTone = smoothstep(0.22, 0.78, macroMeadow * 0.58 + midPatch * 0.42);
+  float dabStep = smoothstep(0.32, 0.68, patchTone);
+  vec3 farMeadow = mix(colShadowTeal * 1.25, colEmerald, 0.35 + 0.65 * dabStep);
+  farMeadow = mix(farMeadow, colChartreuse * 0.92, smoothstep(0.52, 0.88, patchTone) * 0.58);
+  farMeadow = mix(farMeadow, colShadowTeal * 1.15, smoothstep(0.45, 0.88, moisture) * 0.44);
 
-  vec3 nearRootBed = mix(colRootTealBed, colRootViridian, 0.36 + 0.54 * patchTone);
-  nearRootBed = mix(nearRootBed, colMossDeep * 0.86, strokeGroup * 0.44);
+  vec3 nearRootBed = mix(colShadowTeal * 0.82, colShadowTeal * 1.25, 0.38 + 0.55 * patchTone);
+  nearRootBed = mix(nearRootBed, colEmerald * 0.72, strokeGroup * 0.44);
 
   float grassFadeDist = mix(106.0, 152.0, uQualityLevel);
   float alpineGrassCutoff = 1.0 - smoothstep(132.0, 172.0, vWorldPos.y);
@@ -109,131 +107,123 @@ void main() {
 
   vec3 grassBase = mix(farMeadow, nearRootBed, grassBedCover);
 
-  // 2. Wet mossy riverbank & submerged pebbles (evaluated only near/below water level)
+  // 2. Wet mossy riverbank & painted shallow bed stones
   float bankZone = smoothstep(1.35, 0.02, vWorldPos.y - uWaterLevel);
   float submergedMask = smoothstep(0.0, 0.28, waterDepth);
   vec3 surfaceAlbedo = grassBase;
 
   if (bankZone > 0.005 || submergedMask > 0.005) {
     float bankMoisture = smoothstep(0.26, 0.76, moisture);
-    vec3 bankColor = mix(colRiverSlate * 0.86, colRootViridian * 1.12, bankMoisture * smoothstep(0.28, 0.72, midPatch));
-    float pebbleFade = isReflectionPass ? 0.0 : (1.0 - smoothstep(14.0, 48.0, camDist));
-    float pCoarse = pebbleFade > 0.02 ? noise2D(vWorldPos.xz * 6.4 + warp * 1.2) : 0.5;
-    float pFine = pebbleFade > 0.02 ? noise2D(vWorldPos.xz * 14.5 + vec2(7.3, 19.1)) : 0.5;
-    float pBlend = mix(0.5, pCoarse * 0.62 + pFine * 0.38, pebbleFade);
+    vec3 bankColor = mix(colCobaltSlate * 0.85, colShadowTeal * 1.45, bankMoisture * smoothstep(0.28, 0.72, midPatch));
+    float stoneFade = isReflectionPass ? 0.0 : (1.0 - smoothstep(16.0, 56.0, camDist));
+    float pBlend = stoneFade > 0.02
+      ? mix(0.5, kappaBrushPatch(vWorldPos.xz * 2.1 + warp * 0.8), stoneFade)
+      : 0.5;
     vec3 pebbleColor = mix(
-      colCliffCerulean * 0.76,
-      mix(colRiverSlate, colRiverSand, smoothstep(0.38, 0.72, pBlend)),
+      colIndigoRock,
+      mix(colCobaltSlate, colRiverSand, smoothstep(0.38, 0.72, pBlend)),
       smoothstep(0.24, 0.78, pBlend)
     );
-    bankColor = mix(bankColor, pebbleColor, (smoothstep(0.28, 0.72, pBlend) * 0.62 + 0.18) * 0.56);
-    surfaceAlbedo = mix(surfaceAlbedo, bankColor, bankZone * (0.38 + 0.52 * submergedMask));
+    bankColor = mix(bankColor, pebbleColor, (smoothstep(0.28, 0.72, pBlend) * 0.58 + 0.16) * 0.54);
+    surfaceAlbedo = mix(surfaceAlbedo, bankColor, bankZone * (0.40 + 0.50 * submergedMask));
 
-    vec3 riverbedColor = mix(pebbleColor * 0.88, colRiverSlate * 0.72, smoothstep(0.22, 2.0, waterDepth));
-    riverbedColor = mix(riverbedColor, colRootViridian * 0.85, smoothstep(0.35, 1.8, waterDepth) * 0.36);
+    vec3 riverbedColor = mix(pebbleColor * 0.86, colShadowTeal * 0.82, smoothstep(0.22, 2.0, waterDepth));
     surfaceAlbedo = mix(surfaceAlbedo, riverbedColor, submergedMask);
   }
 
-  // 3. Clean Kappa gouache cliff & mountain planes (broad sweeping contours, zero small orange-grey mottling)
-  float rockMask = smoothstep(0.29, 0.50, slope + (rockBroadPlane - 0.5) * 0.13);
-  float gouachePlaneA = smoothstep(0.30, 0.48, rockBroadPlane);
-  float gouachePlaneB = smoothstep(0.54, 0.72, rockBroadPlane * 0.75 + rockFacet * 0.25);
-  float planeStep = gouachePlaneA * 0.55 + gouachePlaneB * 0.45;
+  // 3. Sculpted Kappa gouache cliff & mountain planes: cool cobalt-slate shadows vs warm sandstone/ochre lit faces
+  float rockMask = smoothstep(0.28, 0.48, slope + (rockBroadPlane - 0.5) * 0.14);
+  float planeStep = smoothstep(0.28, 0.46, rockBroadPlane) * 0.55 +
+    smoothstep(0.54, 0.72, rockBroadPlane * 0.72 + rockFacet * 0.28) * 0.45;
 
-  // Base rock & alpine planes stay in clean cool cerulean / periwinkle-slate; warm ochre applies to lit faces below
-  vec3 coolRockPlane = mix(colCliffCerulean, colRiverSlate * 1.12, planeStep);
-  float alpineMask = smoothstep(115.0, 215.0, vWorldPos.y + (macroMeadow - 0.5) * 32.0);
-  vec3 coolAlpinePlane = mix(colRiverSlate, colAlpinePeriwinkle, planeStep);
+  vec3 coolRockPlane = mix(colIndigoRock, colCobaltSlate * 1.15, planeStep);
+  float alpineMask = smoothstep(110.0, 210.0, vWorldPos.y + (macroMeadow - 0.5) * 30.0);
+  vec3 coolAlpinePlane = mix(colCobaltSlate, colAlpineLilac, planeStep);
   vec3 baseRockAlbedo = mix(coolRockPlane, coolAlpinePlane, alpineMask);
 
-  // Broad mossy shelves on gentle lower/mid cliff benches
   float ledgeMoss = smoothstep(0.54, 0.76, N.y + (macroMeadow - 0.48) * 0.26) * (1.0 - smoothstep(95.0, 165.0, vWorldPos.y));
-  baseRockAlbedo = mix(baseRockAlbedo, mix(colMossDeep, colMeadowOlive, 0.46), ledgeMoss * 0.68);
+  baseRockAlbedo = mix(baseRockAlbedo, mix(colShadowTeal * 1.35, colEmerald, 0.55), ledgeMoss * 0.72);
 
-  float totalRockWeight = clamp(max(rockMask, alpineMask * 0.72), 0.0, 1.0);
+  float totalRockWeight = clamp(max(rockMask, alpineMask * 0.74), 0.0, 1.0);
   surfaceAlbedo = mix(surfaceAlbedo, baseRockAlbedo, totalRockWeight);
 
-  // Wet shoreline darkening & specular mask
+  // Wet shoreline darkening
   float wetness = smoothstep(0.65, -0.05, vWorldPos.y - uWaterLevel) * (1.0 - totalRockWeight * 0.45);
-  surfaceAlbedo *= mix(1.0, 0.68, wetness * 0.82);
+  surfaceAlbedo *= mix(1.0, 0.65, wetness * 0.82);
 
-  // Subtle close-range brushstroke relief (zero distant mountain shimmer)
-  float reliefScalar = mix(grassStroke * 0.30, rockFacet * 0.70 + rockBroadPlane * 0.30, totalRockWeight);
-  vec2 screenGrad = clamp(vec2(dFdx(reliefScalar), dFdy(reliefScalar)), vec2(-0.16), vec2(0.16));
-  float reliefWeight = mix(0.18 * brushFade, 0.42 * closeRockFade, totalRockWeight);
+  // Broad painted brushstroke normal perturbation (zero fine noisy shimmer)
+  float reliefScalar = mix(strokePatch * 0.35, rockFacet * 0.65 + rockBroadPlane * 0.35, totalRockWeight);
+  vec2 screenGrad = clamp(vec2(dFdx(reliefScalar), dFdy(reliefScalar)), vec2(-0.14), vec2(0.14));
+  float reliefWeight = mix(0.14 * brushFade, 0.38 * closeRockFade, totalRockWeight);
   vec3 perturbedN = normalize(N + vec3(-screenGrad.x, 0.0, -screenGrad.y) * reliefWeight);
 
-  // Kappa painterly gouache 3-band lighting: warm golden-olive/ochre sun vs clean cool cerulean/violet shadows
+  // ULTRA-DRAMATIC Kappa 4-band cel-painterly chiaroscuro lighting
   float ndl = dot(perturbedN, uSunDir);
-  float rawSunWrap = saturate((ndl + 0.26) / 1.26);
-  float gouacheSun = mix(
-    smoothstep(0.18, 0.40, rawSunWrap) * 0.48 + smoothstep(0.46, 0.72, rawSunWrap) * 0.52,
-    rawSunWrap,
-    0.34
-  );
-  float sunVis = smoothstep(-0.08, 0.02, uSunDir.y);
+  float brushTerm = mix(midPatch, rockBroadPlane, totalRockWeight);
+  float celSun = kappaCelRamp(ndl, brushTerm);
+  float sunVis = smoothstep(-0.08, 0.03, uSunDir.y);
   float nightFactor = 1.0 - sunVis;
-  float lowSun = 1.0 - smoothstep(0.05, 0.45, uSunDir.y);
+  float lowSun = 1.0 - smoothstep(0.06, 0.46, uSunDir.y);
 
-  // Warm sunlit ochre & golden-olive gouache planes ONLY on sun-facing mountain/cliff planes
-  vec3 sunlitRockAlbedo = mix(colCliffOchre * 0.94, mix(colCliffOchre * 1.12, colGoldenTip * 0.85, 0.25), planeStep);
-  sunlitRockAlbedo = mix(sunlitRockAlbedo, mix(colMossDeep, colMeadowOlive, 0.55), ledgeMoss * 0.65);
-  float rockSunPlaneMask = totalRockWeight * smoothstep(0.22, 0.68, gouacheSun) * sunVis;
-  surfaceAlbedo = mix(surfaceAlbedo, sunlitRockAlbedo, rockSunPlaneMask * 0.78);
+  // Warm sunlit sandstone/ochre planes breaking crisply out of cool cobalt-slate shadows
+  vec3 sunlitRockAlbedo = mix(colSandstoneOchre * 0.90, mix(colSandstoneOchre * 1.18, colChartreuse * 0.75, 0.18), planeStep);
+  sunlitRockAlbedo = mix(sunlitRockAlbedo, mix(colEmerald, colChartreuse, 0.35), ledgeMoss * 0.65);
+  float rockSunPlaneMask = totalRockWeight * smoothstep(0.28, 0.62, celSun) * sunVis;
+  surfaceAlbedo = mix(surfaceAlbedo, sunlitRockAlbedo, rockSunPlaneMask * 0.86);
 
-  // Nocturnal flora shifts cleanly into moonlit teal-blue
+  // Nocturnal flora shifts smoothly into rich moonlit cyan-indigo
   float floraMask = (1.0 - totalRockWeight) * (1.0 - submergedMask);
   float effectiveGrassBed = grassBedCover * floraMask * (1.0 - bankZone * 0.65);
-  vec3 nightFloraTint = vec3(max(luma(surfaceAlbedo), 0.015)) * vec3(0.44, 0.74, 1.08);
-  surfaceAlbedo = mix(surfaceAlbedo, nightFloraTint, nightFactor * floraMask * 0.65);
+  vec3 nightFloraTint = vec3(max(luma(surfaceAlbedo), 0.015)) * vec3(0.36, 0.74, 1.14);
+  surfaceAlbedo = mix(surfaceAlbedo, nightFloraTint, nightFactor * floraMask * 0.66);
 
-  // Warm golden-olive chlorophyll bounce on sunlit meadow & warm amber-ochre on sunlit cliffs
+  // Blazing warm golden-lime sunlit key on meadows & warm amber-ochre on cliffs
   float sunLuma = max(luma(uSunColor), 1e-4);
-  vec3 sunGoldenFlora = vec3(sunLuma) * vec3(1.02, 1.16, 0.54);
-  vec3 sunWarmRock = vec3(sunLuma) * vec3(1.16, 0.96, 0.62);
-  vec3 balancedSunColor = mix(uSunColor, sunGoldenFlora, lowSun * 0.46 * floraMask);
-  balancedSunColor = mix(balancedSunColor, sunWarmRock, lowSun * 0.34 * (1.0 - floraMask));
-  // Attenuate direct sunlight on the occluded soil/moss bed beneath 3D foreground grass blades
-  float grassCanopySunTrans = mix(1.0, 0.24 + 0.14 * patchTone, effectiveGrassBed);
-  vec3 directSun = balancedSunColor * uSunIntensity * gouacheSun * sunVis * 0.86 * grassCanopySunTrans;
+  vec3 sunGoldenFlora = vec3(sunLuma) * vec3(1.06, 1.18, 0.48);
+  vec3 sunWarmRock = vec3(sunLuma) * vec3(1.20, 0.94, 0.56);
+  vec3 balancedSunColor = mix(uSunColor, sunGoldenFlora, (0.28 + 0.44 * lowSun) * floraMask);
+  balancedSunColor = mix(balancedSunColor, sunWarmRock, (0.22 + 0.36 * lowSun) * (1.0 - floraMask));
+  float grassCanopySunTrans = mix(1.0, 0.22 + 0.16 * patchTone, effectiveGrassBed);
+  vec3 directSun = balancedSunColor * uSunIntensity * celSun * sunVis * 1.04 * grassCanopySunTrans;
 
-  // Nocturnal moonlight key + subtle ridge rim
-  float moonWrap = saturate((dot(perturbedN, uMoonDir) + 0.18) / 1.18);
-  float moonVis = smoothstep(-0.05, 0.25, uMoonDir.y) * (1.0 - sunVis * 0.85);
-  float moonRim = safePow(1.0 - saturate(dot(perturbedN, V)), 3.2) * (0.45 + 0.55 * totalRockWeight);
-  vec3 directMoon = colMoonSilver * (moonWrap * 0.16 + moonRim * 0.16) * moonVis * mix(1.0, 0.55, effectiveGrassBed);
+  // Dramatic nocturnal moonlight key + crisp ridge rim
+  float moonNdl = dot(perturbedN, uMoonDir);
+  float moonCel = kappaCelRamp(moonNdl, brushTerm);
+  float moonVis = smoothstep(-0.05, 0.24, uMoonDir.y) * (1.0 - sunVis * 0.86);
+  float moonRim = kappaRimOutline(perturbedN, V, uMoonDir, 0.18, 0.14) * (0.45 + 0.55 * totalRockWeight);
+  vec3 directMoon = colMoonSilver * (moonCel * 0.26 + moonRim * 0.28) * moonVis * mix(1.0, 0.55, effectiveGrassBed);
 
-  // Saturated cool cerulean/indigo/violet Kappa shadow floor (never muddy grey-brown)
-  float skyHemi = 0.62 + 0.38 * perturbedN.y;
-  float shadowSide = saturate(max(1.0 - gouacheSun * sunVis, effectiveGrassBed * 0.72));
-  vec3 coolShadowBase = mix(uShadowTintColor, colKappaIndigo, 0.52 * sunVis);
-  coolShadowBase = mix(coolShadowBase, colKappaViolet, 0.30);
-  coolShadowBase = mix(coolShadowBase, colKappaTwilight, smoothstep(26.0, 185.0, vWorldPos.y) * 0.50);
+  // Deep, velvety, richly colored chiaroscuro shadow fill (NO flat washed-out ambient!)
+  float skyHemi = 0.48 + 0.52 * perturbedN.y;
+  float shadowSide = saturate(max(1.0 - celSun * sunVis, effectiveGrassBed * 0.76));
+  vec3 deepColoredShadow = mix(colRootMidnight, colShadowIndigo, 0.55);
+  deepColoredShadow = mix(deepColoredShadow, colShadowViolet, 0.35 + 0.30 * lowSun);
+  deepColoredShadow = mix(deepColoredShadow, uShadowTintColor * 1.35, 0.40);
 
-  vec3 shadowChromaShift = mix(vec3(0.72, 0.98, 1.42), vec3(0.68, 0.90, 1.48), totalRockWeight);
-  vec3 shadowAlbedo = mix(surfaceAlbedo, surfaceAlbedo * shadowChromaShift, shadowSide * 0.52 * (1.0 - nightFactor));
+  vec3 shadowChromaShift = mix(vec3(0.56, 0.92, 1.48), vec3(0.58, 0.84, 1.56), totalRockWeight);
+  vec3 shadowAlbedo = mix(surfaceAlbedo, surfaceAlbedo * shadowChromaShift, shadowSide * 0.58 * (1.0 - nightFactor));
 
-  vec3 skyFill = uAmbientSkyColor * skyHemi * mix(0.56, 0.68, sunVis);
-  vec3 shadowFill = coolShadowBase * (0.90 + 0.26 * skyHemi) * mix(0.82, 1.05, sunVis);
-  vec3 ambientLight = mix(skyFill, shadowFill, shadowSide * 0.76);
-  ambientLight += uAmbientSkyColor * (0.14 * lowSun * sunVis) + coolShadowBase * (0.20 * nightFactor);
-  ambientLight *= mix(1.0, 0.68, effectiveGrassBed);
+  vec3 skyFill = uAmbientSkyColor * skyHemi * mix(0.32, 0.44, sunVis);
+  vec3 shadowFill = deepColoredShadow * (0.68 + 0.28 * skyHemi) * mix(0.74, 1.02, sunVis);
+  vec3 ambientLight = mix(skyFill, shadowFill, shadowSide * 0.82);
+  ambientLight += uAmbientSkyColor * (0.08 * lowSun * sunVis) + deepColoredShadow * (0.24 * nightFactor);
+  ambientLight *= mix(1.0, 0.62, effectiveGrassBed);
 
   // Concave curvature & rock plane AO
-  float curvatureAO = clamp(1.0 - max(vCurvature, 0.0) * 0.22, 0.58, 1.0);
-  float microAO = mix(0.88, 1.0, planeStep);
-  float ao = curvatureAO * mix(1.0, microAO, totalRockWeight * 0.55 + wetness * 0.25);
+  float curvatureAO = clamp(1.0 - max(vCurvature, 0.0) * 0.28, 0.48, 1.0);
+  float microAO = mix(0.84, 1.0, planeStep);
+  float ao = curvatureAO * mix(1.0, microAO, totalRockWeight * 0.58 + wetness * 0.25);
 
-  vec3 litColor = shadowAlbedo * (directSun * mix(0.78, 1.0, ao) + directMoon * ao + ambientLight * ao);
+  vec3 litColor = shadowAlbedo * (directSun * mix(0.76, 1.0, ao) + directMoon * ao + ambientLight * ao);
 
   // Wet shoreline specular glint
   if (wetness > 0.01) {
     vec3 halfSunRaw = uSunDir + V;
     float halfSunLen = length(halfSunRaw);
     vec3 halfSun = halfSunLen > 1e-4 ? halfSunRaw / halfSunLen : vec3(0.0, 1.0, 0.0);
-    float specSun = safePow(saturate(dot(perturbedN, halfSun)), 44.0);
+    float specSun = safePow(saturate(dot(perturbedN, halfSun)), 48.0);
     float fresnelWet = 0.02 + 0.98 * safePow(1.0 - saturate(dot(perturbedN, V)), 4.0);
-    litColor += uSunColor * uSunIntensity * sunVis * specSun * wetness * 0.38;
+    litColor += uSunColor * uSunIntensity * sunVis * specSun * wetness * 0.44;
     litColor += uAmbientSkyColor * fresnelWet * wetness * 0.16;
   }
 

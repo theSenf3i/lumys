@@ -4,10 +4,10 @@
 #include "./common.glsl"
 
 vec3 computeKappaCoolFog() {
-  vec3 kappaTwilight = srgbToLinear(vec3(0.3569, 0.3451, 0.5882)); // #5B5896 periwinkle-violet
-  vec3 kappaCerulean = srgbToLinear(vec3(0.2235, 0.3294, 0.5686)); // #395491 clean cerulean-indigo
-  vec3 coolFloor = mix(uShadowTintColor * 1.55, mix(kappaCerulean, kappaTwilight, 0.55), 0.62);
-  return mix(uAmbientSkyColor * 0.92, coolFloor, 0.54);
+  vec3 kappaTwilight = srgbToLinear(vec3(0.4510, 0.4078, 0.7451)); // #7368BE luminous Kappa periwinkle-lilac
+  vec3 kappaCerulean = srgbToLinear(vec3(0.2471, 0.3843, 0.7255)); // #3F62B9 vivid cerulean-cobalt
+  vec3 coolFloor = mix(uShadowTintColor * 1.85, mix(kappaCerulean, kappaTwilight, 0.58), 0.68);
+  return mix(uAmbientSkyColor * 0.94, coolFloor, 0.58);
 }
 
 vec3 computeFogScatterColor(vec3 rayDir) {
@@ -33,8 +33,8 @@ vec3 computeFogScatterColor(vec3 rayDir) {
   float antiSolarWarm = mix(1.0, 0.58 * sunsetPhase, coolShiftWeight);
   vec3 baseHorizon = mix(kappaTwilightCool, uFogColor, mix(antiSolarWarm, 1.0, sunBroad));
 
-  vec3 sunGlow = max(uFogColor, uSunColor * clamp(uSunIntensity * mix(0.58, 0.74, sunsetPhase), 0.40, 1.25));
-  vec3 scatterColor = mix(baseHorizon, sunGlow, sunCone * mix(0.52, 0.68, sunsetPhase));
+  vec3 sunGlow = max(uFogColor, uSunColor * clamp(uSunIntensity * mix(0.56, 0.72, sunsetPhase), 0.42, 1.32));
+  vec3 scatterColor = mix(baseHorizon, sunGlow, sunCone * mix(0.58, 0.74, sunsetPhase));
 
   float moonVisScatter = smoothstep(-0.05, 0.25, uMoonDir.y) * (1.0 - sunVisScatter * 0.9);
   float moonScatter = safePow(saturate(dot(dir, uMoonDir)), 8.0) * moonVisScatter * 0.18;

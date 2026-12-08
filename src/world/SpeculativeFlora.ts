@@ -7,7 +7,7 @@ import type { QualityPresetConfig } from '../core/QualityPresets';
 import type { SeedRNG } from '../core/SeedRNG';
 import type { SharedUniformsContext, SharedUniformsMap } from '../core/SharedUniforms';
 import type { TerrainData } from '../core/TerrainData';
-import { WORLD_SIZE } from '../core/WorldConstants';
+import { WATER_LEVEL, WORLD_SIZE } from '../core/WorldConstants';
 import { sampleTreeTrunkSurface, type TreeAnchor } from './Foliage';
 import type { Terrain } from './Terrain';
 
@@ -290,6 +290,179 @@ function buildSporeBlossomGeometry(): THREE.BufferGeometry {
   return geom;
 }
 
+function buildWildflowerClusterGeometry(): THREE.BufferGeometry {
+  // Multi-stem vibrant Kappa wildflower cluster (5 blooms per instance rising cleanly above grass)
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const specMeta: number[] = [];
+  const indices: number[] = [];
+
+  const blooms = [
+    { ox: 0.0, oz: 0.0, h: 0.78, tiltX: 0.06, tiltZ: -0.04, r: 0.16 },
+    { ox: 0.20, oz: 0.14, h: 0.64, tiltX: 0.16, tiltZ: 0.11, r: 0.135 },
+    { ox: -0.19, oz: 0.12, h: 0.68, tiltX: -0.15, tiltZ: 0.09, r: 0.145 },
+    { ox: 0.11, oz: -0.21, h: 0.56, tiltX: 0.08, tiltZ: -0.17, r: 0.125 },
+    { ox: -0.14, oz: -0.16, h: 0.72, tiltX: -0.10, tiltZ: -0.12, r: 0.14 }
+  ];
+
+  for (let b = 0; b < blooms.length; b++) {
+    const fl = blooms[b];
+    const tipX = fl.ox + fl.tiltX;
+    const tipZ = fl.oz + fl.tiltZ;
+    const tipY = fl.h;
+
+    // Slender emerald stem ribbon (crossed 2 quads, partMask = 0.0)
+    const stemW = 0.022;
+    for (let q = 0; q < 2; q++) {
+      const ang = q * Math.PI * 0.5;
+      const sx = Math.cos(ang) * stemW;
+      const sz = Math.sin(ang) * stemW;
+      const baseV = positions.length / 3;
+      positions.push(
+        fl.ox - sx, 0.0, fl.oz - sz,
+        fl.ox + sx, 0.0, fl.oz + sz,
+        tipX - sx * 0.65, tipY, tipZ - sz * 0.65,
+        tipX + sx * 0.65, tipY, tipZ + sz * 0.65
+      );
+      for (let v = 0; v < 4; v++) {
+        normals.push(-Math.sin(ang), 0.35, Math.cos(ang));
+      }
+      specMeta.push(
+        0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.85, 0.0,
+        0.0, 0.0, 0.85, 0.0
+      );
+      indices.push(baseV, baseV + 1, baseV + 2, baseV + 1, baseV + 3, baseV + 2);
+    }
+
+    // 5 sculptural cupped petals around flower head (partMask = 0.55)
+    const petalCount = 5;
+    for (let p = 0; p < petalCount; p++) {
+      const yaw = (p / petalCount) * Math.PI * 2.0 + b * 0.7;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const pBase = positions.length / 3;
+      const pxMid = tipX + cosY * fl.r * 0.55;
+      const pzMid = tipZ + sinY * fl.r * 0.55;
+      const pxTip = tipX + cosY * fl.r;
+      const pzTip = tipZ + sinY * fl.r;
+      const perpX = -sinY * fl.r * 0.36;
+      const perpZ = cosY * fl.r * 0.36;
+
+      positions.push(
+        tipX, tipY - 0.01, tipZ,
+        pxMid - perpX, tipY + 0.045, pzMid - perpZ,
+        pxMid + perpX, tipY + 0.045, pzMid + perpZ,
+        pxTip, tipY + 0.085, pzTip
+      );
+      normals.push(
+        0.0, 1.0, 0.0,
+        cosY * 0.25, 0.96, sinY * 0.25,
+        cosY * 0.25, 0.96, sinY * 0.25,
+        cosY * 0.35, 0.92, sinY * 0.35
+      );
+      specMeta.push(
+        0.95, 0.45, 0.90, 0.0,
+        0.55, 0.80, 0.95, 0.0,
+        0.55, 0.80, 0.95, 0.0,
+        0.55, 1.00, 1.00, 0.0
+      );
+      indices.push(pBase, pBase + 1, pBase + 2, pBase + 1, pBase + 3, pBase + 2);
+    }
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geom.setAttribute('aSpecMeta', new THREE.Float32BufferAttribute(specMeta, 4));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+  return geom;
+}
+
+function buildWaterLilyGeometry(): THREE.BufferGeometry {
+  // Vivid emerald floating lily pads + pale-pink/white Kappa pointed lotus flower (extra_t382s)
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const specMeta: number[] = [];
+  const indices: number[] = [];
+
+  const pads = [
+    { ox: 0.0, oz: 0.0, r: 0.46, notchAngle: 0.4, y: 0.016 },
+    { ox: 0.56, oz: 0.28, r: 0.34, notchAngle: 2.3, y: 0.012 },
+    { ox: -0.44, oz: 0.38, r: 0.29, notchAngle: 4.5, y: 0.014 }
+  ];
+
+  // 1. Notched emerald lily pads (partMask = 0.0)
+  const padSegs = 12;
+  for (let p = 0; p < pads.length; p++) {
+    const pad = pads[p];
+    const centerIdx = positions.length / 3;
+    positions.push(pad.ox, pad.y, pad.oz);
+    normals.push(0.0, 1.0, 0.0);
+    specMeta.push(0.0, 0.2, 0.05, 0.0);
+
+    const span = Math.PI * 1.84;
+    for (let i = 0; i <= padSegs; i++) {
+      const a = pad.notchAngle + (i / padSegs) * span;
+      const rad = pad.r * (0.96 + 0.05 * Math.sin(a * 3.0));
+      positions.push(pad.ox + Math.cos(a) * rad, pad.y + 0.012, pad.oz + Math.sin(a) * rad);
+      normals.push(0.0, 1.0, 0.0);
+      specMeta.push(0.0, 0.85, 0.08, 0.0);
+    }
+    for (let i = 0; i < padSegs; i++) {
+      indices.push(centerIdx, centerIdx + 1 + i + 1, centerIdx + 1 + i);
+    }
+  }
+
+  // 2. Two-tier pointed Kappa lotus blossom resting on the main pad (partMask = 0.65 petals, 1.0 golden core)
+  const tiers = [
+    { count: 8, rad: 0.26, lift: 0.13, phase: 0.0 },
+    { count: 6, rad: 0.17, lift: 0.21, phase: 0.32 }
+  ];
+  for (let t = 0; t < tiers.length; t++) {
+    const tier = tiers[t];
+    for (let i = 0; i < tier.count; i++) {
+      const yaw = (i / tier.count) * Math.PI * 2.0 + tier.phase;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const perpX = -sinY * tier.rad * 0.28;
+      const perpZ = cosY * tier.rad * 0.28;
+      const bV = positions.length / 3;
+      const midR = tier.rad * 0.52;
+
+      positions.push(
+        0.0, 0.04, 0.0,
+        cosY * midR - perpX, 0.05 + tier.lift * 0.45, sinY * midR - perpZ,
+        cosY * midR + perpX, 0.05 + tier.lift * 0.45, sinY * midR + perpZ,
+        cosY * tier.rad, 0.05 + tier.lift, sinY * tier.rad
+      );
+      normals.push(
+        0.0, 1.0, 0.0,
+        cosY * 0.35, 0.92, sinY * 0.35,
+        cosY * 0.35, 0.92, sinY * 0.35,
+        cosY * 0.45, 0.88, sinY * 0.45
+      );
+      specMeta.push(
+        1.0, 0.35, 0.10, 0.0,
+        0.65, 0.72, 0.14, 0.0,
+        0.65, 0.72, 0.14, 0.0,
+        0.65, 1.00, 0.18, 0.0
+      );
+      indices.push(bV, bV + 2, bV + 1, bV + 1, bV + 2, bV + 3);
+    }
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geom.setAttribute('aSpecMeta', new THREE.Float32BufferAttribute(specMeta, 4));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+  return geom;
+}
+
 function buildParticleGeometry(): THREE.InstancedBufferGeometry {
   const geom = new THREE.InstancedBufferGeometry();
   const quadPositions = new Float32Array([
@@ -361,6 +534,8 @@ export class SpeculativeFlora {
     this.buildTreeFungi(treeAnchors, seedRng.fork('fungi'), makeSpecMat(0.0, 240.0, 340.0, false, THREE.DoubleSide), preset);
     this.buildLuminousReeds(terrainData, seedRng.fork('reeds'), makeSpecMat(1.0, 290.0, 410.0, true, THREE.FrontSide), preset);
     this.buildSporeBlossoms(terrainData, seedRng.fork('blossoms'), makeSpecMat(2.0, 270.0, 385.0, false, THREE.DoubleSide), preset);
+    this.buildWildflowerClusters(terrainData, seedRng.fork('wildflowers'), makeSpecMat(3.0, 175.0, 275.0, true, THREE.DoubleSide), preset);
+    this.buildWaterLilies(terrainData, seedRng.fork('water-lilies'), makeSpecMat(4.0, 195.0, 310.0, false, THREE.DoubleSide), preset);
 
     // GPU Atmospheric Particles (borrowed read-only height & waterDepth textures from Terrain)
     this.particleGeometry = buildParticleGeometry();
@@ -629,6 +804,172 @@ export class SpeculativeFlora {
           const ang = rng.range(0.0, Math.PI * 2.0);
           const rad = rng.range(1.0, 5.5);
           tryPlaceBlossom(wx + Math.cos(ang) * rad, wz + Math.sin(ang) * rad, 0.44, 58.0, 0.82, 1.40);
+        }
+      }
+    }
+
+    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true);
+  }
+
+  private buildWildflowerClusters(
+    terrainData: TerrainData,
+    rng: SeedRNG,
+    material: THREE.ShaderMaterial,
+    preset: QualityPresetConfig
+  ): void {
+    const baseGeom = buildWildflowerClusterGeometry();
+    const matrices: THREE.Matrix4[] = [];
+    const target = 2400;
+    const sp = terrainData.spawnPoint;
+    const dummy = new THREE.Object3D();
+
+    const vDx = sp.lookAtX - sp.x;
+    const vDz = sp.lookAtZ - sp.z;
+    const vLen = Math.max(1e-4, Math.hypot(vDx, vDz));
+    const vistaDirX = vDx / vLen;
+    const vistaDirZ = vDz / vLen;
+    const vistaPerpX = -vistaDirZ;
+    const vistaPerpZ = vistaDirX;
+
+    const tryPlaceFlower = (wx: number, wz: number, scMin = 0.85, scMax = 1.42): boolean => {
+      if (Math.abs(wx) > HALF_WORLD - 40.0 || Math.abs(wz) > HALF_WORLD - 40.0) return false;
+      const dx = wx - sp.x;
+      const dz = wz - sp.z;
+      // Keep immediate spawn underfoot clear while framing foreground/midground meadows richly
+      if (dx * dx + dz * dz < 28.0) return false;
+      if (terrainData.sampleWaterDepth(wx, wz) > 0.01) return false;
+      if (terrainData.sampleSlope(wx, wz) > 0.30) return false;
+      const h = terrainData.sampleHeight(wx, wz);
+      if (h < 0.35 || h > 64.0) return false;
+
+      const sc = rng.range(scMin, scMax);
+      dummy.position.set(wx, h - 0.03, wz);
+      dummy.rotation.set(rng.range(-0.08, 0.08), rng.range(0.0, Math.PI * 2.0), rng.range(-0.08, 0.08));
+      dummy.scale.set(sc, sc * rng.range(0.92, 1.15), sc);
+      dummy.updateMatrix();
+      matrices.push(dummy.matrix.clone());
+      return true;
+    };
+
+    // Pass 0: Rich wildflower clusters weaving across foreground-to-midground overlook meadows & banks
+    const vistaQuota = Math.floor(target * 0.42);
+    for (let c = 0; c < 460 && matrices.length < vistaQuota; c++) {
+      const fwdDist = rng.range(7.0, 210.0);
+      const latSpread = 12.0 + fwdDist * 0.65;
+      const latOffset = rng.range(-latSpread, latSpread);
+      const cx = sp.x + vistaDirX * fwdDist + vistaPerpX * latOffset;
+      const cz = sp.z + vistaDirZ * fwdDist + vistaPerpZ * latOffset;
+
+      if (terrainData.sampleWaterDepth(cx, cz) > 0.01) continue;
+      if (terrainData.sampleSlope(cx, cz) > 0.28) continue;
+      if (terrainData.sampleHeight(cx, cz) > 58.0) continue;
+
+      const count = rng.int(5, 11);
+      for (let k = 0; k < count && matrices.length < vistaQuota; k++) {
+        const a = rng.range(0.0, Math.PI * 2.0);
+        const r = rng.range(0.4, 5.2);
+        tryPlaceFlower(cx + Math.cos(a) * r, cz + Math.sin(a) * r, 0.90, 1.48);
+      }
+    }
+
+    // Pass 1: Valley-wide meadow and riverbank flower clusters
+    const riverNodes = terrainData.riverPath;
+    for (let a = 0; a < 24000 && matrices.length < target; a++) {
+      let wx = 0.0;
+      let wz = 0.0;
+      if (riverNodes.length > 0 && rng.chance(0.48)) {
+        const node = rng.pick(riverNodes);
+        const ang = rng.range(0.0, Math.PI * 2.0);
+        const off = node.width * rng.range(0.55, 1.45);
+        wx = node.x + Math.cos(ang) * off;
+        wz = node.z + Math.sin(ang) * off;
+      } else {
+        wx = rng.range(-740.0, 740.0);
+        wz = rng.range(-740.0, 740.0);
+      }
+      if (tryPlaceFlower(wx, wz) && rng.chance(0.58)) {
+        const cluster = rng.int(3, 7);
+        for (let n = 0; n < cluster && matrices.length < target; n++) {
+          const ang = rng.range(0.0, Math.PI * 2.0);
+          const rad = rng.range(0.5, 4.4);
+          tryPlaceFlower(wx + Math.cos(ang) * rad, wz + Math.sin(ang) * rad);
+        }
+      }
+    }
+
+    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true);
+  }
+
+  private buildWaterLilies(
+    terrainData: TerrainData,
+    rng: SeedRNG,
+    material: THREE.ShaderMaterial,
+    preset: QualityPresetConfig
+  ): void {
+    const baseGeom = buildWaterLilyGeometry();
+    const matrices: THREE.Matrix4[] = [];
+    const target = 1150;
+    const dummy = new THREE.Object3D();
+    const lake = terrainData.deepWaterZone;
+    const riverNodes = terrainData.riverPath;
+
+    const tryPlaceLily = (wx: number, wz: number): boolean => {
+      if (Math.abs(wx) > 760.0 || Math.abs(wz) > 760.0) return false;
+      const depth = terrainData.sampleWaterDepth(wx, wz);
+      // Calm shallow margins only (0.12..1.10m), strictly avoiding deep Thaumas lake center
+      if (depth < 0.12 || depth > 1.10) return false;
+      const ldx = (wx - lake.centerX) / Math.max(1.0, lake.radiusX);
+      const ldz = (wz - lake.centerZ) / Math.max(1.0, lake.radiusZ);
+      if (Math.hypot(ldx, ldz) < 0.72) return false;
+
+      const sc = rng.range(0.95, 1.65);
+      dummy.position.set(wx, WATER_LEVEL + 0.015, wz);
+      dummy.rotation.set(0.0, rng.range(0.0, Math.PI * 2.0), 0.0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      matrices.push(dummy.matrix.clone());
+      return true;
+    };
+
+    // Pass 0: Dedicated serene lake-margin lily colonies ringing calm shallow lake edges
+    const lakeQuota = Math.floor(target * 0.55);
+    for (let attempt = 0; attempt < 18000 && matrices.length < lakeQuota; attempt++) {
+      const ang = rng.range(0.0, Math.PI * 2.0);
+      const rad = rng.range(0.84, 1.52);
+      const wx = lake.centerX + Math.cos(ang) * lake.radiusX * rad;
+      const wz = lake.centerZ + Math.sin(ang) * lake.radiusZ * rad;
+      if (tryPlaceLily(wx, wz)) {
+        const clump = rng.int(3, 7);
+        for (let k = 0; k < clump && matrices.length < lakeQuota; k++) {
+          const a = rng.range(0.0, Math.PI * 2.0);
+          const r = rng.range(0.8, 3.8);
+          tryPlaceLily(wx + Math.cos(a) * r, wz + Math.sin(a) * r);
+        }
+      }
+    }
+
+    // Pass 1: Calm shallow river-margin lily colonies
+    for (let attempt = 0; attempt < 22000 && matrices.length < target; attempt++) {
+      let wx = 0.0;
+      let wz = 0.0;
+      if (riverNodes.length > 0 && rng.chance(0.75)) {
+        const node = rng.pick(riverNodes);
+        const ang = rng.range(0.0, Math.PI * 2.0);
+        const off = node.width * rng.range(0.32, 0.56);
+        wx = node.x + Math.cos(ang) * off;
+        wz = node.z + Math.sin(ang) * off;
+      } else {
+        const ang = rng.range(0.0, Math.PI * 2.0);
+        const rad = rng.range(0.84, 1.50);
+        wx = lake.centerX + Math.cos(ang) * lake.radiusX * rad;
+        wz = lake.centerZ + Math.sin(ang) * lake.radiusZ * rad;
+      }
+      if (tryPlaceLily(wx, wz) && rng.chance(0.56)) {
+        const clump = rng.int(2, 5);
+        for (let k = 0; k < clump && matrices.length < target; k++) {
+          const a = rng.range(0.0, Math.PI * 2.0);
+          const r = rng.range(0.9, 3.6);
+          tryPlaceLily(wx + Math.cos(a) * r, wz + Math.sin(a) * r);
         }
       }
     }

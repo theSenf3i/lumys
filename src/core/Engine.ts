@@ -181,13 +181,13 @@ export class Engine {
     });
     const renderPass = new RenderPass(this.scene, this.camera);
     this.godRaysEffect = new VolumetricGodRaysEffect(
-      this.qualityPreset.name === 'Ultra' ? 16 : 10
+      this.qualityPreset.name === 'Ultra' ? 20 : 12
     );
     this.bloomEffect = new BloomEffect({
       mipmapBlur: true,
-      luminanceThreshold: 1.08,
-      luminanceSmoothing: 0.24,
-      intensity: 0.40
+      luminanceThreshold: 1.06,
+      luminanceSmoothing: 0.22,
+      intensity: 0.44
     });
     this.painterlyGradingEffect = new PainterlyGradingEffect();
     this.toneMappingEffect = new ToneMappingEffect({
@@ -245,7 +245,7 @@ export class Engine {
     this.foliage?.setQualityPreset(this.qualityPreset);
     this.foliage?.update(this.camera.position, true);
     this.speculativeFlora?.setQualityPreset(this.qualityPreset);
-    this.godRaysEffect.setNumSteps(this.qualityPreset.name === 'Ultra' ? 16 : 10);
+    this.godRaysEffect.setNumSteps(this.qualityPreset.name === 'Ultra' ? 20 : 12);
   }
 
   public isTitleActive(): boolean {

@@ -7,37 +7,40 @@ This document locks the visual, mathematical, coordinate, uniform, audio, and li
 ## 1. Visual Direction & Master Color Palette
 
 ### 1.1 Aesthetic Mandate (*Kappa: The World of Turtles* Reference)
-- **Painterly Naturalistic-Primordial Tone:** Grounded, organic nature rendered with painterly tonal richness rather than flat plastic CGI or overly clean cartoon shading.
-- **Warm Sun vs. Cool Shadow Contrast:** Sunlit surfaces carry warm golden-amber bounce (`#FFE6BE` to `#FFC67D`), while occluded slopes, undersides, and distant ridges hold **rich cool blue/violet shadow undertones** (`#334575`, `#5C5286`, `#2B2D54`) — never flat black (`#000000`) or muddy neutral grey.
-- **Wildlife-Documentary Scale:** Strong aerial perspective separating mountain ridges, dappled canopy illumination, clear-to-deep Beer-Lambert river/lake absorption, and monumental distance framing for all 4 Colossals.
-- **Speculative Biology & Bioluminescence:** Alien/primordial flora blends naturally into earthy greens and ochres during daylight, awakening softly with cyan, turquoise, and warm-amber bioluminescence at twilight and night.
+- **Vibrant Illustrated Cel-Painterly Living Painting:** Bold, richly saturated gouache and cel-painterly world ("desenho cheio de cor") with broad sculpted brushstroke patches, crisp-yet-organic 3-to-4 band tonal ramps, and thin luminous Fresnel silhouette rim-outlines on Colossals.
+- **Ultra-Dramatic Chiaroscuro Warm-Key vs. Deep Colored-Shadow Contrast:** Sunlit faces blaze with golden-amber, chartreuse-lime, and ochre light (`#B5E63D`, `#FFD066`, `#C98252`), while shadowed sides drop into **deep, velvety, richly colored cool indigo, midnight-teal, and dark emerald-violet** (`#0D2229`, `#132642`, `#1C1B45`) -- never muddy brown, flat grey, or horror black.
+- **Dreamy *Kappa* Skies & Theatrical Volumetric God Rays:** Periwinkle-cobalt zenith (`#4B68C8`) blending through luminous lilac-lavender (`#A67EC8`) into glowing rose-pink and peach-apricot horizons (`#F59AB0`, `#FFCC84`), sliced by unmistakable diagonal volumetric sunbeams and mirrored cleanly in dark-glass emerald-indigo water.
+- **Living Botanical Accents & Nocturnal Bioluminescence:** Vivid cobalt-ultramarine (`#2348F0`), orchid-magenta (`#E845C8`), and buttercup-yellow (`#FFE066`) wildflower clusters across meadows, pale-pink/white water lilies on emerald pads along calm shallow margins, and vibrant cyan/turquoise/amber bioluminescence awakening at twilight and night.
 
-### 1.2 Master 22-Color Hex Palette
+### 1.2 Master *Kappa* Illustrated Hex Palette
 
 | # | Token Name | Hex | Role & Material Application |
 |---|---|---|---|
-| 1 | `SKY_NIGHT_ZENITH` | `#080D1F` | Deep night sky zenith, HTML/canvas backdrop, dark starfield base |
-| 2 | `SKY_NIGHT_HORIZON` | `#121B36` | Night horizon & night valley fog target |
-| 3 | `SKY_DAWN_ZENITH` | `#3B5F94` | Misty dawn upper sky dome |
-| 4 | `SKY_NOON_ZENITH` | `#316AB0` | Solar midday upper sky dome |
-| 5 | `SKY_SUNSET_ZENITH` | `#2B3B6E` | Sunset upper sky dome |
-| 6 | `FOG_DAWN_MIST` | `#D9B69C` | Misty Golden Dawn horizon & valley height-fog scatter |
-| 7 | `FOG_GOLDEN_HOUR` | `#DFBC95` | Golden afternoon aerial perspective haze |
-| 8 | `FOG_SUNSET_ROSE` | `#D46F5A` | Sunset horizon glow & low-cloud scatter |
-| 9 | `SUN_DAWN_GOLD` | `#FFB076` | Early dawn sun tint |
-| 10 | `SUN_NOON_WARM` | `#FFF3DC` | Solar noon direct key light |
-| 11 | `SUN_SUNSET_EMBER` | `#FF7D4D` | Sunset low-elevation sun disk & rim scatter |
-| 12 | `MOON_SILVER_CYAN` | `#C8DCF2` | Nocturnal moon disk & soft night key |
-| 13 | `KAPPA_SHADOW_VIOLET` | `#2B2D54` | Deep ambient shadow floor & cliff crevice cool tint |
-| 14 | `KAPPA_SHADOW_INDIGO` | `#334575` | Dawn/golden-hour cool shadow undertone |
-| 15 | `KAPPA_SHADOW_TWILIGHT` | `#5C5286` | Distant ridge & foliage shadow violet lift |
-| 16 | `FLORA_MOSS_DEEP` | `#395432` | Shaded forest floor, wet riverbank moss, turtle carapace moss |
-| 17 | `FLORA_MEADOW_OLIVE` | `#5E7842` | Sun-warmed meadow grass & reed base |
-| 18 | `FLORA_GOLDEN_TIP` | `#9CA858` | Subsurface-scattered grass tips & backlit canopy highlights |
-| 19 | `ROCK_RIVER_SLATE` | `#4E555E` | Wet shoreline pebbles, stratified cliffs, alpine stone |
-| 20 | `WATER_DEEP_TEAL` | `#0A2D38` | Mid-depth Beer-Lambert river/lake absorption |
-| 21 | `BIO_CYAN_GLOW` | `#49E6D4` | Nocturnal speculative flora, Leviathan veins, firefly/spore glow |
-| 22 | `BIO_AMBER_SPORE` | `#F2A649` | Warm nocturnal tree-fungi & spore-blossom accent |
+| 1 | `SKY_NIGHT_ZENITH` | `#090E26` | Deep velvet cosmic indigo-violet night zenith |
+| 2 | `SKY_NIGHT_HORIZON` | `#131E42` | Serene night horizon & moonlit valley mist target |
+| 3 | `SKY_KAPPA_ZENITH` | `#4B68C8` | Dawn/twilight periwinkle-cobalt upper sky dome |
+| 4 | `SKY_KAPPA_LILAC` | `#A67EC8` | Luminous lilac/lavender-violet mid-sky band |
+| 5 | `SKY_KAPPA_ROSE` | `#F59AB0` | Glowing rose-pink twilight/dawn horizon belt |
+| 6 | `SKY_KAPPA_APRICOT` | `#FFCC84` | Peach-apricot & golden-amber solar horizon glow |
+| 7 | `SKY_NOON_AZURE` | `#2162CC` | Saturated azure-cerulean midday zenith |
+| 8 | `SUN_DAWN_GOLD` | `#FFD066` | Blazing warm dawn/golden-hour key light & god rays |
+| 9 | `SUN_NOON_LIMEGOLD` | `#FFF3B8` | Solar noon vibrant key light |
+| 10 | `SUN_SUNSET_EMBER` | `#FF6B52` | Deep sunset low-elevation sun disk & rim scatter |
+| 11 | `MOON_SILVER_CYAN` | `#C8DCF2` | Nocturnal moon disk, rim & soft silver-cyan shafts |
+| 12 | `SHADOW_MIDNIGHT_TEAL` | `#0D2229` | Deep velvety cool teal-emerald shadow floor |
+| 13 | `SHADOW_DEEP_INDIGO` | `#132642` | Chiaroscuro cool cobalt-indigo shadow fill |
+| 14 | `SHADOW_EMERALD_VIOLET` | `#1C1B45` | Rich twilight/sunset shadow violet core |
+| 15 | `FLORA_SHADOW_TEAL` | `#0C3638` | Deep cool teal-emerald foliage & canopy shadow pockets |
+| 16 | `FLORA_EMERALD` | `#2E8F3E` | Lush vibrant emerald meadow & canopy midtone |
+| 17 | `FLORA_CHARTREUSE_GOLD` | `#B5E63D` | Electric sunlit chartreuse-gold grass tips & backlit rims |
+| 18 | `ROCK_SANDSTONE_OCHRE` | `#C98252` | Warm sunlit sandstone/ochre painted rock planes |
+| 19 | `ROCK_COBALT_SLATE` | `#254470` | Cool painted cerulean/cobalt-slate cliff shadow planes |
+| 20 | `ROCK_INDIGO_SHADOW` | `#1D2C54` | Deep cliff crevice & distant shadow plane |
+| 21 | `FLOWER_COBALT` | `#2348F0` | Vivid cobalt-ultramarine wildflower clusters |
+| 22 | `FLOWER_ORCHID` | `#E845C8` | Vivid orchid-magenta/pink wildflower clusters |
+| 23 | `FLOWER_BUTTERCUP` | `#FFE066` | Warm buttercup-yellow wildflower clusters |
+| 24 | `BIO_CYAN_GLOW` | `#49E6D4` | Nocturnal bioluminescent flora, Colossals & spores |
+| 25 | `BIO_AMBER_SPORE` | `#F2A649` | Warm nocturnal amber spore & eye accent |
 
 ### 1.3 Time-of-Day Color Keyframes (`uTimeOfDay in [0.0, 1.0)`)
 
@@ -45,15 +48,16 @@ This document locks the visual, mathematical, coordinate, uniform, audio, and li
 
 | `uTimeOfDay` | Phase | Sun/Moon Hex | Sky Zenith Hex | Horizon / Fog Hex | Ambient Sky Hex | Shadow Tint Hex | `uSunIntensity` | `uFogDensity` | `uHeightFogDensity` | `uBioluminescence` |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `0.00` | Deep Night | `#3A547A` | `#080D1F` | `#121B36` | `#162244` | `#101730` | `0.22` | `0.00085` | `0.014` | `1.00` |
-| `0.22` | Pre-Dawn | `#5E5B8C` | `#161E3D` | `#3A3D63` | `#2D355C` | `#1D244A` | `0.38` | `0.00145` | `0.028` | `0.75` |
-| `0.26` | Misty Dawn | `#FFB076` | `#3B5F94` | `#D9B69C` | `#6A7DA6` | `#334575` | `1.65` | `0.00165` | `0.036` | `0.25` |
-| `0.35` | Morning | `#FFE6BE` | `#4078B8` | `#B8CDE0` | `#7DA4CC` | `#3D5A8A` | `2.45` | `0.00095` | `0.016` | `0.00` |
-| `0.50` | Solar Noon | `#FFF3DC` | `#316AB0` | `#ABC6DF` | `#84ADD6` | `#385585` | `2.85` | `0.00065` | `0.007` | `0.00` |
-| `0.68` | Golden Hour | `#FFC67D` | `#3D689E` | `#DFBC95` | `#748BB0` | `#334678` | `2.15` | `0.00090` | `0.015` | `0.05` |
-| `0.75` | Sunset | `#FF7D4D` | `#2B3B6E` | `#D46F5A` | `#575680` | `#2B305C` | `1.40` | `0.00120` | `0.022` | `0.55` |
-| `0.81` | Twilight | `#886194` | `#131B3B` | `#433D66` | `#282E54` | `#1B2045` | `0.42` | `0.00105` | `0.018` | `0.95` |
-| `0.90` | Starlight | `#3A547A` | `#080D1F` | `#121B36` | `#162244` | `#101730` | `0.22` | `0.00085` | `0.014` | `1.00` |
+| `0.00` | Deep Night | `#3D5B8C` | `#090E26` | `#131E42` | `#14204A` | `#0D1633` | `0.24` | `0.00110` | `0.022` | `1.00` |
+| `0.22` | Pre-Dawn | `#6E63A6` | `#1B2252` | `#4A437A` | `#2E356B` | `#151B42` | `0.45` | `0.00155` | `0.036` | `0.75` |
+| `0.26` | Misty Dawn | `#FFD066` | `#4B68C8` | `#F2A8AE` | `#6E76BA` | `#18234A` | `2.45` | `0.00175` | `0.044` | `0.22` |
+| `0.35` | Morning | `#FFE88E` | `#2D6FD8` | `#A8CFF2` | `#679BE0` | `#142B52` | `2.95` | `0.00115` | `0.024` | `0.00` |
+| `0.50` | Solar Noon | `#FFF3B8` | `#2162CC` | `#9BC7F0` | `#6EA4E8` | `#12284E` | `3.15` | `0.00095` | `0.015` | `0.00` |
+| `0.68` | Golden Hour | `#FFBC4A` | `#455EC0` | `#F5B484` | `#7E6EA8` | `#1A214A` | `2.75` | `0.00120` | `0.025` | `0.05` |
+| `0.73` | Early Sunset | `#FF943D` | `#3B49A6` | `#F58F94` | `#8D5D88` | `#1C1B45` | `2.50` | `0.00132` | `0.028` | `0.28` |
+| `0.77` | Deep Sunset | `#FF6B52` | `#2E3484` | `#E87482` | `#75477A` | `#191840` | `1.95` | `0.00142` | `0.031` | `0.60` |
+| `0.82` | Twilight | `#9C6BC2` | `#171B4A` | `#4E427A` | `#2B2E66` | `#111538` | `0.52` | `0.00130` | `0.028` | `0.95` |
+| `0.90` | Starlight | `#3D5B8C` | `#090E26` | `#131E42` | `#14204A` | `#0D1633` | `0.24` | `0.00110` | `0.022` | `1.00` |
 
 Interpolation between keyframes MUST use periodic cubic/Hermite `smoothstep` on `uTimeOfDay` (wrapping cleanly across `1.0 -> 0.0` between `0.90` and `0.00`) in **linear color space** (`THREE.Color.convertSRGBToLinear()`), never raw sRGB channel blending.
 

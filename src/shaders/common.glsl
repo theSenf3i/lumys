@@ -161,4 +161,37 @@ float fbm2D(vec2 p) {
   return sum;
 }
 
+// Broad directional gouache brushstroke dab field (replaces noisy high-frequency micro-grain)
+float kappaBrushPatch(vec2 uv) {
+  vec2 warp = vec2(
+    noise2D(uv * 0.45 + vec2(3.1, 7.9)),
+    noise2D(uv * 0.45 + vec2(19.4, 2.7))
+  );
+  vec2 stroked = vec2(uv.x * 1.15 + uv.y * 0.35, uv.y * 0.72 - uv.x * 0.28) + (warp - 0.5) * 1.35;
+  float broad = noise2D(stroked);
+  float dab = noise2D(stroked * 2.05 + vec2(11.3, 5.7));
+  return smoothstep(0.18, 0.82, broad * 0.68 + dab * 0.32);
+}
+
+// Soft-stepped 4-band gouache/cel painterly terminator warped gently by brushstroke noise
+float kappaCelRamp(float ndl, float brushNoise) {
+  float wrapped = saturate((ndl + 0.18) / 1.18);
+  float w = clamp(wrapped + (brushNoise - 0.5) * 0.14, 0.0, 1.0);
+  float band1 = smoothstep(0.16, 0.28, w) * 0.24;
+  float band2 = smoothstep(0.38, 0.52, w) * 0.36;
+  float band3 = smoothstep(0.66, 0.80, w) * 0.40;
+  return mix(band1 + band2 + band3, wrapped, 0.18);
+}
+
+// Signature Kappa crisp thin luminous Fresnel silhouette rim-outline modulated by key light
+float kappaRimOutline(vec3 N, vec3 V, vec3 L, float width, float soft) {
+  float ndv = saturate(dot(N, V));
+  float edge = 1.0 - ndv;
+  float lo = clamp(1.0 - width - soft, 0.05, 0.96);
+  float hi = clamp(1.0 - width, lo + 0.015, 0.995);
+  float rim = smoothstep(lo, hi, edge);
+  float keyAlign = smoothstep(-0.35, 0.55, dot(N, L)) * 0.65 + 0.35;
+  return rim * keyAlign;
+}
+
 #endif
