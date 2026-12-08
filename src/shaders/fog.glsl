@@ -57,13 +57,15 @@ vec3 applyAtmosphericFog(vec3 color, vec3 worldPos, vec3 camPos) {
     ? uWaterLevel + abs(camPos.y - uWaterLevel)
     : camPos.y;
 
+  // Band 1 (0..110m): crystal clear foreground (zero milky cataract).
+  // Band 2 (110..420m): luminous aerial depth + low drifting valley basin mist (y < 24m).
   float avgElev = 0.5 * (safeCamY + worldPos.y);
-  float altClear = 1.0 - 0.42 * smoothstep(24.0, 220.0, avgElev);
-  float distRamp = smoothstep(32.0, 155.0, dist);
-  float distOpticalDepth = dist * uFogDensity * 0.44 * altClear * distRamp;
+  float altClear = 1.0 - 0.34 * smoothstep(26.0, 220.0, avgElev);
+  float distRamp = smoothstep(92.0, 240.0, dist);
+  float distOpticalDepth = dist * uFogDensity * 0.58 * altClear * distRamp;
 
-  // Basin-locked valley mist (y < 22m, peaking around uHeightFogBase = 18.0, fading rapidly on slopes)
-  float fogFalloff = 0.112;
+  // Basin-locked drifting valley mist (y < 24m, peaking around uHeightFogBase = 18.0, fading cleanly up slopes)
+  float fogFalloff = 0.118;
   float y0 = max(safeCamY - uHeightFogBase, -6.0);
   float y1 = max(worldPos.y - uHeightFogBase, -6.0);
   float dyA = (y1 - y0) * fogFalloff;
@@ -71,22 +73,42 @@ vec3 applyAtmosphericFog(vec3 color, vec3 worldPos, vec3 camPos) {
     ? (exp(-fogFalloff * y0) - exp(-fogFalloff * y1)) / dyA
     : exp(-fogFalloff * y0) * (1.0 - 0.5 * dyA);
 
-  float mistRamp = smoothstep(95.0, 360.0, dist);
-  float valleyMistDepth = min(uHeightFogDensity * max(heightAvg, 0.0) * dist * mistRamp * 0.017, 0.58);
+  float mistRamp = smoothstep(110.0, 345.0, dist);
+  float basinMask = 1.0 - smoothstep(16.0, 32.0, worldPos.y);
+  vec2 mistUv = worldPos.xz * 0.0048 - uWindDir * (uTime * 0.011);
+  float mistDrift = 0.80 + 0.40 * noise2D(mistUv);
+  float valleyMistDepth = min(
+    uHeightFogDensity * max(heightAvg, 0.0) * dist * mistRamp * (0.022 + 0.010 * basinMask) * mistDrift,
+    0.72
+  );
 
-  float totalTransmittance = exp(-(distOpticalDepth + valleyMistDepth));
-  float maxFog = mix(0.84, 0.66, smoothstep(18.0, 160.0, worldPos.y));
-  float fogFactor = min(saturate(1.0 - totalTransmittance), maxFog);
+  float baseFog = saturate(1.0 - exp(-(distOpticalDepth + valleyMistDepth)));
+
+  // Band 3 (460..760m + world border perimeter veil):
+  // Smooth exponential-smoothstep closure reaching exact 1.0 seamless blend into sky horizon scatter,
+  // completely dissolving the outer 2048m terrain edge from every walkable angle (including r = 720m outward)
+  // while keeping tall distant mountain silhouettes readable through luminous aerial haze.
+  float farRamp = smoothstep(460.0, 760.0, dist);
+  float farClosure = mix(farRamp * farRamp, farRamp, 0.42);
+  float edgeDist = max(abs(worldPos.x), abs(worldPos.z));
+  float edgeVeil = smoothstep(840.0, 995.0, edgeDist);
+  float lowHorizonMask = 1.0 - smoothstep(0.036, 0.135, rayDir.y);
+
+  float horizonClosure = max(farClosure * lowHorizonMask, edgeVeil);
+  float ridgeAerialVeil = farClosure * 0.72;
+  float fogFactor = saturate(max(baseFog, max(horizonClosure, ridgeAerialVeil)));
 
   float sunVisScatter = smoothstep(-0.10, 0.12, uSunDir.y);
   float sunCone = safePow(saturate(dot(rayDir, uSunDir)), 7.5) * sunVisScatter;
   float lowSunHorizon = smoothstep(-0.10, 0.04, uSunDir.y) * (1.0 - smoothstep(0.18, 0.52, uSunDir.y));
   float coolShiftWeight = lowSunHorizon * saturate((uFogColor.r - uFogColor.b) * 2.2);
 
+  vec3 horizonTarget = computeFogScatterColor(rayDir);
   vec3 kappaCoolFog = computeKappaCoolFog();
-  float elevCool = smoothstep(12.0, 85.0, worldPos.y);
-  float ridgeCoolBlend = (1.0 - sunCone) * elevCool * mix(0.42, 0.72, coolShiftWeight);
-  vec3 scatterColor = mix(computeFogScatterColor(rayDir), kappaCoolFog, ridgeCoolBlend);
+  float elevCool = smoothstep(14.0, 88.0, worldPos.y);
+  // Taper ridge tint to 0 as horizonClosure -> 1.0 so the far horizon matches sky.frag.glsl bit-for-bit
+  float ridgeCoolBlend = (1.0 - sunCone) * elevCool * mix(0.40, 0.68, coolShiftWeight) * (1.0 - horizonClosure);
+  vec3 scatterColor = mix(horizonTarget, kappaCoolFog, ridgeCoolBlend);
   return mix(scatterColor, color, 1.0 - fogFactor);
 }
 

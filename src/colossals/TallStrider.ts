@@ -354,30 +354,90 @@ export class TallStrider extends ColossalBase {
     debugStartDist: number;
   } {
     const spawn = this.terrainData.spawnPoint;
+    const isSegmentDry = (a: THREE.Vector3, b: THREE.Vector3): boolean => {
+      for (let k = 1; k <= 6; k++) {
+        const t = k / 7;
+        const sx = a.x + (b.x - a.x) * t;
+        const sz = a.z + (b.z - a.z) * t;
+        if (this.terrainData.sampleWaterDepth(sx, sz) > 0.05) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const sampleSectorArc = (
+      centerAngle: number,
+      sweep: number,
+      midRadius: number,
+      pointCount: number,
+      originX: number,
+      originZ: number,
+      minPlayerDist: number
+    ): { points: THREE.Vector3[]; wetSegments: number; avgDist: number } => {
+      const pts: THREE.Vector3[] = [];
+      let wetSegments = 0;
+      let distSum = 0;
+      for (let i = 0; i <= pointCount; i++) {
+        const t = i / pointCount;
+        const a = centerAngle + (t - 0.5) * sweep;
+        const r =
+          i === 0 || i === pointCount
+            ? Math.min(725.0, midRadius + 150.0)
+            : i === 1 || i === pointCount - 1
+              ? Math.min(680.0, midRadius + 80.0)
+              : midRadius + Math.sin(t * Math.PI * 2.0) * 40.0;
+        let cx = originX + Math.cos(a) * r;
+        let cz = originZ + Math.sin(a) * r;
+        const cRad = Math.hypot(cx, cz);
+        if (cRad > 750.0 && cRad > 1e-4) {
+          cx = (cx / cRad) * 750.0;
+          cz = (cz / cRad) * 750.0;
+        }
+        const pt = this.findDryFoothillSpot(cx, cz, playerPos, minPlayerDist);
+        if (this.terrainData.sampleWaterDepth(pt.x, pt.z) > 0.05) {
+          wetSegments += 3;
+        }
+        if (pts.length > 0 && !isSegmentDry(pts[pts.length - 1], pt)) {
+          wetSegments += 1;
+        }
+        distSum += Math.hypot(pt.x - playerPos.x, pt.z - playerPos.z);
+        pts.push(pt);
+      }
+      return { points: pts, wetSegments, avgDist: distSum / Math.max(1, pts.length) };
+    };
+
     if (this.debugMode) {
       const fwdX = spawn.lookAtX - spawn.x;
       const fwdZ = spawn.lookAtZ - spawn.z;
       const fwdLen = Math.max(1e-4, Math.hypot(fwdX, fwdZ));
-      const fx = fwdX / fwdLen;
-      const fz = fwdZ / fwdLen;
-      const rx = -fz;
-      const rz = fx;
+      const baseAngle = Math.atan2(fwdZ / fwdLen, fwdX / fwdLen);
 
-      // Search dry forested foothills in left-midground vista (~260..390m from spawn)
-      const anchorX = spawn.x + fx * 285.0 - rx * 175.0;
-      const anchorZ = spawn.z + fz * 285.0 - rz * 175.0;
-      const centerSpot = this.findDryFoothillSpot(anchorX, anchorZ, playerPos, 220.0);
-
-      const points: THREE.Vector3[] = [];
-      for (let i = 0; i <= 10; i++) {
-        const s = (i - 4) * 55.0;
-        const candX = centerSpot.x + rx * s * 0.85 + fx * Math.sin(i * 0.45) * 45.0;
-        const candZ = centerSpot.z + rz * s * 0.85 + fz * Math.sin(i * 0.45) * 45.0;
-        const pt = this.findDryFoothillSpot(candX, candZ, playerPos, 215.0);
-        points.push(pt);
+      let bestPoints: THREE.Vector3[] | null = null;
+      let bestScore = -Infinity;
+      const angleOffsets = [-0.55, 0.55, -0.85, 0.85, -0.30, 0.30, -1.2, 1.2, 1.8, -1.8, 2.5, Math.PI];
+      for (let oi = 0; oi < angleOffsets.length; oi++) {
+        for (const rad of [300.0, 380.0, 460.0]) {
+          const cand = sampleSectorArc(
+            baseAngle + angleOffsets[oi],
+            0.78,
+            rad,
+            10,
+            spawn.x,
+            spawn.z,
+            210.0
+          );
+          const viewPref = -Math.abs(angleOffsets[oi]) * 12.0;
+          const score = -cand.wetSegments * 250.0 + viewPref - Math.abs(cand.avgDist - 340.0) * 0.08;
+          if (score > bestScore) {
+            bestScore = score;
+            bestPoints = cand.points;
+          }
+        }
+        if (bestScore > -30.0) break;
       }
 
-      const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.5);
+      const curve = new THREE.CatmullRomCurve3(bestPoints!, false, 'catmullrom', 0.5);
       const len = curve.getLength();
       return {
         curve,
@@ -387,27 +447,25 @@ export class TallStrider extends ColossalBase {
       };
     }
 
-    // Randomized misty foothill route (240..540m from player, entering/exiting in distant mountain fog)
-    const startAngle = this.rng.range(0, Math.PI * 2.0);
-    const sweep = this.rng.range(0.95, 1.45) * (this.rng.chance(0.5) ? 1.0 : -1.0);
-    const midRadius = this.rng.range(280.0, 490.0);
+    // Randomized misty foothill route staying on continuous dry terrain inside r <= 780m
+    const baseAngle = this.rng.range(0, Math.PI * 2.0);
+    const sweepSign = this.rng.chance(0.5) ? 1.0 : -1.0;
+    const sweep = this.rng.range(0.85, 1.25) * sweepSign;
+    const midRadius = this.rng.range(310.0, 470.0);
 
-    const points: THREE.Vector3[] = [];
-    for (let i = 0; i <= 12; i++) {
-      const t = i / 12;
-      const a = startAngle + (t - 0.5) * sweep;
-      const r =
-        i === 0 || i === 12
-          ? 810.0
-          : i === 1 || i === 11
-            ? 670.0
-            : midRadius + Math.sin(t * Math.PI * 2.0) * 55.0;
-      const cx = clampNum(playerPos.x + Math.cos(a) * r, -900.0, 900.0);
-      const cz = clampNum(playerPos.z + Math.sin(a) * r, -900.0, 900.0);
-      points.push(this.findDryFoothillSpot(cx, cz, playerPos, 220.0));
+    let bestPoints: THREE.Vector3[] | null = null;
+    let bestWet = Infinity;
+    for (let s = 0; s < 12; s++) {
+      const ang = baseAngle + (s / 12) * Math.PI * 2.0;
+      const cand = sampleSectorArc(ang, sweep, midRadius, 12, 0.0, 0.0, 220.0);
+      if (cand.wetSegments < bestWet) {
+        bestWet = cand.wetSegments;
+        bestPoints = cand.points;
+      }
+      if (bestWet === 0) break;
     }
 
-    const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.5);
+    const curve = new THREE.CatmullRomCurve3(bestPoints!, false, 'catmullrom', 0.5);
     const len = curve.getLength();
     return {
       curve,
@@ -423,17 +481,28 @@ export class TallStrider extends ColossalBase {
     playerPos: THREE.Vector3,
     minPlayerDist: number
   ): THREE.Vector3 {
-    let bestX = clampNum(targetX, -920.0, 920.0);
-    let bestZ = clampNum(targetZ, -920.0, 920.0);
+    const maxRouteRadius = 755.0;
+    const clampRadial = (x: number, z: number): { x: number; z: number } => {
+      const r = Math.hypot(x, z);
+      if (r > maxRouteRadius && r > 1e-4) {
+        return { x: (x / r) * maxRouteRadius, z: (z / r) * maxRouteRadius };
+      }
+      return { x, z };
+    };
+
+    const clampedStart = clampRadial(targetX, targetZ);
+    let bestX = clampedStart.x;
+    let bestZ = clampedStart.z;
     let bestScore = -Infinity;
 
-    for (let ring = 0; ring <= 4; ring++) {
-      const rad = ring * 34.0;
-      const steps = ring === 0 ? 1 : 8;
+    for (let ring = 0; ring <= 8; ring++) {
+      const rad = ring * 36.0;
+      const steps = ring === 0 ? 1 : 12;
       for (let s = 0; s < steps; s++) {
         const a = (s / steps) * Math.PI * 2.0;
-        const wx = clampNum(targetX + Math.cos(a) * rad, -920.0, 920.0);
-        const wz = clampNum(targetZ + Math.sin(a) * rad, -920.0, 920.0);
+        const cand = clampRadial(clampedStart.x + Math.cos(a) * rad, clampedStart.z + Math.sin(a) * rad);
+        const wx = cand.x;
+        const wz = cand.z;
         const dPlayer = Math.hypot(wx - playerPos.x, wz - playerPos.z);
         if (dPlayer < minPlayerDist) continue;
         const depth = this.terrainData.sampleWaterDepth(wx, wz);

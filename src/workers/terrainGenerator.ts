@@ -889,6 +889,13 @@ function selectScenicSpawnPoint(
   };
 }
 
+function angularDist(a: number, b: number): number {
+  let d = a - b;
+  while (d > Math.PI) d -= TWO_PI;
+  while (d < -Math.PI) d += TWO_PI;
+  return Math.abs(d);
+}
+
 export function generateValleyTerrain(
   seedInput: string,
   onProgress?: (progress: number, stage: string) => void
@@ -928,6 +935,36 @@ export function generateValleyTerrain(
     globalMinZ,
     globalMaxZ
   } = hydrology;
+
+  // Deterministic asymmetric mountain massifs (no 360-degree enclosing stadium bowl):
+  // Anchor the primary range near the river headwaters and place a secondary range on one flank,
+  // leaving ~60-68% of the compass open into sweeping rolling meadows and distant horizons.
+  const massifRng = rng.fork('mountain-massifs');
+  const headwaterAngle = Math.atan2(riverPath[0].z, riverPath[0].x);
+  const massifCenterA = headwaterAngle + massifRng.range(-0.24, 0.24);
+  const massifHalfSpanA = massifRng.range(0.50, 0.64);
+  const massifInnerRA = massifRng.range(0.36, 0.44);
+  const massifPeakRA = massifRng.range(0.62, 0.72);
+  const massifAmpA = massifRng.range(138.0, 174.0);
+
+  const flankSign = massifRng.chance(0.5) ? 1.0 : -1.0;
+  const massifCenterB = massifCenterA + flankSign * massifRng.range(1.65, 2.25);
+  const massifHalfSpanB = massifRng.range(0.40, 0.54);
+  const massifInnerRB = massifRng.range(0.40, 0.48);
+  const massifPeakRB = massifRng.range(0.64, 0.74);
+  const massifAmpB = massifRng.range(108.0, 146.0);
+
+  // Localized interior highland spur / ridge landmark (kept inside the valley, never walling the border)
+  const spurAngle = massifCenterA - flankSign * massifRng.range(0.88, 1.38);
+  const spurDist = massifRng.range(360.0, 490.0);
+  const spurCx = Math.cos(spurAngle) * spurDist;
+  const spurCz = Math.sin(spurAngle) * spurDist;
+  const spurRot = spurAngle + massifRng.range(-0.65, 0.65);
+  const spurCos = Math.cos(spurRot);
+  const spurSin = Math.sin(spurRot);
+  const spurRx = massifRng.range(170.0, 225.0);
+  const spurRz = massifRng.range(95.0, 135.0);
+  const spurAmp = massifRng.range(68.0, 102.0);
 
   const count = GRID * GRID;
   const heightMap = new Float32Array(count);
@@ -987,24 +1024,55 @@ export function generateValleyTerrain(
       const warpedX = wx + 84.0 * rx;
       const warpedZ = wz + 84.0 * rz;
 
-      // Rolling meadows + sculpted hills
+      // Rolling primordial meadows + sculpted hills (gently tapering near outer border)
+      const distWorld = Math.hypot(wx, wz);
+      const rRaw = distWorld / HALF;
+      const borderMetric = Math.max(distWorld, Math.max(Math.abs(wx), Math.abs(wz)));
+      const outerTaper = 1.0 - smoothstep(940.0, 1016.0, borderMetric);
+
       const broadNoise = iqFbmd(warpedX * 0.0017, warpedZ * 0.0017, 4, 2.04, 0.5, baseTable, scratch);
       const detailNoise = iqFbmd(warpedX * 0.0052, warpedZ * 0.0052, 3, 2.08, 0.48, baseTable, scratch);
-      const meadowH = 5.4 + 6.5 * broadNoise + 2.6 * detailNoise;
+      const rawMeadowH = 5.2 + 6.4 * broadNoise + 2.5 * detailNoise;
+      const gentleOuterPlain = 4.6 + 2.6 * broadNoise;
+      const meadowH = gentleOuterPlain + (rawMeadowH - gentleOuterPlain) * outerTaper;
 
-      const hillMask = smoothstep(0.24, 0.72, Math.hypot(wx, wz) / HALF);
-      const hillH = Math.max(0.0, broadNoise * 0.5 + 0.5) * (14.0 + 30.0 * hillMask);
+      const hillMask = smoothstep(0.18, 0.62, rRaw) * (1.0 - smoothstep(0.76, 0.94, rRaw));
+      const hillH = Math.max(0.0, broadNoise * 0.5 + 0.5) * (13.0 + 24.0 * hillMask) * outerTaper;
 
-      // Organic mountain amphitheater rim (+95m .. +280m)
-      const rRaw = Math.hypot(wx, wz) / HALF;
+      // Asymmetric organic mountain massifs + interior highland spur (open vistas across ~60-68% of compass)
       const rimWarp = iqFbmd(wx * 0.0016 + rimOffX, wz * 0.0016 + rimOffZ, 3, 2.0, 0.5, warpTable, scratch);
       const rWarped = rRaw + 0.085 * rimWarp;
-      const rimT = smoothstep(0.58, 0.96, rWarped);
-      const rimShape = Math.pow(rimT, 1.8);
-      const safetyEdge = Math.pow(smoothstep(0.87, 0.99, rRaw), 1.45) * 0.65;
-      const rimEnvelope = Math.max(rimShape, safetyEdge);
+      const angleWarped = Math.atan2(wz, wx) + 0.14 * rimWarp;
+
+      const dAngA = angularDist(angleWarped, massifCenterA);
+      const angMaskA = 1.0 - smoothstep(massifHalfSpanA * 0.36, massifHalfSpanA, dAngA);
+      const radMaskA =
+        smoothstep(massifInnerRA, massifPeakRA, rWarped) *
+        (1.0 - smoothstep(massifPeakRA + 0.08, 0.91, rRaw));
+      const arcEnvA = Math.pow(angMaskA * radMaskA, 1.25);
+
+      const dAngB = angularDist(angleWarped, massifCenterB);
+      const angMaskB = 1.0 - smoothstep(massifHalfSpanB * 0.36, massifHalfSpanB, dAngB);
+      const radMaskB =
+        smoothstep(massifInnerRB, massifPeakRB, rWarped) *
+        (1.0 - smoothstep(massifPeakRB + 0.08, 0.91, rRaw));
+      const arcEnvB = Math.pow(angMaskB * radMaskB, 1.25);
+
+      // Localized interior ridge spur
+      const sdx = warpedX - spurCx;
+      const sdz = warpedZ - spurCz;
+      const slx = (sdx * spurCos + sdz * spurSin) / spurRx;
+      const slz = (-sdx * spurSin + sdz * spurCos) / spurRz;
+      const spurDistNorm = Math.hypot(slx, slz);
+      const spurEnv = Math.pow(1.0 - smoothstep(0.18, 1.0, spurDistNorm), 1.35);
+
       const ridgeFactor = iqRidgedFbm(warpedX * 0.0024 + rimOffX, warpedZ * 0.0024 + rimOffZ, 4, ridgeTable, scratch);
-      const rimHeight = rimEnvelope * (128.0 + 132.0 * ridgeFactor);
+      const secondaryRidge = iqRidgedFbm(warpedX * 0.0051 - rimOffZ, warpedZ * 0.0051 + rimOffX, 3, ridgeTable, scratch);
+      const ridgeSculpt = 0.56 + 0.72 * ridgeFactor + 0.16 * secondaryRidge;
+      const mountainHeight =
+        ((arcEnvA * massifAmpA + arcEnvB * massifAmpB) * ridgeSculpt +
+          spurEnv * spurAmp * (0.52 + 0.68 * ridgeFactor)) *
+        outerTaper;
 
       // River & lake geometry distances
       const rInfo = queryRiverAt(
@@ -1042,7 +1110,7 @@ export function generateValleyTerrain(
         smoothstep(0.95, 2.1, dLakeNorm)
       );
 
-      let h = meadowH + hillH * corridorClear + rimHeight * rimCorridorClear;
+      let h = meadowH + hillH * corridorClear + mountainHeight * rimCorridorClear;
       h = Math.max(1.35, Math.min(280.0, h));
 
       // Pass 1: smooth pre-erosion valley floodplain depression so banks slope gently and gullies drain into water
@@ -1076,15 +1144,25 @@ export function generateValleyTerrain(
 
   onProgress?.(0.90, 'Finalizando o terreno...');
 
-  // Pass 2: Authoritative river/lake carving + dry upland clamp + water depth + flow
+  // Pass 2: Authoritative river/lake carving + dry upland clamp + outer border taper + water depth + flow
   let submergedCount = 0;
   for (let iz = 0; iz < GRID; iz++) {
+    const wz = -HALF + iz * CELL;
     const rowOffset = iz * GRID;
     for (let ix = 0; ix < GRID; ix++) {
+      const wx = -HALF + ix * CELL;
       const idx = rowOffset + ix;
       let h = heightMap[idx];
       if (!Number.isFinite(h)) {
         h = 2.0;
+      }
+
+      // Smooth outer border relief taper (r > 940m) post-erosion so nothing jagged peeks through horizon fog
+      const borderDist = Math.max(Math.hypot(wx, wz), Math.max(Math.abs(wx), Math.abs(wz)));
+      if (borderDist > 940.0) {
+        const skirtBlend = smoothstep(940.0, 1018.0, borderDist);
+        const calmBorderH = clamp(h, 2.4, 9.5);
+        h = h * (1.0 - skirtBlend) + calmBorderH * skirtBlend;
       }
 
       const rDist = riverDistArr[idx];

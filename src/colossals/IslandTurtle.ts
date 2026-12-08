@@ -1156,7 +1156,16 @@ export class IslandTurtle extends ColossalBase {
           }
         }
         if (i === 0 || i === 14) {
-          bestR = 860.0;
+          let endR = bestR;
+          for (let r = 770; r >= 540; r -= 25) {
+            const ex = Math.cos(a) * r;
+            const ez = Math.sin(a) * r;
+            if (this.terrainData.sampleWaterDepth(ex, ez) <= 0.05) {
+              endR = r;
+              break;
+            }
+          }
+          bestR = endR;
         }
         const px = Math.cos(a) * bestR;
         const pz = Math.sin(a) * bestR;
@@ -1223,9 +1232,27 @@ export class IslandTurtle extends ColossalBase {
         }
       }
       if (i === 0 || i === 16) {
-        chosenR = 880.0;
+        let endR = chosenR;
+        for (let r = 770; r >= 540; r -= 25) {
+          const ex = Math.cos(a) * r;
+          const ez = Math.sin(a) * r;
+          if (this.terrainData.sampleWaterDepth(ex, ez) <= 0.05) {
+            endR = r;
+            break;
+          }
+        }
+        chosenR = endR;
       } else if (i === 1 || i === 15) {
-        chosenR = 760.0;
+        let midEndR = chosenR;
+        for (let r = 720; r >= 520; r -= 25) {
+          const ex = Math.cos(a) * r;
+          const ez = Math.sin(a) * r;
+          if (this.terrainData.sampleWaterDepth(ex, ez) <= 0.05) {
+            midEndR = r;
+            break;
+          }
+        }
+        chosenR = midEndR;
       }
       const px = Math.cos(a) * chosenR;
       const pz = Math.sin(a) * chosenR;

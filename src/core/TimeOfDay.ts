@@ -30,8 +30,8 @@ const KEYFRAMES: readonly TimeKeyframe[] = [
     shadowTintColor: linearColor('#101730'),
     fogColor: linearColor('#121B36'),
     sunIntensity: 0.22,
-    fogDensity: 0.00085,
-    heightFogDensity: 0.014,
+    fogDensity: 0.00110,
+    heightFogDensity: 0.022,
     bioluminescence: 1.0
   },
   {
@@ -42,8 +42,8 @@ const KEYFRAMES: readonly TimeKeyframe[] = [
     shadowTintColor: linearColor('#1D244A'),
     fogColor: linearColor('#3A3D63'),
     sunIntensity: 0.38,
-    fogDensity: 0.00145,
-    heightFogDensity: 0.028,
+    fogDensity: 0.00155,
+    heightFogDensity: 0.036,
     bioluminescence: 0.75
   },
   {
@@ -54,8 +54,8 @@ const KEYFRAMES: readonly TimeKeyframe[] = [
     shadowTintColor: linearColor('#2E457E'),
     fogColor: linearColor('#DFC6B8'),
     sunIntensity: 1.84,
-    fogDensity: 0.00170,
-    heightFogDensity: 0.038,
+    fogDensity: 0.00175,
+    heightFogDensity: 0.044,
     bioluminescence: 0.22
   },
   {
@@ -66,8 +66,8 @@ const KEYFRAMES: readonly TimeKeyframe[] = [
     shadowTintColor: linearColor('#35548C'),
     fogColor: linearColor('#BBD1E8'),
     sunIntensity: 2.55,
-    fogDensity: 0.00095,
-    heightFogDensity: 0.016,
+    fogDensity: 0.00115,
+    heightFogDensity: 0.024,
     bioluminescence: 0.0
   },
   {
@@ -78,8 +78,8 @@ const KEYFRAMES: readonly TimeKeyframe[] = [
     shadowTintColor: linearColor('#335288'),
     fogColor: linearColor('#AECAE6'),
     sunIntensity: 2.90,
-    fogDensity: 0.00068,
-    heightFogDensity: 0.007,
+    fogDensity: 0.00095,
+    heightFogDensity: 0.015,
     bioluminescence: 0.0
   },
   {
@@ -90,8 +90,8 @@ const KEYFRAMES: readonly TimeKeyframe[] = [
     shadowTintColor: linearColor('#30417A'),
     fogColor: linearColor('#EBB882'),
     sunIntensity: 2.32,
-    fogDensity: 0.00092,
-    heightFogDensity: 0.014,
+    fogDensity: 0.00120,
+    heightFogDensity: 0.025,
     bioluminescence: 0.05
   },
   {
@@ -102,8 +102,8 @@ const KEYFRAMES: readonly TimeKeyframe[] = [
     shadowTintColor: linearColor('#322E6A'),
     fogColor: linearColor('#F08B52'),
     sunIntensity: 2.04,
-    fogDensity: 0.00108,
-    heightFogDensity: 0.016,
+    fogDensity: 0.00132,
+    heightFogDensity: 0.028,
     bioluminescence: 0.28
   },
   {
@@ -114,8 +114,8 @@ const KEYFRAMES: readonly TimeKeyframe[] = [
     shadowTintColor: linearColor('#27265A'),
     fogColor: linearColor('#DC6652'),
     sunIntensity: 1.52,
-    fogDensity: 0.00118,
-    heightFogDensity: 0.019,
+    fogDensity: 0.00142,
+    heightFogDensity: 0.031,
     bioluminescence: 0.60
   },
   {
@@ -126,8 +126,8 @@ const KEYFRAMES: readonly TimeKeyframe[] = [
     shadowTintColor: linearColor('#1B2045'),
     fogColor: linearColor('#433D66'),
     sunIntensity: 0.42,
-    fogDensity: 0.00105,
-    heightFogDensity: 0.018,
+    fogDensity: 0.00130,
+    heightFogDensity: 0.028,
     bioluminescence: 0.95
   },
   {
@@ -138,8 +138,8 @@ const KEYFRAMES: readonly TimeKeyframe[] = [
     shadowTintColor: linearColor('#101730'),
     fogColor: linearColor('#121B36'),
     sunIntensity: 0.22,
-    fogDensity: 0.00085,
-    heightFogDensity: 0.014,
+    fogDensity: 0.00110,
+    heightFogDensity: 0.022,
     bioluminescence: 1.0
   }
 ];

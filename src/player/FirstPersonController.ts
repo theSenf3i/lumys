@@ -52,7 +52,8 @@ const Y_GROUND_DAMPING = 16.0;
 const BOB_DECAY_DAMPING = 12.0;
 
 const SLOPE_LIMIT = 0.66;
-const RIM_BOUNDARY_RADIUS = 890.0;
+const SOFT_PERIMETER_START_RADIUS = 720.0;
+const SOFT_PERIMETER_MAX_RADIUS = 758.0;
 const WATER_MIN_SPEED_FACTOR = 0.58;
 const BASE_FOV_DEG = 65.0;
 const MIN_POLAR_ANGLE = 0.08;
@@ -522,16 +523,35 @@ export class FirstPersonController {
     dt: number,
     terrain: TerrainData
   ): { x: number; z: number } {
+    // 1. Soft horizon-mist perimeter damping (720..758m): calm deceleration along outward normal,
+    // full unconstrained tangential sliding parallel to the mist, zero jarring bounce or teleport.
+    const currR = Math.hypot(this.posX, this.posZ);
+    if (currR > SOFT_PERIMETER_START_RADIUS && currR > 1e-6) {
+      const rx = this.posX / currR;
+      const rz = this.posZ / currR;
+      const outwardDot = this.velX * rx + this.velZ * rz;
+      if (outwardDot > 0) {
+        const dampT = smoothstep(
+          SOFT_PERIMETER_START_RADIUS,
+          SOFT_PERIMETER_MAX_RADIUS,
+          currR
+        );
+        const dampedOutward = outwardDot * (1.0 - dampT);
+        const delta = outwardDot - dampedOutward;
+        this.velX -= delta * rx;
+        this.velZ -= delta * rz;
+      }
+    }
+
     let nx = this.posX + this.velX * dt;
     let nz = this.posZ + this.velZ * dt;
 
-    // 1. Mountain amphitheater rim boundary (~890m) with smooth tangential slide
     const distFromCenter = Math.hypot(nx, nz);
-    if (distFromCenter > RIM_BOUNDARY_RADIUS && distFromCenter > 1e-6) {
+    if (distFromCenter > SOFT_PERIMETER_MAX_RADIUS && distFromCenter > 1e-6) {
       const rx = nx / distFromCenter;
       const rz = nz / distFromCenter;
-      nx = rx * RIM_BOUNDARY_RADIUS;
-      nz = rz * RIM_BOUNDARY_RADIUS;
+      nx = rx * SOFT_PERIMETER_MAX_RADIUS;
+      nz = rz * SOFT_PERIMETER_MAX_RADIUS;
       const outwardDot = this.velX * rx + this.velZ * rz;
       if (outwardDot > 0) {
         this.velX -= outwardDot * rx;
@@ -625,11 +645,11 @@ export class FirstPersonController {
       }
     }
 
-    // Safety rim clamp after contour slide
+    // Safety soft-perimeter clamp after contour slide
     const finalR = Math.hypot(nx, nz);
-    if (finalR > RIM_BOUNDARY_RADIUS && finalR > 1e-6) {
-      nx = (nx / finalR) * RIM_BOUNDARY_RADIUS;
-      nz = (nz / finalR) * RIM_BOUNDARY_RADIUS;
+    if (finalR > SOFT_PERIMETER_MAX_RADIUS && finalR > 1e-6) {
+      nx = (nx / finalR) * SOFT_PERIMETER_MAX_RADIUS;
+      nz = (nz / finalR) * SOFT_PERIMETER_MAX_RADIUS;
     }
 
     return { x: nx, z: nz };
