@@ -9,6 +9,7 @@ import {
   type AudioColossalEmitterSnapshot,
   AudioResourceRegistry,
   clampFinite,
+  computeSpatialCues,
   expRampSafe,
   initParam,
   linearRampSafe,
@@ -27,10 +28,18 @@ interface ColossalEmitter {
   readonly id: string;
   readonly species: ColossalSpecies;
   readonly isTemporary: boolean;
+  readonly voiceInput: GainNode;
   readonly panner: PannerNode;
+  readonly earSplitter: ChannelSplitterNode;
+  readonly earGainL: GainNode;
+  readonly earGainR: GainNode;
+  readonly earMerger: ChannelMergerNode;
   readonly distanceLpf: BiquadFilterNode;
   readonly focusGain: GainNode;
   readonly stateGain: GainNode;
+  readonly drySendGain: GainNode;
+  readonly wetSendGain: GainNode;
+  readonly worldPos: THREE.Vector3;
   readonly registry: AudioResourceRegistry;
   state: ColossalState;
   lastDistance: number;
@@ -57,6 +66,7 @@ interface RetiringColossalEmitter {
 export class ColossalVoices {
   private readonly ctx: AudioContext;
   private readonly outputBus: AudioNode;
+  private readonly wetOutputBus: AudioNode;
   private readonly pinkNoiseBuffer: AudioBuffer;
   private readonly brownNoiseBuffer: AudioBuffer;
   private readonly parentRegistry: AudioResourceRegistry;
@@ -76,6 +86,9 @@ export class ColossalVoices {
   private readonly tmpHeadPos = new THREE.Vector3();
   private readonly tmpVel = new THREE.Vector3();
   private readonly tmpDir = new THREE.Vector3();
+  private readonly lastListenerPos = new THREE.Vector3(0, 1.7, 0);
+  private readonly lastListenerForward = new THREE.Vector3(0, 0, -1);
+  private readonly lastListenerUp = new THREE.Vector3(0, 1, 0);
 
   constructor(
     ctx: AudioContext,
@@ -83,10 +96,12 @@ export class ColossalVoices {
     rng: SeedRNG,
     pinkNoiseBuffer: AudioBuffer,
     brownNoiseBuffer: AudioBuffer,
-    parentRegistry: AudioResourceRegistry
+    parentRegistry: AudioResourceRegistry,
+    wetOutputBus: AudioNode = outputBus
   ) {
     this.ctx = ctx;
     this.outputBus = outputBus;
+    this.wetOutputBus = wetOutputBus;
     this.rng = rng;
     this.pinkNoiseBuffer = pinkNoiseBuffer;
     this.brownNoiseBuffer = brownNoiseBuffer;
@@ -135,7 +150,9 @@ export class ColossalVoices {
   public update(
     dt: number,
     playerPos: THREE.Vector3,
-    colossals: readonly ColossalBase[]
+    colossals: readonly ColossalBase[],
+    listenerForward?: THREE.Vector3,
+    listenerUp?: THREE.Vector3
   ): void {
     if (this.disposed) {
       return;
@@ -145,6 +162,27 @@ export class ColossalVoices {
     this.elapsedSimSec += safeDt;
     const now = this.ctx.currentTime;
     this.sweepRetiringEmitters(now);
+
+    this.lastListenerPos.set(
+      clampFinite(playerPos.x, -4096, 4096, 0),
+      clampFinite(playerPos.y, -256, 2048, 1.7),
+      clampFinite(playerPos.z, -4096, 4096, 0)
+    );
+    if (listenerForward) {
+      this.lastListenerForward.set(
+        clampFinite(listenerForward.x, -1, 1, 0),
+        clampFinite(listenerForward.y, -1, 1, 0),
+        clampFinite(listenerForward.z, -1, 1, -1)
+      );
+    }
+    if (listenerUp) {
+      this.lastListenerUp.set(
+        clampFinite(listenerUp.x, -1, 1, 0),
+        clampFinite(listenerUp.y, -1, 1, 1),
+        clampFinite(listenerUp.z, -1, 1, 0)
+      );
+    }
+
     const seenIds = new Set<string>();
 
     for (let i = 0; i < colossals.length; i++) {
@@ -172,19 +210,16 @@ export class ColossalVoices {
       const hx = clampFinite(this.tmpHeadPos.x, -4096, 4096, 0);
       const hy = clampFinite(this.tmpHeadPos.y, -256, 2048, 40);
       const hz = clampFinite(this.tmpHeadPos.z, -4096, 4096, 0);
+      emitter.worldPos.set(hx, hy, hz);
 
-      setTargetSafe(emitter.panner.positionX, hx, now, 0.05, hx);
-      setTargetSafe(emitter.panner.positionY, hy, now, 0.05, hy);
-      setTargetSafe(emitter.panner.positionZ, hz, now, 0.05, hz);
-
-      const dist = clampFinite(
-        Math.hypot(hx - playerPos.x, hy - playerPos.y, hz - playerPos.z),
-        1.0,
-        4096,
-        350
+      const dist = this.updateEmitterSpatialization(
+        emitter,
+        this.lastListenerPos,
+        this.lastListenerForward,
+        this.lastListenerUp,
+        now,
+        0.03
       );
-      const lpfCutoff = clampFinite(4200.0 * Math.exp(-dist / 520.0), 180.0, 4200.0, 1200.0);
-      setTargetSafe(emitter.distanceLpf.frequency, lpfCutoff, now, 0.12, 1200.0);
 
       const isTargetFocused = this.focused && this.focusTargetId === colossal.id;
       const targetFocus = isTargetFocused ? 1.45 : 1.0;
@@ -195,8 +230,6 @@ export class ColossalVoices {
       setTargetSafe(emitter.stateGain.gain, targetStateGain, now, 0.35, 1.0);
 
       emitter.state = currentState;
-      emitter.lastDistance = dist;
-      emitter.lastLpfHz = lpfCutoff;
       emitter.lastFocusGain = targetFocus;
       emitter.lastFocused = isTargetFocused;
 
@@ -231,7 +264,11 @@ export class ColossalVoices {
 
         if ((emitter.nextCallSec <= 0 || enteredGaze) && emitterCooldownClear && globalStaggerClear) {
           colossal.getVelocity(this.tmpVel);
-          this.tmpDir.set(hx - playerPos.x, hy - playerPos.y, hz - playerPos.z);
+          this.tmpDir.set(
+            hx - this.lastListenerPos.x,
+            hy - this.lastListenerPos.y,
+            hz - this.lastListenerPos.z
+          );
           const radialVel =
             dist > 1e-3
               ? clampFinite(this.tmpVel.dot(this.tmpDir) / dist, -30, 30, 0)
@@ -256,13 +293,80 @@ export class ColossalVoices {
       }
     }
 
-    // Retire emitters whose Colossals departed/disposed (keep active temporary QA emitters)
+    // Keep temporary QA emitters tracking head rotation and retire departed Colossals
     for (const [id, emitter] of this.emitters) {
-      if (!emitter.isTemporary && !seenIds.has(id)) {
+      if (emitter.isTemporary) {
+        this.updateEmitterSpatialization(
+          emitter,
+          this.lastListenerPos,
+          this.lastListenerForward,
+          this.lastListenerUp,
+          now,
+          0.03
+        );
+      } else if (!seenIds.has(id)) {
         this.retireEmitter(emitter, now);
         this.emitters.delete(id);
       }
     }
+  }
+
+  private updateEmitterSpatialization(
+    emitter: ColossalEmitter,
+    listenerPos: THREE.Vector3,
+    fwd: THREE.Vector3,
+    up: THREE.Vector3,
+    now: number,
+    tau: number
+  ): number {
+    const hx = emitter.worldPos.x;
+    const hy = emitter.worldPos.y;
+    const hz = emitter.worldPos.z;
+
+    setTargetSafe(emitter.panner.positionX, hx, now, tau, hx);
+    setTargetSafe(emitter.panner.positionY, hy, now, tau, hy);
+    setTargetSafe(emitter.panner.positionZ, hz, now, tau, hz);
+
+    const dx = hx - listenerPos.x;
+    const dy = hy - listenerPos.y;
+    const dz = hz - listenerPos.z;
+    const dist = clampFinite(Math.hypot(dx, dy, dz), 1.0, 4096, 350);
+
+    const cues = computeSpatialCues(
+      dx,
+      dy,
+      dz,
+      fwd.x,
+      fwd.y,
+      fwd.z,
+      up.x,
+      up.y,
+      up.z,
+      0.815
+    );
+
+    const baseDistCutoff = clampFinite(4200.0 * Math.exp(-dist / 520.0), 220.0, 4200.0, 1400.0);
+    const lpfCutoff = clampFinite(
+      baseDistCutoff * (1.0 - 0.52 * cues.rearFactor),
+      180.0,
+      4200.0,
+      1200.0
+    );
+    setTargetSafe(emitter.distanceLpf.frequency, lpfCutoff, now, 0.05, 1200.0);
+
+    const rearGainMult = 1.0 - 0.18 * cues.rearFactor;
+    setTargetSafe(emitter.earGainL.gain, cues.earGainL * rearGainMult, now, 0.025, 1.0);
+    setTargetSafe(emitter.earGainR.gain, cues.earGainR * rearGainMult, now, 0.025, 1.0);
+
+    const distNorm = clampFinite((dist - 55.0) / 460.0, 0.0, 1.0, 0.25);
+    const dryLevel = 1.0 - 0.36 * distNorm;
+    const wetLevel = 0.26 + 0.72 * distNorm;
+    setTargetSafe(emitter.drySendGain.gain, dryLevel, now, 0.08, 0.9);
+    setTargetSafe(emitter.wetSendGain.gain, wetLevel, now, 0.08, 0.4);
+
+    emitter.lastDistance = dist;
+    emitter.lastLpfHz = lpfCutoff;
+    return dist;
   }
 
   public triggerPhrase(
@@ -349,13 +453,17 @@ export class ColossalVoices {
     const now = this.ctx.currentTime;
     const emitterReg = new AudioResourceRegistry();
 
+    const voiceInput = emitterReg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(voiceInput);
+    initParam(voiceInput.gain, 1.0, now);
+
     const panner = emitterReg.trackPanner(this.ctx.createPanner());
     this.parentRegistry.trackPanner(panner);
     panner.panningModel = 'HRTF';
     panner.distanceModel = 'inverse';
-    panner.refDistance = 75.0;
-    panner.maxDistance = 2200.0;
-    panner.rolloffFactor = 0.9;
+    panner.refDistance = 55.0;
+    panner.maxDistance = 2000.0;
+    panner.rolloffFactor = 1.15;
     panner.coneInnerAngle = 360;
     panner.coneOuterAngle = 360;
 
@@ -379,9 +487,12 @@ export class ColossalVoices {
       initY = this.tmpHeadPos.y;
       initZ = this.tmpHeadPos.z;
     }
-    initParam(panner.positionX, clampFinite(initX, -4096, 4096, 0), now);
-    initParam(panner.positionY, clampFinite(initY, -256, 2048, 30), now);
-    initParam(panner.positionZ, clampFinite(initZ, -4096, 4096, -140), now);
+    const safeX = clampFinite(initX, -4096, 4096, 0);
+    const safeY = clampFinite(initY, -256, 2048, 30);
+    const safeZ = clampFinite(initZ, -4096, 4096, -140);
+    initParam(panner.positionX, safeX, now);
+    initParam(panner.positionY, safeY, now);
+    initParam(panner.positionZ, safeZ, now);
     emitterReg.trackParam(panner.positionX);
     emitterReg.trackParam(panner.positionY);
     emitterReg.trackParam(panner.positionZ);
@@ -398,6 +509,21 @@ export class ColossalVoices {
     emitterReg.trackParam(distanceLpf.frequency);
     this.parentRegistry.trackParam(distanceLpf.frequency);
 
+    const earSplitter = emitterReg.trackNode(this.ctx.createChannelSplitter(2));
+    this.parentRegistry.trackNode(earSplitter);
+    const earGainL = emitterReg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(earGainL);
+    initParam(earGainL.gain, 1.0, now);
+    emitterReg.trackParam(earGainL.gain);
+    this.parentRegistry.trackParam(earGainL.gain);
+    const earGainR = emitterReg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(earGainR);
+    initParam(earGainR.gain, 1.0, now);
+    emitterReg.trackParam(earGainR.gain);
+    this.parentRegistry.trackParam(earGainR.gain);
+    const earMerger = emitterReg.trackNode(this.ctx.createChannelMerger(2));
+    this.parentRegistry.trackNode(earMerger);
+
     const focusGain = emitterReg.trackNode(this.ctx.createGain());
     this.parentRegistry.trackNode(focusGain);
     initParam(focusGain.gain, 1.0, now);
@@ -413,19 +539,50 @@ export class ColossalVoices {
       setTargetSafe(stateGain.gain, 1.0, now, 0.35, 1.0);
     }
 
-    panner.connect(distanceLpf);
-    distanceLpf.connect(focusGain);
+    const drySendGain = emitterReg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(drySendGain);
+    initParam(drySendGain.gain, 0.9, now);
+    emitterReg.trackParam(drySendGain.gain);
+    this.parentRegistry.trackParam(drySendGain.gain);
+
+    const wetSendGain = emitterReg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(wetSendGain);
+    initParam(wetSendGain.gain, 0.4, now);
+    emitterReg.trackParam(wetSendGain.gain);
+    this.parentRegistry.trackParam(wetSendGain.gain);
+
+    // Distance air/shadow filter BEFORE HRTF panner so pinna cues remain crisp;
+    // L/R psychoacoustic ear sculpting AFTER HRTF panner; dry vs 75ms pre-delayed wet split at end.
+    voiceInput.connect(distanceLpf);
+    distanceLpf.connect(panner);
+    panner.connect(earSplitter);
+    earSplitter.connect(earGainL, 0);
+    earSplitter.connect(earGainR, 1);
+    earGainL.connect(earMerger, 0, 0);
+    earGainR.connect(earMerger, 0, 1);
+    earMerger.connect(focusGain);
     focusGain.connect(stateGain);
-    stateGain.connect(this.outputBus);
+    stateGain.connect(drySendGain);
+    stateGain.connect(wetSendGain);
+    drySendGain.connect(this.outputBus);
+    wetSendGain.connect(this.wetOutputBus);
 
     const emitter: ColossalEmitter = {
       id,
       species,
       isTemporary,
+      voiceInput,
       panner,
+      earSplitter,
+      earGainL,
+      earGainR,
+      earMerger,
       distanceLpf,
       focusGain,
       stateGain,
+      drySendGain,
+      wetSendGain,
+      worldPos: new THREE.Vector3(safeX, safeY, safeZ),
       registry: emitterReg,
       state: colossal ? colossal.getState() : 'roaming',
       lastDistance: 140,
@@ -437,6 +594,17 @@ export class ColossalVoices {
       cooldownUntilSimSec: this.elapsedSimSec + INITIAL_CALL_DELAY_MIN_SEC,
       activeVoices: 0
     };
+
+    if (initialPos) {
+      this.updateEmitterSpatialization(
+        emitter,
+        this.lastListenerPos,
+        this.lastListenerForward,
+        this.lastListenerUp,
+        now,
+        0.025
+      );
+    }
 
     if (species === 'deep_leviathan') {
       const surgeBrown = emitterReg.trackSource(this.ctx.createBufferSource());
@@ -468,7 +636,7 @@ export class ColossalVoices {
       surgePink.connect(surgeBpf);
       surgeLpf.connect(surgeGain);
       surgeBpf.connect(surgeGain);
-      surgeGain.connect(panner);
+      surgeGain.connect(voiceInput);
 
       surgeBrown.start(now, this.rng.range(0, 2.0));
       surgePink.start(now, this.rng.range(0, 2.0));
@@ -613,7 +781,7 @@ export class ColossalVoices {
     rumbleNoise.connect(rumbleLpf);
     rumbleLpf.connect(rumbleGain);
     rumbleGain.connect(env);
-    env.connect(emitter.panner);
+    env.connect(emitter.voiceInput);
 
     emitter.activeVoices++;
     let cleaned = false;
@@ -724,7 +892,7 @@ export class ColossalVoices {
     windBpf.connect(windLpf);
     windLpf.connect(windGain);
     windGain.connect(env);
-    env.connect(emitter.panner);
+    env.connect(emitter.voiceInput);
 
     const createdNodes: AudioNode[] = [
       choirLpf,
@@ -959,7 +1127,7 @@ export class ColossalVoices {
     breathBpf.connect(breathLpf);
     breathLpf.connect(breathGain);
     breathGain.connect(env);
-    env.connect(emitter.panner);
+    env.connect(emitter.voiceInput);
 
     emitter.activeVoices++;
     let cleaned = false;
@@ -1117,15 +1285,15 @@ export class ColossalVoices {
     carrierB.connect(carrierBGain);
     carrierBGain.connect(songLpf);
     songLpf.connect(env);
-    env.connect(emitter.panner);
+    env.connect(emitter.voiceInput);
 
     subBloom.connect(subEnv);
-    subEnv.connect(emitter.panner);
+    subEnv.connect(emitter.voiceInput);
 
     haloOsc1.connect(haloLpf);
     haloOsc2.connect(haloLpf);
     haloLpf.connect(haloEnv);
-    haloEnv.connect(emitter.panner);
+    haloEnv.connect(emitter.voiceInput);
 
     emitter.activeVoices++;
     let cleaned = false;

@@ -185,8 +185,11 @@ export class AudioEngine {
   private ambienceValleySendGain: GainNode | null = null;
 
   private colossalInputGain: GainNode | null = null;
+  private colossalWetInputGain: GainNode | null = null;
   private colossalBusGain: GainNode | null = null;
+  private colossalWetBusGain: GainNode | null = null;
   private colossalDryGain: GainNode | null = null;
+  private colossalPreDelay: DelayNode | null = null;
   private colossalValleySendGain: GainNode | null = null;
   private colossalShimmerSendGain: GainNode | null = null;
 
@@ -222,6 +225,7 @@ export class AudioEngine {
 
   private readonly lastListenerPos = new THREE.Vector3(0, 1.7, 0);
   private readonly lastListenerForward = new THREE.Vector3(0, 0, -1);
+  private readonly lastListenerUp = new THREE.Vector3(0, 1, 0);
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpForward = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3();
@@ -290,6 +294,9 @@ export class AudioEngine {
     }
     if (this.colossalBusGain) {
       this.rampBusGain(this.colossalBusGain.gain, co, now);
+    }
+    if (this.colossalWetBusGain) {
+      this.rampBusGain(this.colossalWetBusGain.gain, co, now);
     }
   }
 
@@ -372,7 +379,7 @@ export class AudioEngine {
       this.applyListenerValues(
         this.lastListenerPos,
         this.lastListenerForward,
-        this.tmpUp.set(0, 1, 0)
+        this.lastListenerUp
       );
 
       return running;
@@ -555,7 +562,7 @@ export class AudioEngine {
     initParam(this.ambienceDryGain.gain, 1.0, now);
 
     this.ambienceValleySendGain = this.registry.trackNode(ctx.createGain());
-    initParam(this.ambienceValleySendGain.gain, 0.28, now);
+    initParam(this.ambienceValleySendGain.gain, 0.22, now);
 
     this.ambienceInputGain.connect(this.ambienceBusGain);
     this.ambienceBusGain.connect(this.ambienceDryGain);
@@ -563,9 +570,12 @@ export class AudioEngine {
     this.ambienceDryGain.connect(this.preMasterSumGain);
     this.ambienceValleySendGain.connect(this.valleyConvolver);
 
-    // 3. ColossalBus
+    // 3. ColossalBus (separated directional Dry vs 75ms Haas pre-delayed Valley Wet)
     this.colossalInputGain = this.registry.trackNode(ctx.createGain());
     initParam(this.colossalInputGain.gain, 1.0, now);
+
+    this.colossalWetInputGain = this.registry.trackNode(ctx.createGain());
+    initParam(this.colossalWetInputGain.gain, 1.0, now);
 
     this.colossalBusGain = this.registry.trackNode(ctx.createGain());
     initParam(
@@ -575,20 +585,34 @@ export class AudioEngine {
     );
     this.registry.trackParam(this.colossalBusGain.gain);
 
+    this.colossalWetBusGain = this.registry.trackNode(ctx.createGain());
+    initParam(
+      this.colossalWetBusGain.gain,
+      this.volumes.colossals * this.volumes.colossals,
+      now
+    );
+    this.registry.trackParam(this.colossalWetBusGain.gain);
+
     this.colossalDryGain = this.registry.trackNode(ctx.createGain());
     initParam(this.colossalDryGain.gain, 1.0, now);
 
+    this.colossalPreDelay = this.registry.trackNode(ctx.createDelay(0.25));
+    initParam(this.colossalPreDelay.delayTime, 0.075, now);
+
     this.colossalValleySendGain = this.registry.trackNode(ctx.createGain());
-    initParam(this.colossalValleySendGain.gain, 0.7, now);
+    initParam(this.colossalValleySendGain.gain, 0.58, now);
 
     this.colossalShimmerSendGain = this.registry.trackNode(ctx.createGain());
-    initParam(this.colossalShimmerSendGain.gain, 0.25, now);
+    initParam(this.colossalShimmerSendGain.gain, 0.20, now);
 
     this.colossalInputGain.connect(this.colossalBusGain);
     this.colossalBusGain.connect(this.colossalDryGain);
-    this.colossalBusGain.connect(this.colossalValleySendGain);
-    this.colossalBusGain.connect(this.colossalShimmerSendGain);
     this.colossalDryGain.connect(this.preMasterSumGain);
+
+    this.colossalWetInputGain.connect(this.colossalWetBusGain);
+    this.colossalWetBusGain.connect(this.colossalPreDelay);
+    this.colossalPreDelay.connect(this.colossalValleySendGain);
+    this.colossalPreDelay.connect(this.colossalShimmerSendGain);
     this.colossalValleySendGain.connect(this.valleyConvolver);
     this.colossalShimmerSendGain.connect(this.shimmerInputGain);
   }
@@ -858,14 +882,15 @@ export class AudioEngine {
       );
     }
 
-    if (!this.colossalVoices && this.colossalInputGain) {
+    if (!this.colossalVoices && this.colossalInputGain && this.colossalWetInputGain) {
       this.colossalVoices = new ColossalVoices(
         ctx,
         this.colossalInputGain,
         this.rng.fork('colossals'),
         this.pinkNoiseBuffer,
         this.brownNoiseBuffer,
-        this.registry
+        this.registry,
+        this.colossalWetInputGain
       );
       this.colossalVoices.setFocusTarget(this.focusTargetId, this.focused);
     }
@@ -896,6 +921,7 @@ export class AudioEngine {
 
     this.lastListenerPos.copy(this.tmpPos);
     this.lastListenerForward.copy(this.tmpForward);
+    this.lastListenerUp.copy(this.tmpUp);
 
     this.applyListenerValues(this.tmpPos, this.tmpForward, this.tmpUp);
   }
@@ -917,17 +943,17 @@ export class AudioEngine {
       listener.forwardX !== undefined &&
       listener.upX !== undefined
     ) {
-      setTargetSafe(listener.positionX, pos.x, now, 0.04, pos.x);
-      setTargetSafe(listener.positionY, pos.y, now, 0.04, pos.y);
-      setTargetSafe(listener.positionZ, pos.z, now, 0.04, pos.z);
+      setTargetSafe(listener.positionX, pos.x, now, 0.025, pos.x);
+      setTargetSafe(listener.positionY, pos.y, now, 0.025, pos.y);
+      setTargetSafe(listener.positionZ, pos.z, now, 0.025, pos.z);
 
-      setTargetSafe(listener.forwardX, fwd.x, now, 0.04, 0);
-      setTargetSafe(listener.forwardY, fwd.y, now, 0.04, 0);
-      setTargetSafe(listener.forwardZ, fwd.z, now, 0.04, -1);
+      setTargetSafe(listener.forwardX, fwd.x, now, 0.025, 0);
+      setTargetSafe(listener.forwardY, fwd.y, now, 0.025, 0);
+      setTargetSafe(listener.forwardZ, fwd.z, now, 0.025, -1);
 
-      setTargetSafe(listener.upX, up.x, now, 0.04, 0);
-      setTargetSafe(listener.upY, up.y, now, 0.04, 1);
-      setTargetSafe(listener.upZ, up.z, now, 0.04, 0);
+      setTargetSafe(listener.upX, up.x, now, 0.025, 0);
+      setTargetSafe(listener.upY, up.y, now, 0.025, 1);
+      setTargetSafe(listener.upZ, up.z, now, 0.025, 0);
     } else {
       const legacy = listener as unknown as {
         setPosition?: (x: number, y: number, z: number) => void;
@@ -969,7 +995,9 @@ export class AudioEngine {
       this.lastListenerPos,
       windStrength,
       sunElevY,
-      params.terrainData
+      params.terrainData,
+      this.lastListenerForward,
+      this.lastListenerUp
     );
     this.footsteps?.sweepRetiring();
     const colossals = params.colossalDirector?.getActiveColossals() ?? [];
@@ -986,7 +1014,13 @@ export class AudioEngine {
     ) {
       this.setFocusTarget(null, false);
     }
-    this.colossalVoices?.update(dt, this.lastListenerPos, colossals);
+    this.colossalVoices?.update(
+      dt,
+      this.lastListenerPos,
+      colossals,
+      this.lastListenerForward,
+      this.lastListenerUp
+    );
   }
 
   public triggerFootstep(
@@ -1150,8 +1184,11 @@ export class AudioEngine {
     this.ambienceValleySendGain = null;
 
     this.colossalInputGain = null;
+    this.colossalWetInputGain = null;
     this.colossalBusGain = null;
+    this.colossalWetBusGain = null;
     this.colossalDryGain = null;
+    this.colossalPreDelay = null;
     this.colossalValleySendGain = null;
     this.colossalShimmerSendGain = null;
 

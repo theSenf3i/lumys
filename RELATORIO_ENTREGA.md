@@ -78,6 +78,7 @@ Para inspecao direta dos 4 Colossais juntos: adicione `?debugColossals=1` na URL
   - `Thaumas` (`deep_leviathan` — Espanto): canto oceanico de baleia em ~16,8–20,6s com sub-ressonancia e harmonicos brilhantes.
   - `Nephele` (`sky_ray` — Leveza): flauta de altitude, coro aberto em Fa Lidio e sinos de vento em ~17,4–21,6s.
 - **Agendamento raro e respeitoso:** silencio inicial de 20–38s ao surgir, intervalos autonomos de 52–96s por Colossal, trava de 32s apos o fim da frase contra spam de olhar (`gazing`) e revezamento minimo de 16s entre Colossais coexistentes.
+- **Espacializacao 3D imersiva (Colossais e Natureza):** modelo hibrido `HRTF` + escultura psicoacustica L/R (`~15.8–19.1 dB` a 90 graus), sombra de atenuacao atras da cabeca, filtro de distancia antes do panner e barramento separado de eco do vale com pre-delay de `75ms` dinamico por distancia para os 4 Colossais, alem de rio/lago, passaros, corujas e ras em 3D.
 - **Backup do audio anterior:** os 6 arquivos originais de `src/audio/` foram salvos sem alteracoes em `backups/audio/v1_pre_overhaul/`. Para restaurar a versao anterior no PowerShell a partir da raiz do projeto:
 ```powershell
 Copy-Item -Force "backups\audio\v1_pre_overhaul\*.ts" "src\audio\"

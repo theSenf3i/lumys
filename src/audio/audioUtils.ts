@@ -104,6 +104,90 @@ export function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3.0 - 2.0 * t);
 }
 
+export interface SpatialCues {
+  panLat: number;
+  frontDot: number;
+  rearFactor: number;
+  earGainL: number;
+  earGainR: number;
+}
+
+export function computeSpatialCues(
+  dx: number,
+  dy: number,
+  dz: number,
+  fwdX: number,
+  fwdY: number,
+  fwdZ: number,
+  upX: number,
+  upY: number,
+  upZ: number,
+  maxFarAttenuation = 0.815
+): SpatialCues {
+  const dist = Math.hypot(dx, dy, dz);
+  if (!Number.isFinite(dist) || dist < 1e-4) {
+    return {
+      panLat: 0.0,
+      frontDot: 1.0,
+      rearFactor: 0.0,
+      earGainL: 1.0,
+      earGainR: 1.0
+    };
+  }
+
+  const invD = 1.0 / dist;
+  const ux = dx * invD;
+  const uy = dy * invD;
+  const uz = dz * invD;
+
+  const fLen = Math.hypot(fwdX, fwdY, fwdZ);
+  const fx = fLen > 1e-5 ? fwdX / fLen : 0.0;
+  const fy = fLen > 1e-5 ? fwdY / fLen : 0.0;
+  const fz = fLen > 1e-5 ? fwdZ / fLen : -1.0;
+
+  const uLen = Math.hypot(upX, upY, upZ);
+  const vx = uLen > 1e-5 ? upX / uLen : 0.0;
+  const vy = uLen > 1e-5 ? upY / uLen : 1.0;
+  const vz = uLen > 1e-5 ? upZ / uLen : 0.0;
+
+  // Listener right = normalize(forward x up) in right-handed coordinates
+  let rx = fy * vz - fz * vy;
+  let ry = fz * vx - fx * vz;
+  let rz = fx * vy - fy * vx;
+  const rLen = Math.hypot(rx, ry, rz);
+  if (rLen > 1e-5) {
+    rx /= rLen;
+    ry /= rLen;
+    rz /= rLen;
+  } else {
+    rx = 1.0;
+    ry = 0.0;
+    rz = 0.0;
+  }
+
+  const panLat = clampFinite(ux * rx + uy * ry + uz * rz, -1.0, 1.0, 0.0);
+  const frontDot = clampFinite(ux * fx + uy * fy + uz * fz, -1.0, 1.0, 1.0);
+  const rearFactor = smoothstep(0.0, 0.85, -frontDot);
+
+  const latAbs = Math.abs(panLat);
+  const bias = Math.pow(latAbs, 0.92);
+  const farRatio = Math.max(
+    0.08,
+    1.0 - bias * clampFinite(maxFarAttenuation, 0.0, 0.92, 0.815)
+  );
+  const norm = Math.sqrt(2.0 / (1.0 + farRatio * farRatio));
+  const nearGain = norm;
+  const farGain = norm * farRatio;
+
+  return {
+    panLat,
+    frontDot,
+    rearFactor,
+    earGainL: panLat >= 0.0 ? farGain : nearGain,
+    earGainR: panLat >= 0.0 ? nearGain : farGain
+  };
+}
+
 export function midiToHz(midi: number): number {
   const safeMidi = clampFinite(midi, 12, 120, 60);
   return 440.0 * Math.pow(2.0, (safeMidi - 69.0) / 12.0);

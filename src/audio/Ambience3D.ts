@@ -5,6 +5,7 @@ import { WATER_LEVEL } from '../core/WorldConstants';
 import {
   AudioResourceRegistry,
   clampFinite,
+  computeSpatialCues,
   expRampSafe,
   initParam,
   linearRampSafe,
@@ -43,6 +44,10 @@ export class Ambience3D {
   private readonly waterDistLpf: BiquadFilterNode;
   private readonly waterMasterGain: GainNode;
   private readonly waterPanner: PannerNode;
+  private readonly waterSplitter: ChannelSplitterNode;
+  private readonly waterEarGainL: GainNode;
+  private readonly waterEarGainR: GainNode;
+  private readonly waterMerger: ChannelMergerNode;
   private readonly waterLfoFlow: OscillatorNode;
   private readonly waterLfoFlowDepth: GainNode;
   private readonly waterLfoDeep: OscillatorNode;
@@ -67,6 +72,8 @@ export class Ambience3D {
 
   private nearestWaterDistance: number | null = null;
   private readonly smoothedWaterPos = new THREE.Vector3(0, WATER_LEVEL + 0.35, 0);
+  private readonly listenerForward = new THREE.Vector3(0, 0, -1);
+  private readonly listenerUp = new THREE.Vector3(0, 1, 0);
   private hasWaterPos = false;
   private readonly lastWaterCoords = { x: 0, z: 0 };
 
@@ -161,6 +168,15 @@ export class Ambience3D {
     this.waterLfoDeep.connect(this.waterLfoDeepDepth);
     this.waterLfoDeepDepth.connect(this.waterDeepGain.gain);
 
+    this.waterSplitter = this.trackPersistent(ctx.createChannelSplitter(2));
+    this.waterEarGainL = this.trackPersistent(ctx.createGain());
+    initParam(this.waterEarGainL.gain, 1.0, now);
+    this.trackPersistentParam(this.waterEarGainL.gain);
+    this.waterEarGainR = this.trackPersistent(ctx.createGain());
+    initParam(this.waterEarGainR.gain, 1.0, now);
+    this.trackPersistentParam(this.waterEarGainR.gain);
+    this.waterMerger = this.trackPersistent(ctx.createChannelMerger(2));
+
     this.waterNoiseSource.connect(this.waterDeepFilter);
     this.waterNoiseSource.connect(this.waterBabbleFilter);
     this.waterDeepFilter.connect(this.waterDeepGain);
@@ -169,7 +185,12 @@ export class Ambience3D {
     this.waterBabbleGain.connect(this.waterDistLpf);
     this.waterDistLpf.connect(this.waterMasterGain);
     this.waterMasterGain.connect(this.waterPanner);
-    this.waterPanner.connect(this.subMasterGain);
+    this.waterPanner.connect(this.waterSplitter);
+    this.waterSplitter.connect(this.waterEarGainL, 0);
+    this.waterSplitter.connect(this.waterEarGainR, 1);
+    this.waterEarGainL.connect(this.waterMerger, 0, 0);
+    this.waterEarGainR.connect(this.waterMerger, 0, 1);
+    this.waterMerger.connect(this.subMasterGain);
 
     this.waterNoiseSource.start(now, this.rng.range(0, 2.0));
     this.waterLfoFlow.start(now);
@@ -360,7 +381,9 @@ export class Ambience3D {
     playerPos: THREE.Vector3,
     windStrength: number,
     sunElevationY: number,
-    terrainData: TerrainData | null
+    terrainData: TerrainData | null,
+    listenerForward?: THREE.Vector3,
+    listenerUp?: THREE.Vector3
   ): void {
     if (this.disposed) {
       return;
@@ -372,6 +395,21 @@ export class Ambience3D {
     const px = clampFinite(playerPos.x, -4096, 4096, 0);
     const py = clampFinite(playerPos.y, -256, 2048, 2);
     const pz = clampFinite(playerPos.z, -4096, 4096, 0);
+
+    if (listenerForward) {
+      this.listenerForward.set(
+        clampFinite(listenerForward.x, -1, 1, 0),
+        clampFinite(listenerForward.y, -1, 1, 0),
+        clampFinite(listenerForward.z, -1, 1, -1)
+      );
+    }
+    if (listenerUp) {
+      this.listenerUp.set(
+        clampFinite(listenerUp.x, -1, 1, 0),
+        clampFinite(listenerUp.y, -1, 1, 1),
+        clampFinite(listenerUp.z, -1, 1, 0)
+      );
+    }
 
     // 1. Update Nearest-Water HRTF Emitter
     if (terrainData && !terrainData.isDisposed()) {
@@ -399,16 +437,38 @@ export class Ambience3D {
       setTargetSafe(this.waterPanner.positionY, this.smoothedWaterPos.y, now, 0.04, 0.35);
       setTargetSafe(this.waterPanner.positionZ, this.smoothedWaterPos.z, now, 0.04, 0);
 
+      const waterCues = computeSpatialCues(
+        this.smoothedWaterPos.x - px,
+        this.smoothedWaterPos.y - py,
+        this.smoothedWaterPos.z - pz,
+        this.listenerForward.x,
+        this.listenerForward.y,
+        this.listenerForward.z,
+        this.listenerUp.x,
+        this.listenerUp.y,
+        this.listenerUp.z,
+        0.78
+      );
+      const waterRearMult = 1.0 - 0.14 * waterCues.rearFactor;
+      setTargetSafe(this.waterEarGainL.gain, waterCues.earGainL * waterRearMult, now, 0.03, 1.0);
+      setTargetSafe(this.waterEarGainR.gain, waterCues.earGainR * waterRearMult, now, 0.03, 1.0);
+
       const flow = terrainData.sampleRiverFlow(targetX, targetZ);
       const flowSpeed = clampFinite(Math.hypot(flow.x, flow.z), 0.0, 1.6, 0.35);
 
-      const lpfCutoff = clampFinite(
+      const baseLpf = clampFinite(
         2450.0 * Math.exp(-dist / 85.0) + 240.0,
         240,
         2650,
         960
       );
-      setTargetSafe(this.waterDistLpf.frequency, lpfCutoff, now, 0.16, 960);
+      const lpfCutoff = clampFinite(
+        baseLpf * (1.0 - 0.38 * waterCues.rearFactor),
+        220,
+        2650,
+        960
+      );
+      setTargetSafe(this.waterDistLpf.frequency, lpfCutoff, now, 0.08, 960);
 
       const proximity = 1.0 / (1.0 + Math.pow(dist / 34.0, 1.38));
       const targetWaterGain = clampFinite(
@@ -474,11 +534,59 @@ export class Ambience3D {
         this.frogCountdownSec -= safeDt;
         if (this.frogCountdownSec <= 0) {
           const proximity = clampFinite(1.0 - this.nearestWaterDistance / 115.0, 0.1, 1.0, 0.4);
-          this.triggerFrogChorus(nightFactor * proximity);
+          this.triggerFrogChorus(nightFactor * proximity, px, py, pz);
           this.frogCountdownSec = this.rng.range(3.6, 8.8);
         }
       }
     }
+  }
+
+  private attachTransientSpatializer(
+    batch: TransientBatch,
+    panner: PannerNode,
+    dx: number,
+    dy: number,
+    dz: number,
+    now: number
+  ): () => void {
+    const cues = computeSpatialCues(
+      dx,
+      dy,
+      dz,
+      this.listenerForward.x,
+      this.listenerForward.y,
+      this.listenerForward.z,
+      this.listenerUp.x,
+      this.listenerUp.y,
+      this.listenerUp.z,
+      0.78
+    );
+    const rearMult = 1.0 - 0.14 * cues.rearFactor;
+
+    const splitter = this.trackTransient(batch, this.ctx.createChannelSplitter(2));
+    const gainL = this.trackTransient(batch, this.ctx.createGain());
+    initParam(gainL.gain, cues.earGainL * rearMult, now);
+    const gainR = this.trackTransient(batch, this.ctx.createGain());
+    initParam(gainR.gain, cues.earGainR * rearMult, now);
+    const merger = this.trackTransient(batch, this.ctx.createChannelMerger(2));
+
+    panner.connect(splitter);
+    splitter.connect(gainL, 0);
+    splitter.connect(gainR, 1);
+    gainL.connect(merger, 0, 0);
+    gainR.connect(merger, 0, 1);
+    merger.connect(batch.gainNode);
+
+    return (): void => {
+      safeDisconnect(splitter);
+      safeDisconnect(gainL);
+      safeDisconnect(gainR);
+      safeDisconnect(merger);
+      this.untrackTransient(batch, splitter);
+      this.untrackTransient(batch, gainL);
+      this.untrackTransient(batch, gainR);
+      this.untrackTransient(batch, merger);
+    };
   }
 
   private triggerBirdsong(px: number, py: number, pz: number, dayFactor: number): void {
@@ -499,7 +607,14 @@ export class Ambience3D {
     initParam(panner.positionX, bx, now);
     initParam(panner.positionY, by, now);
     initParam(panner.positionZ, bz, now);
-    panner.connect(batch.gainNode);
+    const cleanupSpatial = this.attachTransientSpatializer(
+      batch,
+      panner,
+      bx - px,
+      by - py,
+      bz - pz,
+      now
+    );
 
     const chirpCount = this.rng.int(1, 4);
     let cursor = now + 0.02;
@@ -555,6 +670,7 @@ export class Ambience3D {
         this.untrackTransient(batch, modGain);
         this.untrackTransient(batch, env);
         if (isLast) {
+          cleanupSpatial();
           safeDisconnect(panner);
           this.untrackTransientPanner(batch, panner);
         }
@@ -593,7 +709,14 @@ export class Ambience3D {
     lpf.type = 'lowpass';
     initParam(lpf.frequency, 640, now);
     lpf.connect(panner);
-    panner.connect(batch.gainNode);
+    const cleanupSpatial = this.attachTransientSpatializer(
+      batch,
+      panner,
+      ox - px,
+      oy - py,
+      oz - pz,
+      now
+    );
 
     const baseHz = this.rng.range(360, 465);
     const amp = clampFinite(nightFactor * 0.068, 0.008, 0.10, 0.042);
@@ -644,6 +767,7 @@ export class Ambience3D {
         this.untrackTransient(batch, osc2Gain);
         this.untrackTransient(batch, env);
         if (isLast) {
+          cleanupSpatial();
           safeDisconnect(lpf);
           safeDisconnect(panner);
           this.untrackTransient(batch, lpf);
@@ -659,7 +783,7 @@ export class Ambience3D {
     }
   }
 
-  private triggerFrogChorus(weight: number): void {
+  private triggerFrogChorus(weight: number, px: number, py: number, pz: number): void {
     const now = this.ctx.currentTime;
     const batch = this.currentBatch;
     const fx = clampFinite(this.lastWaterCoords.x + this.rng.range(-12, 12), -2048, 2048, 0);
@@ -681,7 +805,14 @@ export class Ambience3D {
     initParam(formant.frequency, this.rng.range(390, 500), now);
     initParam(formant.Q, 3.2, now);
     formant.connect(panner);
-    panner.connect(batch.gainNode);
+    const cleanupSpatial = this.attachTransientSpatializer(
+      batch,
+      panner,
+      fx - px,
+      fy - py,
+      fz - pz,
+      now
+    );
 
     const pulses = this.rng.int(2, 3);
     const amp = clampFinite(weight * 0.055, 0.004, 0.08, 0.03);
@@ -716,6 +847,7 @@ export class Ambience3D {
         this.untrackTransientSource(batch, osc);
         this.untrackTransient(batch, env);
         if (isLast) {
+          cleanupSpatial();
           safeDisconnect(formant);
           safeDisconnect(panner);
           this.untrackTransient(batch, formant);
