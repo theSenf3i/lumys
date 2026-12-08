@@ -28,7 +28,7 @@ import { Footsteps } from './Footsteps';
 
 const SHIMMER_WORKLET_PROCESSOR_NAME = 'lumyns-shimmer-pitch-shifter';
 const SHIMMER_FEEDBACK_MAX = 0.42;
-const SHIMMER_FEEDBACK_DEFAULT = 0.38;
+const SHIMMER_FEEDBACK_DEFAULT = 0.34;
 const FOCUS_MUSIC_DUCK_GAIN = Math.pow(10.0, -2.5 / 20.0); // -2.5 dB (~0.749894)
 
 const SHIMMER_WORKLET_CODE = `
@@ -121,8 +121,8 @@ class LumynsShimmerPitchShifter extends AudioWorkletProcessor {
         this.readTap(this.bufR, this.writeIdx, pF0R) * (wFR0 * wFR0) +
         this.readTap(this.bufR, this.writeIdx, pF1R) * (wFR1 * wFR1);
 
-      let yL = octL * 0.68 + fifthL * 0.32;
-      let yR = octR * 0.68 + fifthR * 0.32;
+      let yL = octL * 0.56 + fifthL * 0.44;
+      let yR = octR * 0.56 + fifthR * 0.44;
       if (Math.abs(yL) < 1e-12) yL = 0.0;
       if (Math.abs(yR) < 1e-12) yR = 0.0;
 
@@ -191,6 +191,7 @@ export class AudioEngine {
   private colossalShimmerSendGain: GainNode | null = null;
 
   private valleyConvolver: ConvolverNode | null = null;
+  private valleyWarmLpf: BiquadFilterNode | null = null;
   private valleyReturnGain: GainNode | null = null;
 
   private shimmerInputGain: GainNode | null = null;
@@ -198,6 +199,7 @@ export class AudioEngine {
   private shimmerLpf: BiquadFilterNode | null = null;
   private shimmerShaper: WaveShaperNode | null = null;
   private shimmerPreDelay: DelayNode | null = null;
+  private shimmerDampLpf: BiquadFilterNode | null = null;
   private shimmerFeedbackGain: GainNode | null = null;
   private shimmerToValleyGain: GainNode | null = null;
 
@@ -205,6 +207,7 @@ export class AudioEngine {
   private masterHpf: BiquadFilterNode | null = null;
   private glueCompressor: DynamicsCompressorNode | null = null;
   private brickwallLimiter: DynamicsCompressorNode | null = null;
+  private masterCeilingShaper: WaveShaperNode | null = null;
   private masterGain: GainNode | null = null;
 
   // Shared Noise Buffers
@@ -396,7 +399,7 @@ export class AudioEngine {
 
     // Master Chain
     this.preMasterSumGain = this.registry.trackNode(ctx.createGain());
-    initParam(this.preMasterSumGain.gain, 0.75, now);
+    initParam(this.preMasterSumGain.gain, 0.70, now);
     this.registry.trackParam(this.preMasterSumGain.gain);
 
     this.masterHpf = this.registry.trackNode(ctx.createBiquadFilter());
@@ -406,18 +409,22 @@ export class AudioEngine {
     this.registry.trackParam(this.masterHpf.frequency);
 
     this.glueCompressor = this.registry.trackNode(ctx.createDynamicsCompressor());
-    initParam(this.glueCompressor.threshold, -14.0, now);
-    initParam(this.glueCompressor.knee, 18.0, now);
-    initParam(this.glueCompressor.ratio, 2.2, now);
-    initParam(this.glueCompressor.attack, 0.025, now);
-    initParam(this.glueCompressor.release, 0.25, now);
+    initParam(this.glueCompressor.threshold, -16.0, now);
+    initParam(this.glueCompressor.knee, 22.0, now);
+    initParam(this.glueCompressor.ratio, 2.0, now);
+    initParam(this.glueCompressor.attack, 0.03, now);
+    initParam(this.glueCompressor.release, 0.30, now);
 
     this.brickwallLimiter = this.registry.trackNode(ctx.createDynamicsCompressor());
-    initParam(this.brickwallLimiter.threshold, -1.5, now);
-    initParam(this.brickwallLimiter.knee, 0.0, now);
+    initParam(this.brickwallLimiter.threshold, -2.0, now);
+    initParam(this.brickwallLimiter.knee, 1.0, now);
     initParam(this.brickwallLimiter.ratio, 20.0, now);
     initParam(this.brickwallLimiter.attack, 0.001, now);
-    initParam(this.brickwallLimiter.release, 0.06, now);
+    initParam(this.brickwallLimiter.release, 0.085, now);
+
+    this.masterCeilingShaper = this.registry.trackNode(ctx.createWaveShaper());
+    this.masterCeilingShaper.curve = this.createTransparentCeilingCurve(2049, 0.885, 0.80);
+    this.masterCeilingShaper.oversample = '2x';
 
     this.masterGain = this.registry.trackNode(ctx.createGain());
     initParam(this.masterGain.gain, 0.0, now);
@@ -426,10 +433,11 @@ export class AudioEngine {
     this.preMasterSumGain.connect(this.masterHpf);
     this.masterHpf.connect(this.glueCompressor);
     this.glueCompressor.connect(this.brickwallLimiter);
-    this.brickwallLimiter.connect(this.masterGain);
+    this.brickwallLimiter.connect(this.masterCeilingShaper);
+    this.masterCeilingShaper.connect(this.masterGain);
     this.masterGain.connect(ctx.destination);
 
-    // Valley Convolver (4.2s deterministic stereo amphitheater IR)
+    // Valley Convolver (4.6s deterministic stereo amphitheater IR with velvet warmth LPF)
     this.valleyConvolver = this.registry.trackNode(ctx.createConvolver());
     this.valleyConvolver.normalize = true;
     this.valleyConvolver.buffer = this.createValleyImpulseResponse(
@@ -437,11 +445,18 @@ export class AudioEngine {
       this.rng.fork('valley-ir')
     );
 
+    this.valleyWarmLpf = this.registry.trackNode(ctx.createBiquadFilter());
+    this.valleyWarmLpf.type = 'lowpass';
+    initParam(this.valleyWarmLpf.frequency, 3400.0, now);
+    initParam(this.valleyWarmLpf.Q, 0.60, now);
+    this.registry.trackParam(this.valleyWarmLpf.frequency);
+
     this.valleyReturnGain = this.registry.trackNode(ctx.createGain());
     initParam(this.valleyReturnGain.gain, 0.85, now);
     this.registry.trackParam(this.valleyReturnGain.gain);
 
-    this.valleyConvolver.connect(this.valleyReturnGain);
+    this.valleyConvolver.connect(this.valleyWarmLpf);
+    this.valleyWarmLpf.connect(this.valleyReturnGain);
     this.valleyReturnGain.connect(this.preMasterSumGain);
 
     // Shimmer Feedback Loop (pitch shifter connected asynchronously/synchronously right after)
@@ -455,15 +470,21 @@ export class AudioEngine {
 
     this.shimmerLpf = this.registry.trackNode(ctx.createBiquadFilter());
     this.shimmerLpf.type = 'lowpass';
-    initParam(this.shimmerLpf.frequency, 3600.0, now);
-    initParam(this.shimmerLpf.Q, 0.707, now);
+    initParam(this.shimmerLpf.frequency, 2600.0, now);
+    initParam(this.shimmerLpf.Q, 0.65, now);
 
     this.shimmerShaper = this.registry.trackNode(ctx.createWaveShaper());
-    this.shimmerShaper.curve = createSoftClipCurve(2049, 1.55);
+    this.shimmerShaper.curve = createSoftClipCurve(2049, 1.25);
     this.shimmerShaper.oversample = '2x';
 
     this.shimmerPreDelay = this.registry.trackNode(ctx.createDelay(0.2));
     initParam(this.shimmerPreDelay.delayTime, 0.035, now);
+
+    this.shimmerDampLpf = this.registry.trackNode(ctx.createBiquadFilter());
+    this.shimmerDampLpf.type = 'lowpass';
+    initParam(this.shimmerDampLpf.frequency, 2350.0, now);
+    initParam(this.shimmerDampLpf.Q, 0.65, now);
+    this.registry.trackParam(this.shimmerDampLpf.frequency);
 
     this.shimmerFeedbackGain = this.registry.trackNode(ctx.createGain());
     initParam(
@@ -474,12 +495,13 @@ export class AudioEngine {
     this.registry.trackParam(this.shimmerFeedbackGain.gain);
 
     this.shimmerToValleyGain = this.registry.trackNode(ctx.createGain());
-    initParam(this.shimmerToValleyGain.gain, 0.75, now);
+    initParam(this.shimmerToValleyGain.gain, 0.68, now);
 
     this.shimmerInputGain.connect(this.shimmerHpf);
     this.shimmerHpf.connect(this.shimmerLpf);
     this.shimmerLpf.connect(this.shimmerShaper);
     this.shimmerShaper.connect(this.shimmerPreDelay);
+    this.shimmerDampLpf.connect(this.shimmerFeedbackGain);
 
     // Feedback return & send to ValleyConvolverNode
     this.shimmerFeedbackGain.connect(this.shimmerInputGain);
@@ -503,10 +525,10 @@ export class AudioEngine {
     initParam(this.musicDryGain.gain, 1.0, now);
 
     this.musicValleySendGain = this.registry.trackNode(ctx.createGain());
-    initParam(this.musicValleySendGain.gain, 0.45, now);
+    initParam(this.musicValleySendGain.gain, 0.50, now);
 
     this.musicShimmerSendGain = this.registry.trackNode(ctx.createGain());
-    initParam(this.musicShimmerSendGain.gain, 0.35, now);
+    initParam(this.musicShimmerSendGain.gain, 0.30, now);
 
     this.musicInputGain.connect(this.musicDuckGain);
     this.musicDuckGain.connect(this.musicBusGain);
@@ -571,9 +593,30 @@ export class AudioEngine {
     this.colossalShimmerSendGain.connect(this.shimmerInputGain);
   }
 
+  private createTransparentCeilingCurve(
+    samples = 2049,
+    ceiling = 0.885,
+    kneeStart = 0.80
+  ): Float32Array<ArrayBuffer> {
+    const count = Math.max(257, samples);
+    const curve = new Float32Array(new ArrayBuffer(count * 4));
+    const head = Math.max(1e-4, ceiling - kneeStart);
+    for (let i = 0; i < count; i++) {
+      const x = (i / (count - 1)) * 2.0 - 1.0;
+      const absX = Math.abs(x);
+      if (absX <= kneeStart) {
+        curve[i] = x;
+      } else {
+        const sign = x < 0 ? -1.0 : 1.0;
+        curve[i] = sign * (kneeStart + head * Math.tanh((absX - kneeStart) / head));
+      }
+    }
+    return curve;
+  }
+
   private createValleyImpulseResponse(ctx: AudioContext, irRng: SeedRNG): AudioBuffer {
     const sr = Math.max(22050, Math.min(192000, ctx.sampleRate || 48000));
-    const durationSec = 4.2;
+    const durationSec = 4.6;
     const length = Math.floor(sr * durationSec);
     const buffer = ctx.createBuffer(2, length, sr);
     const chL = buffer.getChannelData(0);
@@ -606,9 +649,9 @@ export class AudioEngine {
     for (let i = 0; i < length; i++) {
       const t = i / sr;
       const onset = smoothstep(0.018, 0.085, t);
-      const tailFade = 1.0 - smoothstep(3.82, durationSec, t);
-      const decay = 0.65 * Math.exp(-t / 1.32) + 0.35 * Math.exp(-t / 2.35);
-      const cutoffHz = 5800.0 * Math.exp(-t / 1.35) + 380.0;
+      const tailFade = 1.0 - smoothstep(4.15, durationSec, t);
+      const decay = 0.62 * Math.exp(-t / 1.48) + 0.38 * Math.exp(-t / 2.65);
+      const cutoffHz = 4100.0 * Math.exp(-t / 1.25) + 320.0;
       const alpha = 1.0 - Math.exp((-2.0 * Math.PI * cutoffHz) / sr);
 
       const nL = gaussian();
@@ -637,7 +680,7 @@ export class AudioEngine {
   }
 
   private async setupShimmerPitchShifter(ctx: AudioContext): Promise<void> {
-    if (!this.shimmerPreDelay || !this.shimmerFeedbackGain) {
+    if (!this.shimmerPreDelay || !this.shimmerDampLpf || !this.shimmerFeedbackGain) {
       return;
     }
 
@@ -670,7 +713,7 @@ export class AudioEngine {
         this.shimmerPitchNodes.push(worklet);
 
         this.shimmerPreDelay.connect(worklet);
-        worklet.connect(this.shimmerFeedbackGain);
+        worklet.connect(this.shimmerDampLpf);
         this.shimmerMode = 'worklet';
         return;
       } catch {
@@ -689,19 +732,19 @@ export class AudioEngine {
   }
 
   private setupQuadraturePitchShifterFallback(ctx: AudioContext): void {
-    if (!this.shimmerPreDelay || !this.shimmerFeedbackGain) {
+    if (!this.shimmerPreDelay || !this.shimmerDampLpf || !this.shimmerFeedbackGain) {
       return;
     }
 
     const now = ctx.currentTime;
     const sumGain = this.registry.trackNode(ctx.createGain());
     initParam(sumGain.gain, 1.0, now);
-    sumGain.connect(this.shimmerFeedbackGain);
+    sumGain.connect(this.shimmerDampLpf);
     this.shimmerPitchNodes.push(sumGain);
 
-    // +12st (ratio 2.0, weight 0.68) and +5th (ratio 1.498307, weight 0.32)
-    this.buildQuadratureVoicePair(ctx, 2.0, 0.68, sumGain, now);
-    this.buildQuadratureVoicePair(ctx, 1.498307, 0.32, sumGain, now);
+    // +12st (ratio 2.0, weight 0.56) and +5th (ratio 1.498307, weight 0.44)
+    this.buildQuadratureVoicePair(ctx, 2.0, 0.56, sumGain, now);
+    this.buildQuadratureVoicePair(ctx, 1.498307, 0.44, sumGain, now);
     this.shimmerMode = 'quadrature-fallback';
   }
 
@@ -1113,6 +1156,7 @@ export class AudioEngine {
     this.colossalShimmerSendGain = null;
 
     this.valleyConvolver = null;
+    this.valleyWarmLpf = null;
     this.valleyReturnGain = null;
 
     this.shimmerInputGain = null;
@@ -1120,6 +1164,7 @@ export class AudioEngine {
     this.shimmerLpf = null;
     this.shimmerShaper = null;
     this.shimmerPreDelay = null;
+    this.shimmerDampLpf = null;
     this.shimmerFeedbackGain = null;
     this.shimmerToValleyGain = null;
 
@@ -1127,6 +1172,7 @@ export class AudioEngine {
     this.masterHpf = null;
     this.glueCompressor = null;
     this.brickwallLimiter = null;
+    this.masterCeilingShaper = null;
     this.masterGain = null;
 
     this.pinkNoiseBuffer = null;

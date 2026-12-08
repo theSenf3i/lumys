@@ -106,24 +106,24 @@ export class Ambience3D {
 
     this.waterDeepFilter = this.trackPersistent(ctx.createBiquadFilter());
     this.waterDeepFilter.type = 'bandpass';
-    initParam(this.waterDeepFilter.frequency, 260, now);
-    initParam(this.waterDeepFilter.Q, 0.65, now);
+    initParam(this.waterDeepFilter.frequency, 220, now);
+    initParam(this.waterDeepFilter.Q, 0.60, now);
 
     this.waterDeepGain = this.trackPersistent(ctx.createGain());
-    initParam(this.waterDeepGain.gain, 0.55, now);
+    initParam(this.waterDeepGain.gain, 0.62, now);
 
     this.waterBabbleFilter = this.trackPersistent(ctx.createBiquadFilter());
     this.waterBabbleFilter.type = 'bandpass';
-    initParam(this.waterBabbleFilter.frequency, 1450, now);
-    initParam(this.waterBabbleFilter.Q, 1.1, now);
+    initParam(this.waterBabbleFilter.frequency, 980, now);
+    initParam(this.waterBabbleFilter.Q, 0.85, now);
 
     this.waterBabbleGain = this.trackPersistent(ctx.createGain());
-    initParam(this.waterBabbleGain.gain, 0.45, now);
+    initParam(this.waterBabbleGain.gain, 0.34, now);
 
     this.waterDistLpf = this.trackPersistent(ctx.createBiquadFilter());
     this.waterDistLpf.type = 'lowpass';
-    initParam(this.waterDistLpf.frequency, 1800, now);
-    initParam(this.waterDistLpf.Q, 0.707, now);
+    initParam(this.waterDistLpf.frequency, 1100, now);
+    initParam(this.waterDistLpf.Q, 0.65, now);
     this.trackPersistentParam(this.waterDistLpf.frequency);
 
     this.waterMasterGain = this.trackPersistent(ctx.createGain());
@@ -147,9 +147,9 @@ export class Ambience3D {
 
     this.waterLfoFlow = this.trackPersistentSource(ctx.createOscillator());
     this.waterLfoFlow.type = 'sine';
-    initParam(this.waterLfoFlow.frequency, 0.23, now);
+    initParam(this.waterLfoFlow.frequency, 0.17, now);
     this.waterLfoFlowDepth = this.trackPersistent(ctx.createGain());
-    initParam(this.waterLfoFlowDepth.gain, 320, now);
+    initParam(this.waterLfoFlowDepth.gain, 210, now);
     this.waterLfoFlow.connect(this.waterLfoFlowDepth);
     this.waterLfoFlowDepth.connect(this.waterBabbleFilter.frequency);
 
@@ -182,8 +182,8 @@ export class Ambience3D {
 
     this.windLowFilter = this.trackPersistent(ctx.createBiquadFilter());
     this.windLowFilter.type = 'lowpass';
-    initParam(this.windLowFilter.frequency, 220, now);
-    initParam(this.windLowFilter.Q, 0.8, now);
+    initParam(this.windLowFilter.frequency, 195, now);
+    initParam(this.windLowFilter.Q, 0.65, now);
     this.trackPersistentParam(this.windLowFilter.frequency);
 
     this.windLowGain = this.trackPersistent(ctx.createGain());
@@ -201,8 +201,8 @@ export class Ambience3D {
 
     this.windAirFilter = this.trackPersistent(ctx.createBiquadFilter());
     this.windAirFilter.type = 'bandpass';
-    initParam(this.windAirFilter.frequency, 680, now);
-    initParam(this.windAirFilter.Q, 2.2, now);
+    initParam(this.windAirFilter.frequency, 540, now);
+    initParam(this.windAirFilter.Q, 1.45, now);
     this.trackPersistentParam(this.windAirFilter.frequency);
 
     this.windAirGain = this.trackPersistent(ctx.createGain());
@@ -221,20 +221,20 @@ export class Ambience3D {
 
     this.insectBpfA = this.trackPersistent(ctx.createBiquadFilter());
     this.insectBpfA.type = 'bandpass';
-    initParam(this.insectBpfA.frequency, 3650, now);
-    initParam(this.insectBpfA.Q, 14.0, now);
+    initParam(this.insectBpfA.frequency, 3250, now);
+    initParam(this.insectBpfA.Q, 12.0, now);
 
     this.insectBpfB = this.trackPersistent(ctx.createBiquadFilter());
     this.insectBpfB.type = 'bandpass';
-    initParam(this.insectBpfB.frequency, 4280, now);
-    initParam(this.insectBpfB.Q, 16.0, now);
+    initParam(this.insectBpfB.frequency, 3820, now);
+    initParam(this.insectBpfB.Q, 14.0, now);
 
     this.insectAmGain = this.trackPersistent(ctx.createGain());
     initParam(this.insectAmGain.gain, 0.55, now);
 
     this.insectAmOsc = this.trackPersistentSource(ctx.createOscillator());
     this.insectAmOsc.type = 'sine';
-    initParam(this.insectAmOsc.frequency, 21.0, now);
+    initParam(this.insectAmOsc.frequency, 16.5, now);
     this.insectAmDepth = this.trackPersistent(ctx.createGain());
     initParam(this.insectAmDepth.gain, 0.42, now);
     this.insectAmOsc.connect(this.insectAmDepth);
@@ -403,21 +403,21 @@ export class Ambience3D {
       const flowSpeed = clampFinite(Math.hypot(flow.x, flow.z), 0.0, 1.6, 0.35);
 
       const lpfCutoff = clampFinite(
-        4600.0 * Math.exp(-dist / 85.0) + 280.0,
-        280,
-        4800,
-        1200
+        2450.0 * Math.exp(-dist / 85.0) + 240.0,
+        240,
+        2650,
+        960
       );
-      setTargetSafe(this.waterDistLpf.frequency, lpfCutoff, now, 0.12, 1200);
+      setTargetSafe(this.waterDistLpf.frequency, lpfCutoff, now, 0.16, 960);
 
       const proximity = 1.0 / (1.0 + Math.pow(dist / 34.0, 1.38));
       const targetWaterGain = clampFinite(
-        proximity * (0.65 + 0.35 * flowSpeed) * 0.24,
+        proximity * (0.65 + 0.35 * flowSpeed) * 0.21,
         0.0001,
-        0.35,
+        0.30,
         0.02
       );
-      setTargetSafe(this.waterMasterGain.gain, targetWaterGain, now, 0.14, 0.02);
+      setTargetSafe(this.waterMasterGain.gain, targetWaterGain, now, 0.18, 0.02);
     } else {
       this.nearestWaterDistance = null;
       setTargetSafe(this.waterMasterGain.gain, 0.0001, now, 0.2, 0.0001);
@@ -429,27 +429,27 @@ export class Ambience3D {
     const altitude = Math.max(0.0, py - WATER_LEVEL);
     const altNorm = clampFinite((altitude - 4.0) / 140.0, 0.0, 1.0, 0.0);
 
-    const lowGain = clampFinite(0.038 + 0.135 * gustNorm + 0.065 * altNorm, 0.01, 0.32, 0.07);
-    const lowFreq = clampFinite(165 + 225 * gustNorm + 95 * altNorm, 110, 620, 220);
-    setTargetSafe(this.windLowGain.gain, lowGain, now, 0.2, 0.07);
-    setTargetSafe(this.windLowFilter.frequency, lowFreq, now, 0.2, 220);
+    const lowGain = clampFinite(0.034 + 0.11 * gustNorm + 0.055 * altNorm, 0.01, 0.26, 0.06);
+    const lowFreq = clampFinite(145 + 175 * gustNorm + 75 * altNorm, 100, 480, 195);
+    setTargetSafe(this.windLowGain.gain, lowGain, now, 0.32, 0.06);
+    setTargetSafe(this.windLowFilter.frequency, lowFreq, now, 0.32, 195);
 
     const airGain = clampFinite(
-      0.014 + 0.082 * gustNorm * (0.45 + 0.55 * altNorm),
-      0.005,
-      0.22,
-      0.03
+      0.010 + 0.055 * gustNorm * (0.45 + 0.55 * altNorm),
+      0.004,
+      0.15,
+      0.022
     );
-    const airFreq = clampFinite(480 + 680 * gustNorm + 260 * altNorm, 350, 1800, 680);
-    setTargetSafe(this.windAirGain.gain, airGain, now, 0.2, 0.03);
-    setTargetSafe(this.windAirFilter.frequency, airFreq, now, 0.2, 680);
+    const airFreq = clampFinite(390 + 460 * gustNorm + 190 * altNorm, 280, 1280, 540);
+    setTargetSafe(this.windAirGain.gain, airGain, now, 0.32, 0.022);
+    setTargetSafe(this.windAirFilter.frequency, airFreq, now, 0.32, 540);
 
     // 3. Time-of-Day Wildlife
     const dayFactor = smoothstep(-0.08, 0.16, sunElevationY);
     const nightFactor = 1.0 - dayFactor;
 
     // Continuous nocturnal insects swell
-    const insectTarget = clampFinite(nightFactor * nightFactor * 0.032, 0.0001, 0.05, 0.0001);
+    const insectTarget = clampFinite(nightFactor * nightFactor * 0.022, 0.0001, 0.032, 0.0001);
     setTargetSafe(this.insectOutGain.gain, insectTarget, now, 0.35, 0.0001);
 
     // Day birdsong
@@ -458,7 +458,7 @@ export class Ambience3D {
       if (this.birdCountdownSec <= 0) {
         this.triggerBirdsong(px, py, pz, dayFactor);
         const density = 0.45 + 0.55 * dayFactor;
-        this.birdCountdownSec = this.rng.range(4.8, 13.5) / density;
+        this.birdCountdownSec = this.rng.range(5.8, 15.5) / density;
       }
     }
 
@@ -503,19 +503,19 @@ export class Ambience3D {
 
     const chirpCount = this.rng.int(1, 4);
     let cursor = now + 0.02;
-    const baseFreq = this.rng.range(1900, 3850);
-    const amp = clampFinite(dayFactor * this.rng.range(0.035, 0.062), 0.005, 0.09, 0.04);
+    const baseFreq = this.rng.range(1550, 2950);
+    const amp = clampFinite(dayFactor * this.rng.range(0.026, 0.048), 0.004, 0.07, 0.032);
 
     for (let i = 0; i < chirpCount; i++) {
       const chirpDur = this.rng.range(0.08, 0.21);
       const startTime = cursor;
       const endTime = startTime + chirpDur;
-      const chirpFreq = clampFinite(baseFreq * this.rng.range(0.88, 1.18), 1400, 4800, 2600);
+      const chirpFreq = clampFinite(baseFreq * this.rng.range(0.88, 1.18), 1200, 3400, 2100);
       const targetFreq = clampFinite(
         chirpFreq * (this.rng.chance(0.55) ? 1.18 : 0.82),
-        1200,
-        5200,
-        2400
+        1150,
+        3600,
+        2000
       );
 
       const carrier = this.trackTransientSource(batch, this.ctx.createOscillator());
@@ -527,7 +527,7 @@ export class Ambience3D {
       mod.type = 'sine';
       initParam(mod.frequency, chirpFreq * 2.0, startTime);
       const modGain = this.trackTransient(batch, this.ctx.createGain());
-      initParam(modGain.gain, chirpFreq * 0.28, startTime);
+      initParam(modGain.gain, chirpFreq * 0.14, startTime);
 
       const env = this.trackTransient(batch, this.ctx.createGain());
       initParam(env.gain, 0.0001, startTime);
@@ -591,12 +591,12 @@ export class Ambience3D {
 
     const lpf = this.trackTransient(batch, this.ctx.createBiquadFilter());
     lpf.type = 'lowpass';
-    initParam(lpf.frequency, 740, now);
+    initParam(lpf.frequency, 640, now);
     lpf.connect(panner);
     panner.connect(batch.gainNode);
 
     const baseHz = this.rng.range(360, 465);
-    const amp = clampFinite(nightFactor * 0.08, 0.01, 0.12, 0.05);
+    const amp = clampFinite(nightFactor * 0.068, 0.008, 0.10, 0.042);
     const notes = [
       { offset: 0.02, dur: 0.34 },
       { offset: 0.56, dur: 0.78 }
@@ -620,7 +620,7 @@ export class Ambience3D {
 
       const env = this.trackTransient(batch, this.ctx.createGain());
       initParam(env.gain, 0.0001, t0);
-      linearRampSafe(env.gain, amp, t0 + 0.08, amp);
+      linearRampSafe(env.gain, amp, t0 + 0.11, amp);
       expRampSafe(env.gain, 0.0001, t1, 0.0001);
 
       osc1.connect(env);
@@ -678,13 +678,13 @@ export class Ambience3D {
 
     const formant = this.trackTransient(batch, this.ctx.createBiquadFilter());
     formant.type = 'bandpass';
-    initParam(formant.frequency, this.rng.range(430, 560), now);
-    initParam(formant.Q, 4.0, now);
+    initParam(formant.frequency, this.rng.range(390, 500), now);
+    initParam(formant.Q, 3.2, now);
     formant.connect(panner);
     panner.connect(batch.gainNode);
 
     const pulses = this.rng.int(2, 3);
-    const amp = clampFinite(weight * 0.075, 0.005, 0.1, 0.04);
+    const amp = clampFinite(weight * 0.055, 0.004, 0.08, 0.03);
 
     for (let i = 0; i < pulses; i++) {
       const t0 = now + 0.02 + i * 0.18;

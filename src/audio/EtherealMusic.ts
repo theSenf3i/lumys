@@ -29,67 +29,67 @@ const TIME_PROFILES: readonly MusicTimeProfile[] = [
   {
     t: 0.0,
     lydianWeight: 0.35,
-    padCutoffHz: 380,
-    padGain: 0.23,
+    padCutoffHz: 340,
+    padGain: 0.25,
     harpWeight: 0.22,
     pianoWeight: 0.26,
     bellWeight: 0.52,
     minNotes: 2,
     maxNotes: 4,
-    minBreathSec: 14.0,
-    maxBreathSec: 24.0
+    minBreathSec: 17.0,
+    maxBreathSec: 29.0
   },
   {
     t: 0.26,
     lydianWeight: 0.78,
-    padCutoffHz: 660,
-    padGain: 0.29,
+    padCutoffHz: 740,
+    padGain: 0.31,
     harpWeight: 0.46,
     pianoWeight: 0.34,
     bellWeight: 0.20,
     minNotes: 3,
     maxNotes: 6,
-    minBreathSec: 10.0,
-    maxBreathSec: 18.0
+    minBreathSec: 12.0,
+    maxBreathSec: 22.0
   },
   {
     t: 0.48,
     lydianWeight: 0.55,
-    padCutoffHz: 1240,
-    padGain: 0.25,
+    padCutoffHz: 1080,
+    padGain: 0.26,
     harpWeight: 0.54,
     pianoWeight: 0.22,
     bellWeight: 0.24,
     minNotes: 4,
     maxNotes: 7,
-    minBreathSec: 8.0,
-    maxBreathSec: 14.0
+    minBreathSec: 9.8,
+    maxBreathSec: 17.2
   },
   {
     t: 0.73,
     lydianWeight: 0.88,
-    padCutoffHz: 860,
-    padGain: 0.31,
+    padCutoffHz: 920,
+    padGain: 0.33,
     harpWeight: 0.34,
     pianoWeight: 0.46,
     bellWeight: 0.20,
     minNotes: 3,
     maxNotes: 6,
-    minBreathSec: 9.0,
-    maxBreathSec: 17.0
+    minBreathSec: 11.0,
+    maxBreathSec: 20.8
   },
   {
     t: 0.85,
     lydianWeight: 0.45,
-    padCutoffHz: 480,
-    padGain: 0.25,
+    padCutoffHz: 430,
+    padGain: 0.26,
     harpWeight: 0.24,
     pianoWeight: 0.34,
     bellWeight: 0.42,
     minNotes: 2,
     maxNotes: 5,
-    minBreathSec: 12.0,
-    maxBreathSec: 22.0
+    minBreathSec: 14.5,
+    maxBreathSec: 26.8
   }
 ];
 
@@ -162,8 +162,8 @@ function sampleMusicProfile(timeOfDay: number): InterpolatedProfile {
     bellWeight: lerp(a.bellWeight, b.bellWeight),
     minNotes: Math.round(lerp(a.minNotes, b.minNotes)),
     maxNotes: Math.round(lerp(a.maxNotes, b.maxNotes)),
-    minBreathSec: clampFinite(lerp(a.minBreathSec, b.minBreathSec), 8.0, 24.0, 12.0),
-    maxBreathSec: clampFinite(lerp(a.maxBreathSec, b.maxBreathSec), 8.0, 24.0, 20.0)
+    minBreathSec: clampFinite(lerp(a.minBreathSec, b.minBreathSec), 9.0, 32.0, 14.0),
+    maxBreathSec: clampFinite(lerp(a.maxBreathSec, b.maxBreathSec), 9.0, 32.0, 24.0)
   };
 }
 
@@ -192,6 +192,7 @@ export class EtherealMusic {
   private readonly padLpfL: BiquadFilterNode;
   private readonly padLpfR: BiquadFilterNode;
   private readonly padMerger: ChannelMergerNode;
+  private readonly padWarmShelf: BiquadFilterNode;
   private readonly padBusGain: GainNode;
   private readonly padLfoL: OscillatorNode;
   private readonly padLfoR: OscillatorNode;
@@ -241,21 +242,27 @@ export class EtherealMusic {
     this.padLpfL = this.trackPersistent(ctx.createBiquadFilter());
     this.padLpfL.type = 'lowpass';
     initParam(this.padLpfL.frequency, 660, now);
-    initParam(this.padLpfL.Q, 1.35, now);
+    initParam(this.padLpfL.Q, 0.95, now);
     this.persistentRegistry.trackParam(this.padLpfL.frequency);
     this.parentRegistry.trackParam(this.padLpfL.frequency);
 
     this.padLpfR = this.trackPersistent(ctx.createBiquadFilter());
     this.padLpfR.type = 'lowpass';
     initParam(this.padLpfR.frequency, 680, now);
-    initParam(this.padLpfR.Q, 1.35, now);
+    initParam(this.padLpfR.Q, 0.95, now);
     this.persistentRegistry.trackParam(this.padLpfR.frequency);
     this.parentRegistry.trackParam(this.padLpfR.frequency);
 
     this.padMerger = this.trackPersistent(ctx.createChannelMerger(2));
+    this.padWarmShelf = this.trackPersistent(ctx.createBiquadFilter());
+    this.padWarmShelf.type = 'lowshelf';
+    initParam(this.padWarmShelf.frequency, 240, now);
+    initParam(this.padWarmShelf.gain, 2.6, now);
+
     this.padLpfL.connect(this.padMerger, 0, 0);
     this.padLpfR.connect(this.padMerger, 0, 1);
-    this.padMerger.connect(this.padBusGain);
+    this.padMerger.connect(this.padWarmShelf);
+    this.padWarmShelf.connect(this.padBusGain);
     this.padBusGain.connect(this.subMasterGain);
 
     this.padLfoL = this.trackPersistentSource(ctx.createOscillator());
@@ -394,18 +401,18 @@ export class EtherealMusic {
       2400,
       640
     );
-    setTargetSafe(this.padLpfL.frequency, targetCutoff, now, 0.35, 640);
-    setTargetSafe(this.padLpfR.frequency, targetCutoff * 1.04, now, 0.35, 665);
-    setTargetSafe(this.padBusGain.gain, profile.padGain, now, 0.35, 0.25);
+    setTargetSafe(this.padLpfL.frequency, targetCutoff, now, 0.55, 640);
+    setTargetSafe(this.padLpfR.frequency, targetCutoff * 1.04, now, 0.55, 665);
+    setTargetSafe(this.padBusGain.gain, profile.padGain, now, 0.55, 0.25);
 
     // Pad scheduling (overlapping slow chords)
     this.padCountdownSec -= safeDt;
     if (this.padCountdownSec <= 0) {
       this.triggerPadChord(profile);
-      this.padCountdownSec = this.rng.range(13.5, 19.5);
+      this.padCountdownSec = this.rng.range(15.0, 21.5);
     }
 
-    // Melodic phrase vs 8..24s breath-of-silence state machine
+    // Melodic phrase vs 9..32s breath-of-silence state machine
     this.melodyCountdownSec -= safeDt;
     if (this.melodyCountdownSec <= 0) {
       if (this.inBreathOfSilence) {
@@ -417,11 +424,11 @@ export class EtherealMusic {
         this.triggerMelodyNote(profile, bio);
         this.notesRemainingInPhrase--;
         if (this.notesRemainingInPhrase > 0) {
-          this.melodyCountdownSec = this.rng.range(0.75, 2.55);
+          this.melodyCountdownSec = this.rng.range(0.95, 2.95);
         } else {
           this.inBreathOfSilence = true;
-          const minB = Math.max(8.0, Math.min(profile.minBreathSec, profile.maxBreathSec));
-          const maxB = Math.min(24.0, Math.max(minB + 0.5, profile.maxBreathSec));
+          const minB = Math.max(9.0, Math.min(profile.minBreathSec, profile.maxBreathSec));
+          const maxB = Math.min(32.0, Math.max(minB + 0.5, profile.maxBreathSec));
           this.melodyCountdownSec = this.rng.range(minB, maxB);
         }
       }
@@ -439,9 +446,9 @@ export class EtherealMusic {
 
     const voicing = CHORD_VOICINGS[chordIdx];
     const maxVoices = profile.padCutoffHz < 520 ? 4 : Math.min(5, voicing.length);
-    const attackSec = this.rng.range(4.2, 5.4);
-    const holdSec = this.rng.range(7.0, 11.0);
-    const releaseSec = this.rng.range(5.5, 7.2);
+    const attackSec = this.rng.range(4.8, 6.2);
+    const holdSec = this.rng.range(7.5, 11.5);
+    const releaseSec = this.rng.range(6.2, 8.2);
     const totalSec = attackSec + holdSec + releaseSec;
 
     for (let i = 0; i < maxVoices; i++) {
@@ -456,16 +463,20 @@ export class EtherealMusic {
       initParam(gainL.gain, Math.cos(panL * Math.PI * 0.5), now);
       initParam(gainR.gain, Math.sin(panL * Math.PI * 0.5), now);
 
+      const pDet = this.rng.range(-4.5, 4.5);
       const oscPrimary = this.trackVoiceSource(batch, this.ctx.createOscillator());
       oscPrimary.type = 'sine';
       initParam(oscPrimary.frequency, baseHz, now);
-      initParam(oscPrimary.detune, this.rng.range(-4.5, 4.5), now);
+      initParam(oscPrimary.detune, pDet, now);
+      linearRampSafe(oscPrimary.detune, pDet + this.rng.range(-3.5, 3.5), now + totalSec, pDet);
 
+      const wDet = this.rng.range(3.5, 7.5);
       const oscWarmth = this.trackVoiceSource(batch, this.ctx.createOscillator());
       oscWarmth.type = i === 0 ? 'sine' : 'triangle';
       const warmthFreq = i === 0 ? baseHz * 0.5 : baseHz;
       initParam(oscWarmth.frequency, warmthFreq, now);
-      initParam(oscWarmth.detune, this.rng.range(3.5, 7.5), now);
+      initParam(oscWarmth.detune, wDet, now);
+      linearRampSafe(oscWarmth.detune, wDet + this.rng.range(-4.5, 4.5), now + totalSec, wDet);
 
       const warmthGain = this.trackVoiceNode(batch, this.ctx.createGain());
       initParam(warmthGain.gain, i === 0 ? 0.34 : 0.22, now);
@@ -561,7 +572,7 @@ export class EtherealMusic {
   private playEtherealHarp(freq: number): void {
     const now = this.ctx.currentTime;
     const batch = this.currentBatch;
-    const decaySec = this.rng.range(2.8, 4.1);
+    const decaySec = this.rng.range(3.5, 5.2);
     const pan = this.rng.range(-0.55, 0.55);
 
     const carrier = this.trackVoiceSource(batch, this.ctx.createOscillator());
@@ -580,22 +591,22 @@ export class EtherealMusic {
     pluckFilter.type = 'lowpass';
     pluckFilter.channelCount = 1;
     pluckFilter.channelCountMode = 'explicit';
-    initParam(pluckFilter.frequency, clampFinite(freq * 6.5, 1100, 4200, 2600), now);
-    initParam(pluckFilter.Q, 0.9, now);
+    initParam(pluckFilter.frequency, clampFinite(freq * 4.5, 900, 3000, 1900), now);
+    initParam(pluckFilter.Q, 0.72, now);
     const pluckGain = this.trackVoiceNode(batch, this.ctx.createGain());
     initParam(pluckGain.gain, 0.0001, now);
-    linearRampSafe(pluckGain.gain, 0.055, now + 0.004, 0.05);
-    expRampSafe(pluckGain.gain, 0.0001, now + 0.032, 0.0001);
+    linearRampSafe(pluckGain.gain, 0.032, now + 0.010, 0.03);
+    expRampSafe(pluckGain.gain, 0.0001, now + 0.048, 0.0001);
 
     const filter = this.trackVoiceNode(batch, this.ctx.createBiquadFilter());
     filter.type = 'lowpass';
-    initParam(filter.frequency, clampFinite(freq * 6.5, 1100, 4200, 2600), now);
-    initParam(filter.Q, 0.9, now);
-    expRampSafe(filter.frequency, clampFinite(freq * 1.6, 360, 1400, 620), now + 1.4, 180);
+    initParam(filter.frequency, clampFinite(freq * 4.8, 950, 3200, 2100), now);
+    initParam(filter.Q, 0.72, now);
+    expRampSafe(filter.frequency, clampFinite(freq * 1.45, 320, 1150, 560), now + 1.9, 180);
 
     const env = this.trackVoiceNode(batch, this.ctx.createGain());
     initParam(env.gain, 0.0001, now);
-    linearRampSafe(env.gain, 0.14, now + 0.008, 0.12);
+    linearRampSafe(env.gain, 0.125, now + 0.022, 0.11);
     expRampSafe(env.gain, 0.0001, now + decaySec, 0.0001);
 
     const panner = this.trackVoiceNode(batch, this.ctx.createStereoPanner());
@@ -649,7 +660,7 @@ export class EtherealMusic {
   private playFeltPiano(freq: number): void {
     const now = this.ctx.currentTime;
     const batch = this.currentBatch;
-    const decaySec = this.rng.range(3.2, 4.8);
+    const decaySec = this.rng.range(4.0, 5.8);
     const pan = this.rng.range(-0.35, 0.35);
 
     const fund = this.trackVoiceSource(batch, this.ctx.createOscillator());
@@ -659,7 +670,7 @@ export class EtherealMusic {
     const body = this.trackVoiceSource(batch, this.ctx.createOscillator());
     body.type = 'triangle';
     initParam(body.frequency, freq, now);
-    initParam(body.detune, 2.5, now);
+    initParam(body.detune, 3.2, now);
     const bodyGain = this.trackVoiceNode(batch, this.ctx.createGain());
     initParam(bodyGain.gain, 0.28, now);
 
@@ -667,20 +678,20 @@ export class EtherealMusic {
     hammerNoise.buffer = this.brownNoiseBuffer;
     const hammerLpf = this.trackVoiceNode(batch, this.ctx.createBiquadFilter());
     hammerLpf.type = 'lowpass';
-    initParam(hammerLpf.frequency, 360, now);
+    initParam(hammerLpf.frequency, 280, now);
     const hammerGain = this.trackVoiceNode(batch, this.ctx.createGain());
     initParam(hammerGain.gain, 0.0001, now);
-    linearRampSafe(hammerGain.gain, 0.065, now + 0.006, 0.05);
-    expRampSafe(hammerGain.gain, 0.0001, now + 0.035, 0.0001);
+    linearRampSafe(hammerGain.gain, 0.045, now + 0.012, 0.04);
+    expRampSafe(hammerGain.gain, 0.0001, now + 0.055, 0.0001);
 
     const warmLpf = this.trackVoiceNode(batch, this.ctx.createBiquadFilter());
     warmLpf.type = 'lowpass';
-    initParam(warmLpf.frequency, clampFinite(freq * 2.6, 520, 1350, 920), now);
-    initParam(warmLpf.Q, 0.707, now);
+    initParam(warmLpf.frequency, clampFinite(freq * 2.3, 460, 1180, 820), now);
+    initParam(warmLpf.Q, 0.65, now);
 
     const env = this.trackVoiceNode(batch, this.ctx.createGain());
     initParam(env.gain, 0.0001, now);
-    linearRampSafe(env.gain, 0.16, now + 0.016, 0.14);
+    linearRampSafe(env.gain, 0.15, now + 0.036, 0.13);
     expRampSafe(env.gain, 0.0001, now + decaySec, 0.0001);
 
     const panner = this.trackVoiceNode(batch, this.ctx.createStereoPanner());
@@ -734,9 +745,9 @@ export class EtherealMusic {
   private playGlassBell(freq: number, bioluminescence: number): void {
     const now = this.ctx.currentTime;
     const batch = this.currentBatch;
-    const decaySec = this.rng.range(3.8, 5.6);
+    const decaySec = this.rng.range(4.8, 6.8);
     const pan = this.rng.range(-0.68, 0.68);
-    const bellFreq = clampFinite(freq * (this.rng.chance(0.45) ? 2.0 : 1.0), 220, 2400, 698);
+    const bellFreq = clampFinite(freq * (this.rng.chance(0.35) ? 2.0 : 1.0), 220, 1850, 620);
 
     const carrier = this.trackVoiceSource(batch, this.ctx.createOscillator());
     carrier.type = 'sine';
@@ -744,17 +755,22 @@ export class EtherealMusic {
 
     const modulator = this.trackVoiceSource(batch, this.ctx.createOscillator());
     modulator.type = 'sine';
-    const ratio = this.rng.chance(0.5) ? 2.756 : 2.0;
+    const ratio = this.rng.chance(0.6) ? 2.0 : 3.0;
     initParam(modulator.frequency, bellFreq * ratio, now);
 
     const modGain = this.trackVoiceNode(batch, this.ctx.createGain());
-    const initMod = bellFreq * (0.9 + 0.35 * bioluminescence);
+    const initMod = bellFreq * (0.45 + 0.20 * bioluminescence);
     initParam(modGain.gain, initMod, now);
-    expRampSafe(modGain.gain, Math.max(1.0, bellFreq * 0.04), now + 0.55, 0.5);
+    expRampSafe(modGain.gain, Math.max(1.0, bellFreq * 0.02), now + 0.45, 0.5);
+
+    const bellLpf = this.trackVoiceNode(batch, this.ctx.createBiquadFilter());
+    bellLpf.type = 'lowpass';
+    initParam(bellLpf.frequency, 2800, now);
+    initParam(bellLpf.Q, 0.65, now);
 
     const env = this.trackVoiceNode(batch, this.ctx.createGain());
     initParam(env.gain, 0.0001, now);
-    linearRampSafe(env.gain, 0.105, now + 0.005, 0.09);
+    linearRampSafe(env.gain, 0.088, now + 0.028, 0.08);
     expRampSafe(env.gain, 0.0001, now + decaySec, 0.0001);
 
     const panner = this.trackVoiceNode(batch, this.ctx.createStereoPanner());
@@ -762,7 +778,8 @@ export class EtherealMusic {
 
     modulator.connect(modGain);
     modGain.connect(carrier.frequency);
-    carrier.connect(env);
+    carrier.connect(bellLpf);
+    bellLpf.connect(env);
     env.connect(panner);
     panner.connect(batch.voiceBusGain);
 
@@ -775,11 +792,13 @@ export class EtherealMusic {
       safeDisconnect(modulator);
       safeDisconnect(modGain);
       safeDisconnect(carrier);
+      safeDisconnect(bellLpf);
       safeDisconnect(env);
       safeDisconnect(panner);
       this.untrackVoiceSource(batch, modulator);
       this.untrackVoiceSource(batch, carrier);
       this.untrackVoiceNode(batch, modGain);
+      this.untrackVoiceNode(batch, bellLpf);
       this.untrackVoiceNode(batch, env);
       this.untrackVoiceNode(batch, panner);
     };

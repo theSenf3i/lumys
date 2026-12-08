@@ -154,7 +154,7 @@ export class Footsteps {
     pan: number
   ): void {
     const batch = this.currentBatch;
-    const dur = 0.115;
+    const dur = 0.125;
     const offset = this.rng.range(0, Math.max(0.2, this.pinkNoiseBuffer.duration - 0.25));
 
     const noise = this.trackSource(batch, this.ctx.createBufferSource());
@@ -162,29 +162,29 @@ export class Footsteps {
 
     const hpf = this.trackNode(batch, this.ctx.createBiquadFilter());
     hpf.type = 'highpass';
-    initParam(hpf.frequency, 820 * pitchVar, now);
+    initParam(hpf.frequency, 620 * pitchVar, now);
 
     const bpf = this.trackNode(batch, this.ctx.createBiquadFilter());
     bpf.type = 'bandpass';
-    initParam(bpf.frequency, 2250 * pitchVar, now);
-    initParam(bpf.Q, 0.85, now);
+    initParam(bpf.frequency, 1650 * pitchVar, now);
+    initParam(bpf.Q, 0.75, now);
 
     const noiseEnv = this.trackNode(batch, this.ctx.createGain());
-    const noisePeak = clampFinite(0.13 * spd, 0.02, 0.28, 0.09);
+    const noisePeak = clampFinite(0.105 * spd, 0.02, 0.24, 0.075);
     initParam(noiseEnv.gain, 0.0001, now);
-    linearRampSafe(noiseEnv.gain, noisePeak, now + 0.01, noisePeak);
+    linearRampSafe(noiseEnv.gain, noisePeak, now + 0.014, noisePeak);
     expRampSafe(noiseEnv.gain, 0.0001, now + dur, 0.0001);
 
     const thump = this.trackSource(batch, this.ctx.createOscillator());
     thump.type = 'sine';
-    initParam(thump.frequency, 84 * pitchVar, now);
-    expRampSafe(thump.frequency, 44, now + 0.055, 25);
+    initParam(thump.frequency, 78 * pitchVar, now);
+    expRampSafe(thump.frequency, 42, now + 0.055, 25);
 
     const thumpEnv = this.trackNode(batch, this.ctx.createGain());
-    const thumpPeak = clampFinite(0.065 * spd, 0.01, 0.16, 0.045);
+    const thumpPeak = clampFinite(0.055 * spd, 0.01, 0.14, 0.04);
     initParam(thumpEnv.gain, 0.0001, now);
-    linearRampSafe(thumpEnv.gain, thumpPeak, now + 0.006, thumpPeak);
-    expRampSafe(thumpEnv.gain, 0.0001, now + 0.065, 0.0001);
+    linearRampSafe(thumpEnv.gain, thumpPeak, now + 0.008, thumpPeak);
+    expRampSafe(thumpEnv.gain, 0.0001, now + 0.068, 0.0001);
 
     const panner = this.trackNode(batch, this.ctx.createStereoPanner());
     initParam(panner.pan, pan, now);
@@ -241,25 +241,25 @@ export class Footsteps {
 
     const bpf = this.trackNode(batch, this.ctx.createBiquadFilter());
     bpf.type = 'bandpass';
-    initParam(bpf.frequency, 840 * pitchVar, now);
-    initParam(bpf.Q, 1.25, now);
+    initParam(bpf.frequency, 720 * pitchVar, now);
+    initParam(bpf.Q, 1.05, now);
 
     const noiseEnv = this.trackNode(batch, this.ctx.createGain());
-    const noisePeak = clampFinite(0.11 * spd, 0.02, 0.24, 0.08);
+    const noisePeak = clampFinite(0.095 * spd, 0.02, 0.22, 0.07);
     initParam(noiseEnv.gain, 0.0001, now);
-    linearRampSafe(noiseEnv.gain, noisePeak, now + 0.008, noisePeak);
+    linearRampSafe(noiseEnv.gain, noisePeak, now + 0.011, noisePeak);
     expRampSafe(noiseEnv.gain, 0.0001, now + dur, 0.0001);
 
     const thud = this.trackSource(batch, this.ctx.createOscillator());
     thud.type = 'sine';
-    initParam(thud.frequency, 112 * pitchVar, now);
-    expRampSafe(thud.frequency, 46, now + 0.065, 28);
+    initParam(thud.frequency, 102 * pitchVar, now);
+    expRampSafe(thud.frequency, 44, now + 0.065, 28);
 
     const thudEnv = this.trackNode(batch, this.ctx.createGain());
-    const thudPeak = clampFinite(0.12 * spd, 0.02, 0.25, 0.08);
+    const thudPeak = clampFinite(0.10 * spd, 0.02, 0.22, 0.07);
     initParam(thudEnv.gain, 0.0001, now);
-    linearRampSafe(thudEnv.gain, thudPeak, now + 0.005, thudPeak);
-    expRampSafe(thudEnv.gain, 0.0001, now + 0.075, 0.0001);
+    linearRampSafe(thudEnv.gain, thudPeak, now + 0.007, thudPeak);
+    expRampSafe(thudEnv.gain, 0.0001, now + 0.078, 0.0001);
 
     const panner = this.trackNode(batch, this.ctx.createStereoPanner());
     initParam(panner.pan, pan, now);
@@ -312,36 +312,36 @@ export class Footsteps {
 
     const bpfMain = this.trackNode(batch, this.ctx.createBiquadFilter());
     bpfMain.type = 'bandpass';
-    initParam(bpfMain.frequency, 1780 * pitchVar, now);
-    initParam(bpfMain.Q, 2.7, now);
+    initParam(bpfMain.frequency, 1380 * pitchVar, now);
+    initParam(bpfMain.Q, 2.0, now);
 
     const bpfTransient = this.trackNode(batch, this.ctx.createBiquadFilter());
     bpfTransient.type = 'bandpass';
-    initParam(bpfTransient.frequency, 3250 * pitchVar, now);
-    initParam(bpfTransient.Q, 3.2, now);
+    initParam(bpfTransient.frequency, 2350 * pitchVar, now);
+    initParam(bpfTransient.Q, 2.4, now);
 
     const mainEnv = this.trackNode(batch, this.ctx.createGain());
-    const mainPeak = clampFinite(0.135 * spd, 0.02, 0.28, 0.09);
+    const mainPeak = clampFinite(0.105 * spd, 0.02, 0.24, 0.075);
     initParam(mainEnv.gain, 0.0001, now);
-    linearRampSafe(mainEnv.gain, mainPeak, now + 0.003, mainPeak);
+    linearRampSafe(mainEnv.gain, mainPeak, now + 0.005, mainPeak);
     expRampSafe(mainEnv.gain, 0.0001, now + dur, 0.0001);
 
     const transientEnv = this.trackNode(batch, this.ctx.createGain());
-    const transPeak = clampFinite(0.065 * spd, 0.01, 0.16, 0.045);
+    const transPeak = clampFinite(0.042 * spd, 0.008, 0.12, 0.032);
     initParam(transientEnv.gain, 0.0001, now);
-    linearRampSafe(transientEnv.gain, transPeak, now + 0.002, transPeak);
-    expRampSafe(transientEnv.gain, 0.0001, now + 0.024, 0.0001);
+    linearRampSafe(transientEnv.gain, transPeak, now + 0.004, transPeak);
+    expRampSafe(transientEnv.gain, 0.0001, now + 0.026, 0.0001);
 
     const stoneBody = this.trackSource(batch, this.ctx.createOscillator());
     stoneBody.type = 'sine';
-    initParam(stoneBody.frequency, 156 * pitchVar, now);
-    expRampSafe(stoneBody.frequency, 66, now + 0.045, 35);
+    initParam(stoneBody.frequency, 142 * pitchVar, now);
+    expRampSafe(stoneBody.frequency, 62, now + 0.048, 35);
 
     const bodyEnv = this.trackNode(batch, this.ctx.createGain());
-    const bodyPeak = clampFinite(0.095 * spd, 0.01, 0.22, 0.065);
+    const bodyPeak = clampFinite(0.08 * spd, 0.01, 0.18, 0.055);
     initParam(bodyEnv.gain, 0.0001, now);
-    linearRampSafe(bodyEnv.gain, bodyPeak, now + 0.003, bodyPeak);
-    expRampSafe(bodyEnv.gain, 0.0001, now + 0.05, 0.0001);
+    linearRampSafe(bodyEnv.gain, bodyPeak, now + 0.004, bodyPeak);
+    expRampSafe(bodyEnv.gain, 0.0001, now + 0.052, 0.0001);
 
     const panner = this.trackNode(batch, this.ctx.createStereoPanner());
     initParam(panner.pan, pan, now);
@@ -404,14 +404,14 @@ export class Footsteps {
 
     const splashBpf = this.trackNode(batch, this.ctx.createBiquadFilter());
     splashBpf.type = 'bandpass';
-    initParam(splashBpf.frequency, 1850 * pitchVar, now);
-    initParam(splashBpf.Q, 0.9, now);
-    expRampSafe(splashBpf.frequency, 620 * pitchVar, now + splashDur, 220);
+    initParam(splashBpf.frequency, 1420 * pitchVar, now);
+    initParam(splashBpf.Q, 0.8, now);
+    expRampSafe(splashBpf.frequency, 480 * pitchVar, now + splashDur, 200);
 
     const splashEnv = this.trackNode(batch, this.ctx.createGain());
-    const splashPeak = clampFinite(0.165 * spd * (0.55 + 0.45 * dFactor), 0.02, 0.34, 0.12);
+    const splashPeak = clampFinite(0.135 * spd * (0.55 + 0.45 * dFactor), 0.02, 0.28, 0.10);
     initParam(splashEnv.gain, 0.0001, now);
-    linearRampSafe(splashEnv.gain, splashPeak, now + 0.016, splashPeak);
+    linearRampSafe(splashEnv.gain, splashPeak, now + 0.022, splashPeak);
     expRampSafe(splashEnv.gain, 0.0001, now + splashDur, 0.0001);
 
     const waveDur = 0.12 + 0.1 * dFactor;
@@ -466,18 +466,18 @@ export class Footsteps {
       const dropletCount = waterDepth > 0.35 ? 3 : 2;
       for (let i = 0; i < dropletCount; i++) {
         const t0 = now + 0.045 + i * this.rng.range(0.038, 0.068);
-        const dropDur = 0.032;
-        const dropFreq = this.rng.range(2350, 3850);
+        const dropDur = 0.042;
+        const dropFreq = this.rng.range(1650, 2650);
 
         const dropOsc = this.trackSource(batch, this.ctx.createOscillator());
         dropOsc.type = 'sine';
         initParam(dropOsc.frequency, dropFreq, t0);
-        expRampSafe(dropOsc.frequency, dropFreq * 1.18, t0 + dropDur, 800);
+        expRampSafe(dropOsc.frequency, dropFreq * 1.15, t0 + dropDur, 800);
 
         const dropEnv = this.trackNode(batch, this.ctx.createGain());
-        const dropAmp = clampFinite(0.032 * dFactor, 0.005, 0.06, 0.02);
+        const dropAmp = clampFinite(0.022 * dFactor, 0.004, 0.045, 0.016);
         initParam(dropEnv.gain, 0.0001, t0);
-        linearRampSafe(dropEnv.gain, dropAmp, t0 + 0.003, dropAmp);
+        linearRampSafe(dropEnv.gain, dropAmp, t0 + 0.004, dropAmp);
         expRampSafe(dropEnv.gain, 0.0001, t0 + dropDur, 0.0001);
 
         const dropPan = this.trackNode(batch, this.ctx.createStereoPanner());

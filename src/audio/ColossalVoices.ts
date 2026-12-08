@@ -16,6 +16,13 @@ import {
   setTargetSafe
 } from './audioUtils';
 
+const INITIAL_CALL_DELAY_MIN_SEC = 20.0;
+const INITIAL_CALL_DELAY_MAX_SEC = 38.0;
+const AUTONOMOUS_INTERVAL_MIN_SEC = 52.0;
+const AUTONOMOUS_INTERVAL_MAX_SEC = 96.0;
+const EMITTER_COOLDOWN_AFTER_END_SEC = 32.0;
+const GLOBAL_CALL_STAGGER_SEC = 16.0;
+
 interface ColossalEmitter {
   readonly id: string;
   readonly species: ColossalSpecies;
@@ -32,6 +39,7 @@ interface ColossalEmitter {
   lastFocused: boolean;
   lastState: ColossalState;
   nextCallSec: number;
+  cooldownUntilSimSec: number;
   activeVoices: number;
   // DeepLeviathan continuous surface surge
   surgeBrownSource?: AudioBufferSourceNode;
@@ -61,6 +69,8 @@ export class ColossalVoices {
   private focusTargetId: string | null = null;
   private focused = false;
   private tempCounter = 0;
+  private elapsedSimSec = 0.0;
+  private lastGlobalAutonomousCallSimSec = -Infinity;
   private disposed = false;
 
   private readonly tmpHeadPos = new THREE.Vector3();
@@ -132,6 +142,7 @@ export class ColossalVoices {
     }
 
     const safeDt = clampFinite(dt, 0.0, 0.1, 1 / 60);
+    this.elapsedSimSec += safeDt;
     const now = this.ctx.currentTime;
     this.sweepRetiringEmitters(now);
     const seenIds = new Set<string>();
@@ -197,24 +208,28 @@ export class ColossalVoices {
         emitter.surgeBpf
       ) {
         const activity = clampFinite(colossal.getSurfaceActivity(), 0.0, 1.0, 0.0);
-        setTargetSafe(emitter.surgeLpf.frequency, 95 + 260 * activity, now, 0.22, 120);
-        setTargetSafe(emitter.surgeBpf.frequency, 280 + 520 * activity, now, 0.22, 340);
+        setTargetSafe(emitter.surgeLpf.frequency, 85 + 210 * activity, now, 0.25, 110);
+        setTargetSafe(emitter.surgeBpf.frequency, 240 + 400 * activity, now, 0.25, 280);
         setTargetSafe(
           emitter.surgeGain.gain,
-          clampFinite(activity * 0.28, 0.0001, 0.32, 0.0001),
+          clampFinite(activity * 0.24, 0.0001, 0.26, 0.0001),
           now,
-          0.25,
+          0.28,
           0.0001
         );
       }
 
-      // Autonomous vocal scheduling
+      // Contemplative autonomous vocal scheduling
       const enteredGaze = emitter.lastState !== 'gazing' && currentState === 'gazing';
       emitter.lastState = currentState;
 
       if (currentState !== 'departing') {
         emitter.nextCallSec -= safeDt;
-        if (enteredGaze || emitter.nextCallSec <= 0) {
+        const emitterCooldownClear = this.elapsedSimSec >= emitter.cooldownUntilSimSec;
+        const globalStaggerClear =
+          this.elapsedSimSec - this.lastGlobalAutonomousCallSimSec >= GLOBAL_CALL_STAGGER_SEC;
+
+        if ((emitter.nextCallSec <= 0 || enteredGaze) && emitterCooldownClear && globalStaggerClear) {
           colossal.getVelocity(this.tmpVel);
           this.tmpDir.set(hx - playerPos.x, hy - playerPos.y, hz - playerPos.z);
           const radialVel =
@@ -222,8 +237,21 @@ export class ColossalVoices {
               ? clampFinite(this.tmpVel.dot(this.tmpDir) / dist, -30, 30, 0)
               : 0;
 
-          this.synthesizeSpeciesPhrase(emitter, radialVel);
-          emitter.nextCallSec = this.rng.range(11.0, 23.0);
+          const phraseDur = this.synthesizeSpeciesPhrase(emitter, radialVel);
+          emitter.cooldownUntilSimSec =
+            this.elapsedSimSec + phraseDur + EMITTER_COOLDOWN_AFTER_END_SEC;
+          this.lastGlobalAutonomousCallSimSec = this.elapsedSimSec;
+          emitter.nextCallSec = this.rng.range(
+            AUTONOMOUS_INTERVAL_MIN_SEC,
+            AUTONOMOUS_INTERVAL_MAX_SEC
+          );
+        } else if (emitter.nextCallSec <= 0) {
+          emitter.nextCallSec =
+            Math.max(
+              emitter.cooldownUntilSimSec - this.elapsedSimSec,
+              this.lastGlobalAutonomousCallSimSec + GLOBAL_CALL_STAGGER_SEC - this.elapsedSimSec,
+              0.0
+            ) + 0.05;
         }
       }
     }
@@ -405,7 +433,8 @@ export class ColossalVoices {
       lastFocusGain: 1.0,
       lastFocused: false,
       lastState: colossal ? colossal.getState() : 'roaming',
-      nextCallSec: this.rng.range(2.2, 6.5),
+      nextCallSec: this.rng.range(INITIAL_CALL_DELAY_MIN_SEC, INITIAL_CALL_DELAY_MAX_SEC),
+      cooldownUntilSimSec: this.elapsedSimSec + INITIAL_CALL_DELAY_MIN_SEC,
       activeVoices: 0
     };
 
@@ -471,58 +500,78 @@ export class ColossalVoices {
   }
 
   private playIslandTurtleVoice(emitter: ColossalEmitter): number {
+    // Galene (Calma): deep, grounding earth-and-moss resonance with slow breathing formants
     const now = this.ctx.currentTime;
-    const totalDur = 7.2;
-    const f0 = this.rng.range(48, 57);
+    const totalDur = this.rng.range(15.2, 18.2);
+    const f0 = this.rng.range(46.0, 55.0);
     const reg = emitter.registry;
 
     const fund = reg.trackSource(this.ctx.createOscillator());
     this.parentRegistry.trackSource(fund);
     fund.type = 'sine';
     initParam(fund.frequency, f0, now);
-    linearRampSafe(fund.frequency, f0 - 6.0, now + totalDur, f0 - 4.0);
+    linearRampSafe(fund.frequency, f0 - 1.8, now + totalDur, f0 - 1.0);
 
-    const h2 = reg.trackSource(this.ctx.createOscillator());
-    this.parentRegistry.trackSource(h2);
-    h2.type = 'triangle';
-    initParam(h2.frequency, f0 * 2.0, now);
-    linearRampSafe(h2.frequency, (f0 - 6.0) * 2.0, now + totalDur, f0 * 1.9);
-    const h2Gain = reg.trackNode(this.ctx.createGain());
-    this.parentRegistry.trackNode(h2Gain);
-    initParam(h2Gain.gain, 0.36, now);
+    const hFifth = reg.trackSource(this.ctx.createOscillator());
+    this.parentRegistry.trackSource(hFifth);
+    hFifth.type = 'triangle';
+    initParam(hFifth.frequency, f0 * 1.5, now);
+    linearRampSafe(hFifth.frequency, (f0 - 1.8) * 1.5, now + totalDur, f0 * 1.48);
+    const hFifthGain = reg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(hFifthGain);
+    initParam(hFifthGain.gain, 0.24, now);
 
-    const h3 = reg.trackSource(this.ctx.createOscillator());
-    this.parentRegistry.trackSource(h3);
-    h3.type = 'sine';
-    initParam(h3.frequency, f0 * 3.0, now);
-    const h3Gain = reg.trackNode(this.ctx.createGain());
-    this.parentRegistry.trackNode(h3Gain);
-    initParam(h3Gain.gain, 0.16, now);
+    const hOct = reg.trackSource(this.ctx.createOscillator());
+    this.parentRegistry.trackSource(hOct);
+    hOct.type = 'triangle';
+    initParam(hOct.frequency, f0 * 2.0, now);
+    linearRampSafe(hOct.frequency, (f0 - 1.8) * 2.0, now + totalDur, f0 * 1.96);
+    const hOctGain = reg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(hOctGain);
+    initParam(hOctGain.gain, 0.28, now);
+
+    const hThird = reg.trackSource(this.ctx.createOscillator());
+    this.parentRegistry.trackSource(hThird);
+    hThird.type = 'sine';
+    initParam(hThird.frequency, f0 * 3.0, now);
+    const hThirdGain = reg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(hThirdGain);
+    initParam(hThirdGain.gain, 0.08, now);
 
     const vibrato = reg.trackSource(this.ctx.createOscillator());
     this.parentRegistry.trackSource(vibrato);
     vibrato.type = 'sine';
-    initParam(vibrato.frequency, 0.42, now);
+    initParam(vibrato.frequency, 0.18, now);
     const vibDepth = reg.trackNode(this.ctx.createGain());
     this.parentRegistry.trackNode(vibDepth);
-    initParam(vibDepth.gain, 1.4, now);
+    initParam(vibDepth.gain, 0.45, now);
     vibrato.connect(vibDepth);
     vibDepth.connect(fund.frequency);
+
+    const subLpf = reg.trackNode(this.ctx.createBiquadFilter());
+    this.parentRegistry.trackNode(subLpf);
+    subLpf.type = 'lowpass';
+    initParam(subLpf.frequency, 115.0, now);
+    initParam(subLpf.Q, 0.65, now);
+    const subGain = reg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(subGain);
+    initParam(subGain.gain, 0.32, now);
 
     const formant1 = reg.trackNode(this.ctx.createBiquadFilter());
     this.parentRegistry.trackNode(formant1);
     formant1.type = 'bandpass';
-    initParam(formant1.frequency, 160, now);
-    initParam(formant1.Q, 3.2, now);
-    linearRampSafe(formant1.frequency, 220, now + 3.2, 190);
-    linearRampSafe(formant1.frequency, 145, now + totalDur, 150);
+    initParam(formant1.frequency, 130.0, now);
+    initParam(formant1.Q, 1.9, now);
+    linearRampSafe(formant1.frequency, 195.0, now + 5.5, 165.0);
+    linearRampSafe(formant1.frequency, 125.0, now + totalDur, 130.0);
 
     const formant2 = reg.trackNode(this.ctx.createBiquadFilter());
     this.parentRegistry.trackNode(formant2);
     formant2.type = 'bandpass';
-    initParam(formant2.frequency, 390, now);
-    initParam(formant2.Q, 3.8, now);
-    linearRampSafe(formant2.frequency, 470, now + 3.2, 430);
+    initParam(formant2.frequency, 310.0, now);
+    initParam(formant2.Q, 2.2, now);
+    linearRampSafe(formant2.frequency, 410.0, now + 6.5, 360.0);
+    linearRampSafe(formant2.frequency, 285.0, now + totalDur, 300.0);
 
     const rumbleNoise = reg.trackSource(this.ctx.createBufferSource());
     this.parentRegistry.trackSource(rumbleNoise);
@@ -531,27 +580,36 @@ export class ColossalVoices {
     const rumbleLpf = reg.trackNode(this.ctx.createBiquadFilter());
     this.parentRegistry.trackNode(rumbleLpf);
     rumbleLpf.type = 'lowpass';
-    initParam(rumbleLpf.frequency, 88, now);
+    initParam(rumbleLpf.frequency, 78.0, now);
+    initParam(rumbleLpf.Q, 0.65, now);
     const rumbleGain = reg.trackNode(this.ctx.createGain());
     this.parentRegistry.trackNode(rumbleGain);
-    initParam(rumbleGain.gain, 0.18, now);
+    initParam(rumbleGain.gain, 0.12, now);
 
     const env = reg.trackNode(this.ctx.createGain());
     this.parentRegistry.trackNode(env);
     initParam(env.gain, 0.0001, now);
-    linearRampSafe(env.gain, 0.46, now + 1.5, 0.4);
-    linearRampSafe(env.gain, 0.36, now + 4.0, 0.32);
+    linearRampSafe(env.gain, 0.36, now + 3.2, 0.32);
+    linearRampSafe(env.gain, 0.31, now + totalDur - 5.0, 0.28);
     expRampSafe(env.gain, 0.0001, now + totalDur, 0.0001);
+
+    fund.connect(subLpf);
+    subLpf.connect(subGain);
+    subGain.connect(env);
 
     fund.connect(formant1);
     fund.connect(formant2);
-    h2.connect(h2Gain);
-    h2Gain.connect(formant1);
-    h2Gain.connect(formant2);
-    h3.connect(h3Gain);
-    h3Gain.connect(formant2);
+    hFifth.connect(hFifthGain);
+    hFifthGain.connect(formant1);
+    hFifthGain.connect(formant2);
+    hOct.connect(hOctGain);
+    hOctGain.connect(formant1);
+    hOctGain.connect(formant2);
+    hThird.connect(hThirdGain);
+    hThirdGain.connect(formant2);
     formant1.connect(env);
     formant2.connect(env);
+
     rumbleNoise.connect(rumbleLpf);
     rumbleLpf.connect(rumbleGain);
     rumbleGain.connect(env);
@@ -565,12 +623,16 @@ export class ColossalVoices {
       emitter.activeVoices = Math.max(0, emitter.activeVoices - 1);
       const nodes: AudioNode[] = [
         fund,
-        h2,
-        h2Gain,
-        h3,
-        h3Gain,
+        hFifth,
+        hFifthGain,
+        hOct,
+        hOctGain,
+        hThird,
+        hThirdGain,
         vibrato,
         vibDepth,
+        subLpf,
+        subGain,
         formant1,
         formant2,
         rumbleNoise,
@@ -583,68 +645,95 @@ export class ColossalVoices {
         reg.untrackNode(n);
         this.parentRegistry.untrackNode(n);
       }
-      reg.untrackSource(fund);
-      reg.untrackSource(h2);
-      reg.untrackSource(h3);
-      reg.untrackSource(vibrato);
-      reg.untrackSource(rumbleNoise);
-      this.parentRegistry.untrackSource(fund);
-      this.parentRegistry.untrackSource(h2);
-      this.parentRegistry.untrackSource(h3);
-      this.parentRegistry.untrackSource(vibrato);
-      this.parentRegistry.untrackSource(rumbleNoise);
+      const sources: AudioScheduledSourceNode[] = [
+        fund,
+        hFifth,
+        hOct,
+        hThird,
+        vibrato,
+        rumbleNoise
+      ];
+      for (const s of sources) {
+        reg.untrackSource(s);
+        this.parentRegistry.untrackSource(s);
+      }
     };
 
     const offset = this.rng.range(0, Math.max(0.2, this.brownNoiseBuffer.duration - 0.5));
     fund.start(now);
-    h2.start(now);
-    h3.start(now);
+    hFifth.start(now);
+    hOct.start(now);
+    hThird.start(now);
     vibrato.start(now);
     rumbleNoise.start(now, offset);
 
-    fund.stop(now + totalDur + 0.05);
-    h2.stop(now + totalDur + 0.05);
-    h3.stop(now + totalDur + 0.05);
-    vibrato.stop(now + totalDur + 0.05);
-    rumbleNoise.stop(now + totalDur + 0.05);
+    hFifth.stop(now + totalDur + 0.04);
+    hOct.stop(now + totalDur + 0.04);
+    hThird.stop(now + totalDur + 0.04);
+    vibrato.stop(now + totalDur + 0.04);
+    rumbleNoise.stop(now + totalDur + 0.04);
+    fund.stop(now + totalDur + 0.06);
 
     return totalDur;
   }
 
   private playSkyRayVoice(emitter: ColossalEmitter, radialVel: number): number {
+    // Nephele (Leveza): weightless skyborne serenity with wind-flute, F-Lydian choir & chimes
     const now = this.ctx.currentTime;
-    const totalDur = 8.4;
+    const totalDur = this.rng.range(17.4, 21.6);
     const reg = emitter.registry;
-    const doppler = clampFinite(1.0 - radialVel / 340.0, 0.94, 1.06, 1.0);
-    // Airy F Lydian choir chord
-    const chord = [174.61, 261.63, 392.0, 493.88];
+    const doppler = clampFinite(1.0 - radialVel / 340.0, 0.96, 1.04, 1.0);
+    const chord = [174.61, 261.63, 392.0, 493.88, 659.25];
+
+    const choirLpf = reg.trackNode(this.ctx.createBiquadFilter());
+    this.parentRegistry.trackNode(choirLpf);
+    choirLpf.type = 'lowpass';
+    initParam(choirLpf.frequency, 1650.0, now);
+    initParam(choirLpf.Q, 0.65, now);
 
     const windNoise = reg.trackSource(this.ctx.createBufferSource());
     this.parentRegistry.trackSource(windNoise);
     windNoise.buffer = this.pinkNoiseBuffer;
     windNoise.loop = true;
+
     const windBpf = reg.trackNode(this.ctx.createBiquadFilter());
     this.parentRegistry.trackNode(windBpf);
     windBpf.type = 'bandpass';
-    initParam(windBpf.frequency, 1120 * doppler, now);
-    initParam(windBpf.Q, 2.8, now);
+    initParam(windBpf.frequency, 940.0 * doppler, now);
+    initParam(windBpf.Q, 2.4, now);
+
+    const windLpf = reg.trackNode(this.ctx.createBiquadFilter());
+    this.parentRegistry.trackNode(windLpf);
+    windLpf.type = 'lowpass';
+    initParam(windLpf.frequency, 1850.0, now);
+    initParam(windLpf.Q, 0.7, now);
+
     const windGain = reg.trackNode(this.ctx.createGain());
     this.parentRegistry.trackNode(windGain);
-    initParam(windGain.gain, 0.075, now);
+    initParam(windGain.gain, 0.045, now);
 
     const env = reg.trackNode(this.ctx.createGain());
     this.parentRegistry.trackNode(env);
     initParam(env.gain, 0.0001, now);
-    linearRampSafe(env.gain, 0.3, now + 2.1, 0.25);
-    linearRampSafe(env.gain, 0.25, now + 4.8, 0.22);
+    linearRampSafe(env.gain, 0.28, now + 3.8, 0.24);
+    linearRampSafe(env.gain, 0.23, now + totalDur - 6.0, 0.20);
     expRampSafe(env.gain, 0.0001, now + totalDur, 0.0001);
 
+    choirLpf.connect(env);
     windNoise.connect(windBpf);
-    windBpf.connect(windGain);
+    windBpf.connect(windLpf);
+    windLpf.connect(windGain);
     windGain.connect(env);
     env.connect(emitter.panner);
 
-    const createdNodes: AudioNode[] = [windNoise, windBpf, windGain, env];
+    const createdNodes: AudioNode[] = [
+      choirLpf,
+      windNoise,
+      windBpf,
+      windLpf,
+      windGain,
+      env
+    ];
     const createdSources: AudioScheduledSourceNode[] = [windNoise];
 
     for (let i = 0; i < chord.length; i++) {
@@ -653,34 +742,100 @@ export class ColossalVoices {
       this.parentRegistry.trackSource(oscA);
       oscA.type = 'sine';
       initParam(oscA.frequency, f, now);
-      initParam(oscA.detune, -5.0, now);
+      initParam(oscA.detune, -5.5, now);
+      linearRampSafe(oscA.detune, -5.5 + this.rng.range(-2.5, 2.5), now + totalDur, -5.5);
 
       const oscB = reg.trackSource(this.ctx.createOscillator());
       this.parentRegistry.trackSource(oscB);
       oscB.type = 'sine';
       initParam(oscB.frequency, f, now);
       initParam(oscB.detune, 5.5, now);
+      linearRampSafe(oscB.detune, 5.5 + this.rng.range(-2.5, 2.5), now + totalDur, 5.5);
 
       const voiceGain = reg.trackNode(this.ctx.createGain());
       this.parentRegistry.trackNode(voiceGain);
-      initParam(voiceGain.gain, 0.22, now);
+      initParam(voiceGain.gain, 0.15, now);
 
       oscA.connect(voiceGain);
       oscB.connect(voiceGain);
-      voiceGain.connect(env);
+      voiceGain.connect(choirLpf);
 
       createdNodes.push(oscA, oscB, voiceGain);
       createdSources.push(oscA, oscB);
 
       oscA.start(now);
       oscB.start(now);
-      oscA.stop(now + totalDur + 0.05);
-      oscB.stop(now + totalDur + 0.05);
+      oscA.stop(now + totalDur + 0.04);
+      oscB.stop(now + totalDur + 0.04);
+    }
+
+    // Gossamer high-altitude wind-flute
+    const fluteOsc = reg.trackSource(this.ctx.createOscillator());
+    this.parentRegistry.trackSource(fluteOsc);
+    fluteOsc.type = 'sine';
+    initParam(fluteOsc.frequency, 523.25 * doppler, now);
+    linearRampSafe(fluteOsc.frequency, 659.25 * doppler, now + 6.5, 600.0);
+    linearRampSafe(fluteOsc.frequency, 587.33 * doppler, now + totalDur, 580.0);
+
+    const fluteVib = reg.trackSource(this.ctx.createOscillator());
+    this.parentRegistry.trackSource(fluteVib);
+    fluteVib.type = 'sine';
+    initParam(fluteVib.frequency, 0.28, now);
+    const fluteVibDepth = reg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(fluteVibDepth);
+    initParam(fluteVibDepth.gain, 1.6, now);
+    fluteVib.connect(fluteVibDepth);
+    fluteVibDepth.connect(fluteOsc.frequency);
+
+    const fluteGain = reg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(fluteGain);
+    initParam(fluteGain.gain, 0.13, now);
+    fluteOsc.connect(fluteGain);
+    fluteGain.connect(choirLpf);
+
+    createdNodes.push(fluteOsc, fluteVib, fluteVibDepth, fluteGain);
+    createdSources.push(fluteOsc, fluteVib);
+    fluteOsc.start(now);
+    fluteVib.start(now);
+    fluteOsc.stop(now + totalDur + 0.04);
+    fluteVib.stop(now + totalDur + 0.04);
+
+    // Delicate crystalline wind-chime overtones
+    const chimeNotes = [
+      { offset: 4.5, hz: 783.99 },
+      { offset: 8.0, hz: 987.77 },
+      { offset: 11.2, hz: 1318.51 }
+    ];
+    for (const c of chimeNotes) {
+      const t0 = now + c.offset;
+      const tEnd = Math.min(now + totalDur, t0 + 5.2);
+      if (tEnd <= t0 + 0.6) {
+        continue;
+      }
+      const chimeFreq = clampFinite(c.hz * doppler, 400.0, 1450.0, 880.0);
+      const chimeOsc = reg.trackSource(this.ctx.createOscillator());
+      this.parentRegistry.trackSource(chimeOsc);
+      chimeOsc.type = 'sine';
+      initParam(chimeOsc.frequency, chimeFreq, t0);
+
+      const chimeEnv = reg.trackNode(this.ctx.createGain());
+      this.parentRegistry.trackNode(chimeEnv);
+      initParam(chimeEnv.gain, 0.0001, t0);
+      linearRampSafe(chimeEnv.gain, 0.032, t0 + 0.45, 0.025);
+      expRampSafe(chimeEnv.gain, 0.0001, tEnd, 0.0001);
+
+      chimeOsc.connect(chimeEnv);
+      chimeEnv.connect(choirLpf);
+
+      createdNodes.push(chimeOsc, chimeEnv);
+      createdSources.push(chimeOsc);
+      chimeOsc.start(t0);
+      chimeOsc.stop(Math.min(now + totalDur + 0.04, tEnd + 0.03));
     }
 
     const offset = this.rng.range(0, Math.max(0.2, this.pinkNoiseBuffer.duration - 0.5));
     windNoise.start(now, offset);
-    windNoise.stop(now + totalDur + 0.05);
+    windNoise.stop(now + totalDur + 0.06);
 
     emitter.activeVoices++;
     let cleaned = false;
@@ -703,26 +858,68 @@ export class ColossalVoices {
   }
 
   private playTallStriderVoice(emitter: ColossalEmitter): number {
+    // Penthos (Tristeza, luto): tender bittersweet pastoral cello / reed-horn sigh (ZERO horror)
     const now = this.ctx.currentTime;
-    const totalDur = 6.6;
+    const totalDur = this.rng.range(14.5, 17.2);
     const reg = emitter.registry;
-    const fBase = this.rng.range(118, 146);
+    const fBase = this.rng.pick([130.81, 146.83, 164.81, 174.61]);
 
-    const carrier = reg.trackSource(this.ctx.createOscillator());
-    this.parentRegistry.trackSource(carrier);
-    carrier.type = 'triangle';
-    initParam(carrier.frequency, fBase, now);
-    linearRampSafe(carrier.frequency, fBase * 1.25, now + 1.4, fBase * 1.2);
-    expRampSafe(carrier.frequency, fBase * 0.88, now + totalDur, 70);
+    const applyMelodicContour = (param: AudioParam, mult: number): void => {
+      initParam(param, fBase * mult, now);
+      linearRampSafe(param, fBase * 1.18921 * mult, now + 3.4, fBase * 1.18 * mult);
+      linearRampSafe(param, fBase * 1.12246 * mult, now + 7.2, fBase * 1.12 * mult);
+      expRampSafe(param, fBase * 0.8909 * mult, now + totalDur, 70.0);
+    };
 
-    const mod = reg.trackSource(this.ctx.createOscillator());
-    this.parentRegistry.trackSource(mod);
-    mod.type = 'sine';
-    initParam(mod.frequency, fBase * 2.0, now);
-    const modGain = reg.trackNode(this.ctx.createGain());
-    this.parentRegistry.trackNode(modGain);
-    initParam(modGain.gain, fBase * 0.55, now);
-    expRampSafe(modGain.gain, fBase * 0.14, now + 2.4, 8);
+    const celloBody = reg.trackSource(this.ctx.createOscillator());
+    this.parentRegistry.trackSource(celloBody);
+    celloBody.type = 'triangle';
+    applyMelodicContour(celloBody.frequency, 1.0);
+
+    const celloFund = reg.trackSource(this.ctx.createOscillator());
+    this.parentRegistry.trackSource(celloFund);
+    celloFund.type = 'sine';
+    applyMelodicContour(celloFund.frequency, 1.0);
+    const celloFundGain = reg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(celloFundGain);
+    initParam(celloFundGain.gain, 0.62, now);
+
+    const celloOvertone = reg.trackSource(this.ctx.createOscillator());
+    this.parentRegistry.trackSource(celloOvertone);
+    celloOvertone.type = 'sine';
+    applyMelodicContour(celloOvertone.frequency, 2.0);
+    const celloOvertoneGain = reg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(celloOvertoneGain);
+    initParam(celloOvertoneGain.gain, 0.15, now);
+    linearRampSafe(celloOvertoneGain.gain, 0.04, now + totalDur - 2.0, 0.05);
+
+    const celloSubDrone = reg.trackSource(this.ctx.createOscillator());
+    this.parentRegistry.trackSource(celloSubDrone);
+    celloSubDrone.type = 'sine';
+    initParam(celloSubDrone.frequency, fBase * 0.5, now);
+    const celloSubGain = reg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(celloSubGain);
+    initParam(celloSubGain.gain, 0.16, now);
+
+    const vibrato = reg.trackSource(this.ctx.createOscillator());
+    this.parentRegistry.trackSource(vibrato);
+    vibrato.type = 'sine';
+    initParam(vibrato.frequency, 0.38, now);
+    const vibDepth = reg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(vibDepth);
+    initParam(vibDepth.gain, 0.0001, now);
+    linearRampSafe(vibDepth.gain, 1.1, now + 3.5, 0.8);
+    vibrato.connect(vibDepth);
+    vibDepth.connect(celloBody.frequency);
+    vibDepth.connect(celloFund.frequency);
+
+    const hornLpf = reg.trackNode(this.ctx.createBiquadFilter());
+    this.parentRegistry.trackNode(hornLpf);
+    hornLpf.type = 'lowpass';
+    initParam(hornLpf.frequency, 620.0, now);
+    initParam(hornLpf.Q, 0.85, now);
+    linearRampSafe(hornLpf.frequency, 920.0, now + 3.8, 760.0);
+    linearRampSafe(hornLpf.frequency, 420.0, now + totalDur, 460.0);
 
     const breathNoise = reg.trackSource(this.ctx.createBufferSource());
     this.parentRegistry.trackSource(breathNoise);
@@ -731,55 +928,60 @@ export class ColossalVoices {
     const breathBpf = reg.trackNode(this.ctx.createBiquadFilter());
     this.parentRegistry.trackNode(breathBpf);
     breathBpf.type = 'bandpass';
-    initParam(breathBpf.frequency, 540, now);
-    initParam(breathBpf.Q, 3.2, now);
-    const breathGain = reg.trackNode(this.ctx.createGain());
-    this.parentRegistry.trackNode(breathGain);
-    initParam(breathGain.gain, 0.085, now);
+    initParam(breathBpf.frequency, 460.0, now);
+    initParam(breathBpf.Q, 2.4, now);
     const breathLpf = reg.trackNode(this.ctx.createBiquadFilter());
     this.parentRegistry.trackNode(breathLpf);
     breathLpf.type = 'lowpass';
-    initParam(breathLpf.frequency, 1180, now);
-    initParam(breathLpf.Q, 1.1, now);
-
-    const hornLpf = reg.trackNode(this.ctx.createBiquadFilter());
-    this.parentRegistry.trackNode(hornLpf);
-    hornLpf.type = 'lowpass';
-    initParam(hornLpf.frequency, 1180, now);
-    initParam(hornLpf.Q, 1.1, now);
+    initParam(breathLpf.frequency, 880.0, now);
+    initParam(breathLpf.Q, 0.7, now);
+    const breathGain = reg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(breathGain);
+    initParam(breathGain.gain, 0.048, now);
 
     const env = reg.trackNode(this.ctx.createGain());
     this.parentRegistry.trackNode(env);
     initParam(env.gain, 0.0001, now);
-    linearRampSafe(env.gain, 0.4, now + 0.8, 0.35);
-    linearRampSafe(env.gain, 0.32, now + 3.1, 0.28);
+    linearRampSafe(env.gain, 0.32, now + 2.8, 0.28);
+    linearRampSafe(env.gain, 0.27, now + totalDur - 5.2, 0.24);
     expRampSafe(env.gain, 0.0001, now + totalDur, 0.0001);
 
-    mod.connect(modGain);
-    modGain.connect(carrier.frequency);
-    carrier.connect(hornLpf);
+    celloBody.connect(hornLpf);
+    celloFund.connect(celloFundGain);
+    celloFundGain.connect(hornLpf);
+    celloOvertone.connect(celloOvertoneGain);
+    celloOvertoneGain.connect(hornLpf);
+    celloSubDrone.connect(celloSubGain);
+    celloSubGain.connect(hornLpf);
     hornLpf.connect(env);
+
     breathNoise.connect(breathBpf);
-    breathBpf.connect(breathGain);
-    breathGain.connect(breathLpf);
-    breathLpf.connect(env);
+    breathBpf.connect(breathLpf);
+    breathLpf.connect(breathGain);
+    breathGain.connect(env);
     env.connect(emitter.panner);
 
     emitter.activeVoices++;
     let cleaned = false;
-    carrier.onended = (): void => {
+    celloBody.onended = (): void => {
       if (cleaned) return;
       cleaned = true;
       emitter.activeVoices = Math.max(0, emitter.activeVoices - 1);
       const nodes: AudioNode[] = [
-        carrier,
-        mod,
-        modGain,
+        celloBody,
+        celloFund,
+        celloFundGain,
+        celloOvertone,
+        celloOvertoneGain,
+        celloSubDrone,
+        celloSubGain,
+        vibrato,
+        vibDepth,
+        hornLpf,
         breathNoise,
         breathBpf,
-        breathGain,
         breathLpf,
-        hornLpf,
+        breathGain,
         env
       ];
       for (const n of nodes) {
@@ -787,110 +989,197 @@ export class ColossalVoices {
         reg.untrackNode(n);
         this.parentRegistry.untrackNode(n);
       }
-      reg.untrackSource(carrier);
-      reg.untrackSource(mod);
-      reg.untrackSource(breathNoise);
-      this.parentRegistry.untrackSource(carrier);
-      this.parentRegistry.untrackSource(mod);
-      this.parentRegistry.untrackSource(breathNoise);
+      const sources: AudioScheduledSourceNode[] = [
+        celloBody,
+        celloFund,
+        celloOvertone,
+        celloSubDrone,
+        vibrato,
+        breathNoise
+      ];
+      for (const s of sources) {
+        reg.untrackSource(s);
+        this.parentRegistry.untrackSource(s);
+      }
     };
 
     const offset = this.rng.range(0, Math.max(0.2, this.pinkNoiseBuffer.duration - 0.5));
-    carrier.start(now);
-    mod.start(now);
+    celloBody.start(now);
+    celloFund.start(now);
+    celloOvertone.start(now);
+    celloSubDrone.start(now);
+    vibrato.start(now);
     breathNoise.start(now, offset);
-    carrier.stop(now + totalDur + 0.05);
-    mod.stop(now + totalDur + 0.05);
-    breathNoise.stop(now + totalDur + 0.05);
+
+    celloFund.stop(now + totalDur + 0.04);
+    celloOvertone.stop(now + totalDur + 0.04);
+    celloSubDrone.stop(now + totalDur + 0.04);
+    vibrato.stop(now + totalDur + 0.04);
+    breathNoise.stop(now + totalDur + 0.04);
+    celloBody.stop(now + totalDur + 0.06);
 
     return totalDur;
   }
 
   private playDeepLeviathanVoice(emitter: ColossalEmitter): number {
+    // Thaumas (Espanto): vast oceanic whale-song with sub-resonance bloom & cathedral harmonics
     const now = this.ctx.currentTime;
-    const totalDur = 7.4;
+    const totalDur = this.rng.range(16.8, 20.6);
     const reg = emitter.registry;
-    const fStart = this.rng.range(130, 165);
+    const fStart = this.rng.pick([87.31, 98.0, 110.0, 130.81]);
 
-    const carrier = reg.trackSource(this.ctx.createOscillator());
-    this.parentRegistry.trackSource(carrier);
-    carrier.type = 'sine';
-    initParam(carrier.frequency, fStart, now);
-    linearRampSafe(carrier.frequency, fStart * 1.48, now + 2.4, fStart * 1.4);
-    linearRampSafe(carrier.frequency, fStart * 1.12, now + 4.8, fStart * 1.1);
-    expRampSafe(carrier.frequency, fStart * 0.85, now + totalDur, 70);
+    const applyWhaleContour = (param: AudioParam): void => {
+      initParam(param, fStart, now);
+      linearRampSafe(param, fStart * 1.4983, now + 4.2, fStart * 1.45);
+      linearRampSafe(param, fStart * 1.3348, now + 9.2, fStart * 1.3);
+      linearRampSafe(param, fStart * 1.1225, now + 13.5, fStart * 1.1);
+      expRampSafe(param, fStart * 0.9439, now + totalDur, 55.0);
+    };
 
-    const mod = reg.trackSource(this.ctx.createOscillator());
-    this.parentRegistry.trackSource(mod);
-    mod.type = 'sine';
-    initParam(mod.frequency, fStart * 2.0, now);
-    const modGain = reg.trackNode(this.ctx.createGain());
-    this.parentRegistry.trackNode(modGain);
-    initParam(modGain.gain, fStart * 0.28, now);
+    const carrierA = reg.trackSource(this.ctx.createOscillator());
+    this.parentRegistry.trackSource(carrierA);
+    carrierA.type = 'sine';
+    applyWhaleContour(carrierA.frequency);
+
+    const carrierB = reg.trackSource(this.ctx.createOscillator());
+    this.parentRegistry.trackSource(carrierB);
+    carrierB.type = 'sine';
+    applyWhaleContour(carrierB.frequency);
+    initParam(carrierB.detune, 6.5, now);
+    const carrierBGain = reg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(carrierBGain);
+    initParam(carrierBGain.gain, 0.72, now);
 
     const vibrato = reg.trackSource(this.ctx.createOscillator());
     this.parentRegistry.trackSource(vibrato);
     vibrato.type = 'sine';
-    initParam(vibrato.frequency, 0.55, now);
+    initParam(vibrato.frequency, 0.34, now);
     const vibGain = reg.trackNode(this.ctx.createGain());
     this.parentRegistry.trackNode(vibGain);
-    initParam(vibGain.gain, 3.2, now);
+    initParam(vibGain.gain, 2.1, now);
     vibrato.connect(vibGain);
-    vibGain.connect(carrier.frequency);
+    vibGain.connect(carrierA.frequency);
+    vibGain.connect(carrierB.frequency);
 
     const songLpf = reg.trackNode(this.ctx.createBiquadFilter());
     this.parentRegistry.trackNode(songLpf);
     songLpf.type = 'lowpass';
-    initParam(songLpf.frequency, 840, now);
-    initParam(songLpf.Q, 1.1, now);
+    initParam(songLpf.frequency, 720.0, now);
+    initParam(songLpf.Q, 0.85, now);
+    linearRampSafe(songLpf.frequency, 1080.0, now + 4.8, 920.0);
+    linearRampSafe(songLpf.frequency, 520.0, now + totalDur, 560.0);
 
     const env = reg.trackNode(this.ctx.createGain());
     this.parentRegistry.trackNode(env);
     initParam(env.gain, 0.0001, now);
-    linearRampSafe(env.gain, 0.42, now + 1.1, 0.36);
-    linearRampSafe(env.gain, 0.34, now + 4.2, 0.3);
+    linearRampSafe(env.gain, 0.35, now + 3.0, 0.31);
+    linearRampSafe(env.gain, 0.28, now + totalDur - 5.5, 0.25);
     expRampSafe(env.gain, 0.0001, now + totalDur, 0.0001);
 
-    mod.connect(modGain);
-    modGain.connect(carrier.frequency);
-    carrier.connect(songLpf);
+    // Cavernous sub-resonance bloom
+    const subBloom = reg.trackSource(this.ctx.createOscillator());
+    this.parentRegistry.trackSource(subBloom);
+    subBloom.type = 'sine';
+    initParam(subBloom.frequency, fStart * 0.5, now);
+    const subEnv = reg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(subEnv);
+    initParam(subEnv.gain, 0.0001, now);
+    linearRampSafe(subEnv.gain, 0.24, now + 4.5, 0.20);
+    linearRampSafe(subEnv.gain, 0.18, now + totalDur - 5.5, 0.16);
+    expRampSafe(subEnv.gain, 0.0001, now + totalDur, 0.0001);
+
+    // Shimmering cathedral upper harmonics
+    const haloOsc1 = reg.trackSource(this.ctx.createOscillator());
+    this.parentRegistry.trackSource(haloOsc1);
+    haloOsc1.type = 'sine';
+    initParam(haloOsc1.frequency, fStart * 3.0, now);
+
+    const haloOsc2 = reg.trackSource(this.ctx.createOscillator());
+    this.parentRegistry.trackSource(haloOsc2);
+    haloOsc2.type = 'sine';
+    initParam(haloOsc2.frequency, fStart * 4.0, now);
+    initParam(haloOsc2.detune, 4.0, now);
+
+    const haloLpf = reg.trackNode(this.ctx.createBiquadFilter());
+    this.parentRegistry.trackNode(haloLpf);
+    haloLpf.type = 'lowpass';
+    initParam(haloLpf.frequency, 1950.0, now);
+    initParam(haloLpf.Q, 0.65, now);
+
+    const haloEnv = reg.trackNode(this.ctx.createGain());
+    this.parentRegistry.trackNode(haloEnv);
+    initParam(haloEnv.gain, 0.0001, now);
+    linearRampSafe(haloEnv.gain, 0.095, now + 5.2, 0.08);
+    linearRampSafe(haloEnv.gain, 0.07, now + totalDur - 5.5, 0.06);
+    expRampSafe(haloEnv.gain, 0.0001, now + totalDur, 0.0001);
+
+    carrierA.connect(songLpf);
+    carrierB.connect(carrierBGain);
+    carrierBGain.connect(songLpf);
     songLpf.connect(env);
     env.connect(emitter.panner);
 
+    subBloom.connect(subEnv);
+    subEnv.connect(emitter.panner);
+
+    haloOsc1.connect(haloLpf);
+    haloOsc2.connect(haloLpf);
+    haloLpf.connect(haloEnv);
+    haloEnv.connect(emitter.panner);
+
     emitter.activeVoices++;
     let cleaned = false;
-    carrier.onended = (): void => {
+    carrierA.onended = (): void => {
       if (cleaned) return;
       cleaned = true;
       emitter.activeVoices = Math.max(0, emitter.activeVoices - 1);
       const nodes: AudioNode[] = [
-        carrier,
-        mod,
-        modGain,
+        carrierA,
+        carrierB,
+        carrierBGain,
         vibrato,
         vibGain,
         songLpf,
-        env
+        env,
+        subBloom,
+        subEnv,
+        haloOsc1,
+        haloOsc2,
+        haloLpf,
+        haloEnv
       ];
       for (const n of nodes) {
         safeDisconnect(n);
         reg.untrackNode(n);
         this.parentRegistry.untrackNode(n);
       }
-      reg.untrackSource(carrier);
-      reg.untrackSource(mod);
-      reg.untrackSource(vibrato);
-      this.parentRegistry.untrackSource(carrier);
-      this.parentRegistry.untrackSource(mod);
-      this.parentRegistry.untrackSource(vibrato);
+      const sources: AudioScheduledSourceNode[] = [
+        carrierA,
+        carrierB,
+        vibrato,
+        subBloom,
+        haloOsc1,
+        haloOsc2
+      ];
+      for (const s of sources) {
+        reg.untrackSource(s);
+        this.parentRegistry.untrackSource(s);
+      }
     };
 
-    carrier.start(now);
-    mod.start(now);
+    carrierA.start(now);
+    carrierB.start(now);
     vibrato.start(now);
-    carrier.stop(now + totalDur + 0.05);
-    mod.stop(now + totalDur + 0.05);
-    vibrato.stop(now + totalDur + 0.05);
+    subBloom.start(now);
+    haloOsc1.start(now);
+    haloOsc2.start(now);
+
+    carrierB.stop(now + totalDur + 0.04);
+    vibrato.stop(now + totalDur + 0.04);
+    subBloom.stop(now + totalDur + 0.04);
+    haloOsc1.stop(now + totalDur + 0.04);
+    haloOsc2.stop(now + totalDur + 0.04);
+    carrierA.stop(now + totalDur + 0.06);
 
     return totalDur;
   }
@@ -914,6 +1203,8 @@ export class ColossalVoices {
     this.emitters.clear();
     this.focusTargetId = null;
     this.focused = false;
+    this.elapsedSimSec = 0.0;
+    this.lastGlobalAutonomousCallSimSec = -Infinity;
   }
 
   public dispose(): void {

@@ -66,3 +66,19 @@ Para inspecao direta dos 4 Colossais juntos: adicione `?debugColossals=1` na URL
 1. **Refinamento Estetico *Kappa* e `IslandTurtle`:** extracao de 56 quadros de referencia, reconstrucao completa do pescoco longo/sinuoso e cabeca quelonia nobre com bico fechado, casco-ilha com flora densa e cipós musgosos, nuvens sem granulacao e otimizacao de shaders elevando o desempenho para **70–103 FPS** (`<= 14,3 ms/quadro` na GTX 1650).
 2. **Passe 1 -> Passe 2:** eliminacao do erro de console do Pointer Lock com fallback completo de exploracao livre (`WASD` + arraste/`Q`/`E` + `F`), bloqueio do botao `Entrar` ate a conclusao da erosao inicial, reposicionamento do toast de status no topo, persistencia dos sliders de volume, sincronia de Seed na URL, desobstrucao da vista inicial e melhor separacao cromatica entre amanhecer, por do sol e noite bioluminescente.
 3. **Passe 2 -> Passe 3 (Fechamento v1.0.0):** ajuste da crista do mirante pos-`Entrar`, sincronia de transicao dos overlays, fechamento automatico do menu apos `Gerar Novo Vale`, persistencia em `localStorage` de volumes/qualidade, refinamento multi-ponto do `ColossalFocus` (incluindo offsets do `TallStrider`), paridade de `.dispose()` na troca de Seed, validacao do grafo Web Audio e zero erros de TypeScript, build, console ou WebGL.
+
+---
+
+## 7. Etapa 7 — Polimento Sonoro Relaxante e Vozes dos Colossais
+
+- **Paisagem sonora mais macia e relaxante:** `AudioEngine.ts` ganhou filtro passa-baixa aveludado no retorno do vale, amortecimento de agudos na malha de shimmer e teto transparente no master mantendo picos abaixo de `-1.0 dBFS`. `EtherealMusic.ts` ganhou ataques mais suaves na harpa, piano com feltro e sinos, pausas de silencio alargadas para o vento e o rio respirarem, e `Ambience3D.ts` / `Footsteps.ts` tiveram agudos aspereos suavizados em agua, brisa, fauna noturna e passos.
+- **Vozes por personalidade (100% contemplativas, sem dissonancia pesada):**
+  - `Galene` (`island_turtle` — Calma): ressonancia grave de terra e musgo em ~15,2–18,2s com formantes lentos e decaimento longo.
+  - `Penthos` (`tall_strider` — Tristeza, luto): lamento poetico de violoncelo e palheta doce em ~14,5–17,2s, sem qualquer tom sombrio ou de terror.
+  - `Thaumas` (`deep_leviathan` — Espanto): canto oceanico de baleia em ~16,8–20,6s com sub-ressonancia e harmonicos brilhantes.
+  - `Nephele` (`sky_ray` — Leveza): flauta de altitude, coro aberto em Fa Lidio e sinos de vento em ~17,4–21,6s.
+- **Agendamento raro e respeitoso:** silencio inicial de 20–38s ao surgir, intervalos autonomos de 52–96s por Colossal, trava de 32s apos o fim da frase contra spam de olhar (`gazing`) e revezamento minimo de 16s entre Colossais coexistentes.
+- **Backup do audio anterior:** os 6 arquivos originais de `src/audio/` foram salvos sem alteracoes em `backups/audio/v1_pre_overhaul/`. Para restaurar a versao anterior no PowerShell a partir da raiz do projeto:
+```powershell
+Copy-Item -Force "backups\audio\v1_pre_overhaul\*.ts" "src\audio\"
+```
