@@ -31,3 +31,6 @@ qa_*.mjs
 qa_*.js
 qa_*.ts
 .agents/
+
+# Knowledge graph
+graphify-out/
