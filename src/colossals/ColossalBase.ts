@@ -597,6 +597,9 @@ export function createColossalMistMaterial(
   return { material, uniforms };
 }
 
+export const COLOSSAL_GROUND_FOG_CULL_DIST = 480.0;
+export const COLOSSAL_SKY_OVERHEAD_CULL_DIST = 820.0;
+
 export abstract class ColossalBase {
   public readonly id: string;
   public readonly species: ColossalSpecies;
@@ -726,6 +729,23 @@ export abstract class ColossalBase {
     out.center.copy(this.root.position);
     out.radius = this.boundingRadius * 1.25;
     return out;
+  }
+
+  public isWithinFogVisibility(
+    cameraPosition: THREE.Vector3,
+    sphere = this.getWorldCullingSphere(this.cullingSphere)
+  ): boolean {
+    const centerDist = sphere.center.distanceTo(cameraPosition);
+    const nearestDist = centerDist - sphere.radius;
+    if (this.species === 'sky_ray') {
+      const rayY =
+        (sphere.center.y + sphere.radius * 0.5 - cameraPosition.y) /
+        Math.max(1.0, centerDist);
+      const skyCutoff =
+        rayY > 0.22 ? COLOSSAL_SKY_OVERHEAD_CULL_DIST : COLOSSAL_GROUND_FOG_CULL_DIST;
+      return nearestDist <= skyCutoff;
+    }
+    return nearestDist <= COLOSSAL_GROUND_FOG_CULL_DIST;
   }
 
   public getVelocity(out = new THREE.Vector3()): THREE.Vector3 {

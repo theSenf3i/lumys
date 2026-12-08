@@ -152,10 +152,12 @@ void main() {
     skyColor += moonColor * (moonHalo + moonDisk * 1.15 * mare) * moonVis * moonHorizonMask;
   }
 
-  // Seamless horizon blend matching fog.glsl scatter target at viewDir.y <= 0.04
+  // Seamless dense mist horizon blend matching fog.glsl 420m closure across low-to-mid horizon angles
   vec3 horizonColor = computeFogScatterColor(viewDir);
-  float horizonBlend = smoothstep(0.04, 0.15, viewDir.y);
+  float horizonBlend = smoothstep(0.12, 0.30, viewDir.y);
   vec3 finalSky = mix(horizonColor, skyColor, horizonBlend);
+  // Keep a soft mist-veiled trace of solar radiance glowing through low-elevation dawn/sunset mist
+  finalSky += sunRadiance * (1.0 - horizonBlend) * 0.32 * smoothstep(-0.02, 0.10, viewDir.y);
 
   gl_FragColor = vec4(max(finalSky, vec3(0.0)), 1.0);
 }

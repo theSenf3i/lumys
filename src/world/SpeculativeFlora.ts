@@ -32,6 +32,7 @@ interface ParticleUniforms extends SharedUniformsMap {
 const HALF_WORLD = WORLD_SIZE * 0.5;
 const TOTAL_PARTICLE_CAPACITY = 3400;
 const SPEC_CHUNK_GRID = 6;
+const SPEC_FOG_CULL_CUTOFF = 460.0;
 const WATER_SPORE_MAX_DIST_SQ = 360.0 * 360.0;
 
 interface LocalParticleBatch {
@@ -597,7 +598,7 @@ export class SpeculativeFlora {
     this.spatialChunks.push(
       ...buildSpatialInstancedChunks(baseGeom, material, matrices, {
         gridCount: SPEC_CHUNK_GRID,
-        maxDistance,
+        maxDistance: Math.min(maxDistance, SPEC_FOG_CULL_CUTOFF),
         layer: 1,
         densityScale: preset.grassDensityScale,
         scaleByDensity,
@@ -750,7 +751,7 @@ export class SpeculativeFlora {
       tryPlaceReed(wx, wz, 0.85, 1.35);
     }
 
-    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 420.0, 1.0);
+    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 445.0, 1.0);
   }
 
   private buildSporeBlossoms(

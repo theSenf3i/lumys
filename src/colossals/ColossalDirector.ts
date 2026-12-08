@@ -121,8 +121,9 @@ export class ColossalDirector {
         continue;
       }
       const sphere = colossal.getWorldCullingSphere(this.cullSphere);
-      const nearestDist = sphere.center.distanceTo(cameraPosition) - sphere.radius;
-      const show = nearestDist <= 1250.0 && frustum.intersectsSphere(sphere);
+      const show =
+        colossal.isWithinFogVisibility(cameraPosition, sphere) &&
+        frustum.intersectsSphere(sphere);
       colossal.root.visible = show;
       if (show) {
         visible++;

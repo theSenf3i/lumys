@@ -8,12 +8,12 @@ import type { TerrainData } from '../core/TerrainData';
 
 const CHUNK_GRID = 8;
 const CHUNK_SIZE = WORLD_SIZE / CHUNK_GRID;
-const LOD0_SWITCH_DISTANCE = 320.0;
-const LOD1_SWITCH_DISTANCE = 680.0;
+const LOD0_SWITCH_DISTANCE = 220.0;
+const LOD1_SWITCH_DISTANCE = 360.0;
 const SKIRT_DEPTH = -4.0;
-const HORIZON_FOG_DIST = 815.0;
-const HORIZON_MAX_RAY_Y = 0.045;
-const FAR_TERRAIN_CUTOFF = 1120.0;
+const HORIZON_FOG_DIST = 445.0;
+const HORIZON_MAX_RAY_Y = 0.14;
+const FAR_TERRAIN_CUTOFF = 485.0;
 
 class BoundedTerrainMesh extends THREE.Mesh {
   public boundingBox: THREE.Box3;

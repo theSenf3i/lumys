@@ -84,7 +84,7 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth,
           float sampleDepth = readDepth(sampleUv);
           float sDist = -getViewZ(sampleDepth);
           float skyVis = smoothstep(cameraFar * 0.62, cameraFar * 0.90, sDist);
-          float farMistVis = smoothstep(220.0, 720.0, sDist) * 0.42;
+          float farMistVis = smoothstep(180.0, 420.0, sDist) * 0.34;
           float openVis = max(skyVis, farMistVis);
           if (openVis > 0.002) {
             vec3 sampleColor = texture2D(inputBuffer, sampleUv).rgb;
@@ -97,15 +97,15 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth,
       }
     }
 
-    float radialFalloff = 1.0 - smoothstep(0.20, 1.32, rayDist);
+    float radialFalloff = pow(1.0 - smoothstep(0.12, 1.15, rayDist), 1.35);
     float fgAtten = mix(0.24, 1.0, smoothstep(8.0, 78.0, viewDist));
     // Modulate radial shaft with crisp angular sunbeam streaks (Kappa theatrical rays)
     float rayAngle = atan(uv.y - uSunUv.y, (uv.x - uSunUv.x) * aspect);
     float streakA = godRayNoise1D(rayAngle * 14.0 + uTime * 0.04);
     float streakB = godRayNoise1D(rayAngle * 31.0 - uTime * 0.06 + 7.3);
-    float streakProfile = mix(0.38, 1.62, smoothstep(0.26, 0.84, streakA * 0.62 + streakB * 0.38));
+    float streakProfile = mix(0.52, 1.24, smoothstep(0.24, 0.86, streakA * 0.62 + streakB * 0.38));
 
-    radialAccum = accum * broadPhase * radialFalloff * screenGate * streakProfile * fgAtten * 1.75;
+    radialAccum = accum * broadPhase * radialFalloff * screenGate * streakProfile * fgAtten * 1.20;
   }
 
   // Layer B: Theatrical diagonal volumetric sunbeam curtains slicing across valley & canopies
@@ -119,24 +119,24 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth,
   float band1 = godRayNoise1D(across * 5.6 + uTime * 0.025 + 1.7);
   float band2 = godRayNoise1D(across * 13.0 - uTime * 0.040 + 9.2);
   float band3 = godRayNoise1D(across * 23.0 + uTime * 0.055 + 4.1);
-  float beamRibbon = smoothstep(0.32, 0.82, band1 * 0.52 + band2 * 0.34 + band3 * 0.14);
+  float beamRibbon = smoothstep(0.28, 0.86, band1 * 0.52 + band2 * 0.34 + band3 * 0.14);
 
   // Diagonal rays enter brightly from the upper sky/canopy and slice through valley mist
   float alongEnv = smoothstep(-0.78, 0.42, along) * smoothstep(0.02, 0.48, uv.y + 0.14);
   float depthSlice = smoothstep(18.0, 175.0, viewDist) * mix(1.0, 0.44, selfSky);
   float sideLightAlign = 0.46 + 0.54 * pow(clamp(dot(viewDir, uActiveLightDir) * 0.5 + 0.5, 0.0, 1.0), 1.4);
-  float diagonalAccum = beamRibbon * alongEnv * depthSlice * sideLightAlign * mix(0.32, 0.13, uLightIsMoon);
+  float diagonalAccum = beamRibbon * alongEnv * depthSlice * sideLightAlign * mix(0.18, 0.085, uLightIsMoon);
 
-  // Combine both layers cleanly with smooth soft-clip so rays stay dramatic without milky glare
+  // Combine both layers cleanly with smooth soft-clip so rays stay gentle and ethereal without milky glare
   float rawEnergy = (radialAccum + diagonalAccum) * elevGate * mistBoost * uActiveLightIntensity;
-  float shapedEnergy = rawEnergy / (1.0 + rawEnergy * 1.65);
-  shapedEnergy = min(shapedEnergy, mix(0.36, 0.16, uLightIsMoon));
+  float shapedEnergy = rawEnergy / (1.0 + rawEnergy * 2.45);
+  shapedEnergy = min(shapedEnergy, mix(0.14, 0.065, uLightIsMoon));
 
   // Warm golden-amber / sunlit chartreuse-gold by day; serene silver-cyan by night
   vec3 dayGold = vec3(1.0, 0.86, 0.46);
   vec3 dayChartreuse = vec3(0.84, 0.96, 0.42);
   float highSun = smoothstep(0.18, 0.65, uActiveLightDir.y);
-  vec3 dayShaftTint = mix(uActiveLightColor * dayGold * 1.18, mix(uActiveLightColor, dayChartreuse, 0.42), highSun * 0.55);
+  vec3 dayShaftTint = mix(uActiveLightColor * dayGold * 1.04, mix(uActiveLightColor, dayChartreuse, 0.42), highSun * 0.55);
   vec3 moonShaftTint = vec3(0.56, 0.78, 1.0);
   vec3 finalRayColor = mix(dayShaftTint, moonShaftTint, uLightIsMoon);
 
@@ -265,11 +265,11 @@ export class VolumetricGodRaysEffect extends Effect {
 
     if (useMoon) {
       this.uActiveLightColor.copy(this.moonTintColor);
-      this.uniforms.get('uActiveLightIntensity')!.value = 0.55;
+      this.uniforms.get('uActiveLightIntensity')!.value = 0.21;
     } else {
       this.uActiveLightColor.copy(u.uSunColor.value);
       const sunI = Number.isFinite(u.uSunIntensity.value) ? u.uSunIntensity.value : 1.0;
-      this.uniforms.get('uActiveLightIntensity')!.value = clamp(sunI * 0.44, 0.0, 1.35);
+      this.uniforms.get('uActiveLightIntensity')!.value = clamp(sunI * 0.18, 0.0, 0.52);
     }
 
     this.uniforms.get('uHeightFogDensity')!.value = Number.isFinite(u.uHeightFogDensity.value)

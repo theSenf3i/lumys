@@ -9,7 +9,7 @@ import type { TerrainData } from '../core/TerrainData';
 const WATER_SEGMENTS = 160;
 const OBLIQUE_CLIP_BIAS = 0.003;
 const WATER_BOUNDS_GRID = 16;
-const WATER_VISIBLE_HORIZON_SQ = 800.0 * 800.0;
+const WATER_VISIBLE_HORIZON_SQ = 460.0 * 460.0;
 
 interface WaterUniforms extends SharedUniformsMap {
   uTextureMatrix: THREE.IUniform<THREE.Matrix4>;

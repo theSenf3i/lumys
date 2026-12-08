@@ -1286,7 +1286,7 @@ export class Foliage {
       this.spatialChunks.push(
         ...buildSpatialInstancedChunks(entry.trunkGeom, trunkMat, entry.matrices, {
           gridCount: TREE_BOULDER_CHUNK_GRID,
-          maxDistance: 820.0,
+          maxDistance: 465.0,
           layer: 0,
           densityScale: 1.0,
           scaleByDensity: false,
@@ -1295,7 +1295,7 @@ export class Foliage {
         }),
         ...buildSpatialInstancedChunks(entry.canopyGeom, canopyMat, entry.matrices, {
           gridCount: TREE_BOULDER_CHUNK_GRID,
-          maxDistance: 820.0,
+          maxDistance: 465.0,
           layer: 0,
           densityScale: 1.0,
           scaleByDensity: false,
@@ -1457,7 +1457,7 @@ export class Foliage {
       this.spatialChunks.push(
         ...buildSpatialInstancedChunks(geoms[v], this.boulderMaterial, mats, {
           gridCount: TREE_BOULDER_CHUNK_GRID,
-          maxDistance: 680.0,
+          maxDistance: 465.0,
           layer: 0,
           densityScale: 1.0,
           scaleByDensity: false,

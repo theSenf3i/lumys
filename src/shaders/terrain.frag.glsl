@@ -39,7 +39,7 @@ void main() {
   bool isReflectionPass = cameraPosition.y < uWaterLevel;
 
   float edgeDist = max(abs(vWorldPos.x), abs(vWorldPos.z));
-  if (edgeDist >= 995.0 || (camDist >= 760.0 && (-V.y) <= 0.036)) {
+  if (edgeDist >= 995.0 || (camDist >= 422.0 && vWorldPos.y < 275.0)) {
     gl_FragColor = vec4(computeFogScatterColor(-V), 1.0);
     return;
   }
@@ -92,6 +92,9 @@ void main() {
   vec3 colShadowTeal = srgbToLinear(vec3(0.0471, 0.2118, 0.2196));      // #0C3638 deep cool teal-emerald shadow
   vec3 colRootMidnight = srgbToLinear(vec3(0.0510, 0.1333, 0.1608));    // #0D2229 velvety midnight-teal bed
   vec3 colEmerald = srgbToLinear(vec3(0.1804, 0.5608, 0.2431));         // #2E8F3E lush vibrant emerald
+  vec3 colMossSoil = srgbToLinear(vec3(0.1412, 0.3686, 0.2157));        // #245E37 lush shaded emerald-moss earth
+  vec3 colWarmMeadowEarth = srgbToLinear(vec3(0.2863, 0.4314, 0.2078)); // #496E35 rich mossy olive meadow-soil
+  vec3 colReadableShadowTeal = srgbToLinear(vec3(0.1176, 0.2667, 0.3294)); // #1E4454 luminous shaded teal-indigo
   vec3 colChartreuse = srgbToLinear(vec3(0.7098, 0.9020, 0.2392));      // #B5E63D electric sunlit chartreuse-gold
   vec3 colRiverSand = srgbToLinear(vec3(0.5490, 0.4314, 0.2980));       // #8C6E4C warm riverbank earth
   vec3 colCobaltSlate = srgbToLinear(vec3(0.1451, 0.2667, 0.4392));     // #254470 cool painted cerulean/cobalt-slate
@@ -105,12 +108,13 @@ void main() {
   // 1. Rich emerald & chartreuse painted meadow vs deep teal-emerald root bed beneath 3D grass
   float patchTone = smoothstep(0.22, 0.78, macroMeadow * 0.58 + midPatch * 0.42);
   float dabStep = smoothstep(0.32, 0.68, patchTone);
-  vec3 farMeadow = mix(colShadowTeal * 1.25, colEmerald, 0.35 + 0.65 * dabStep);
-  farMeadow = mix(farMeadow, colChartreuse * 0.92, smoothstep(0.52, 0.88, patchTone) * 0.58);
-  farMeadow = mix(farMeadow, colShadowTeal * 1.15, smoothstep(0.45, 0.88, moisture) * 0.44);
+  vec3 farMeadow = mix(colMossSoil, colEmerald, 0.38 + 0.62 * dabStep);
+  farMeadow = mix(farMeadow, colChartreuse * 0.90, smoothstep(0.52, 0.88, patchTone) * 0.54);
+  farMeadow = mix(farMeadow, colMossSoil * 1.05, smoothstep(0.45, 0.88, moisture) * 0.38);
 
-  vec3 nearRootBed = mix(colShadowTeal * 0.82, colShadowTeal * 1.25, 0.38 + 0.55 * patchTone);
-  nearRootBed = mix(nearRootBed, colEmerald * 0.72, strokeGroup * 0.44);
+  vec3 nearRootBed = mix(colMossSoil * 0.92, colWarmMeadowEarth, 0.30 + 0.50 * patchTone);
+  nearRootBed = mix(nearRootBed, colEmerald * 0.92, strokeGroup * 0.48);
+  nearRootBed = mix(nearRootBed, colRiverSand * 0.62, (1.0 - moisture) * (1.0 - strokeGroup) * 0.22);
 
   float grassFadeDist = mix(106.0, 152.0, uQualityLevel);
   float alpineGrassCutoff = 1.0 - smoothstep(132.0, 172.0, vWorldPos.y);
@@ -128,7 +132,7 @@ void main() {
 
   if (bankZone > 0.005 || submergedMask > 0.005) {
     float bankMoisture = smoothstep(0.26, 0.76, moisture);
-    vec3 bankColor = mix(colCobaltSlate * 0.85, colShadowTeal * 1.45, bankMoisture * smoothstep(0.28, 0.72, midPatch));
+    vec3 bankColor = mix(colCobaltSlate * 0.92, mix(colMossSoil, colRiverSand * 0.85, 0.35), bankMoisture * smoothstep(0.28, 0.72, midPatch));
     float stoneFade = isReflectionPass ? 0.0 : (1.0 - smoothstep(16.0, 56.0, camDist));
     float pBlend = stoneFade > 0.02
       ? mix(0.5, kappaBrushPatch(vWorldPos.xz * 2.1 + warp * 0.8), stoneFade)
@@ -141,7 +145,7 @@ void main() {
     bankColor = mix(bankColor, pebbleColor, (smoothstep(0.28, 0.72, pBlend) * 0.58 + 0.16) * 0.54);
     surfaceAlbedo = mix(surfaceAlbedo, bankColor, bankZone * (0.40 + 0.50 * submergedMask));
 
-    vec3 riverbedColor = mix(pebbleColor * 0.86, colShadowTeal * 0.82, smoothstep(0.22, 2.0, waterDepth));
+    vec3 riverbedColor = mix(pebbleColor * 0.90, colMossSoil * 0.72, smoothstep(0.22, 2.0, waterDepth));
     surfaceAlbedo = mix(surfaceAlbedo, riverbedColor, submergedMask);
   }
 
@@ -163,7 +167,7 @@ void main() {
 
   // Wet shoreline darkening
   float wetness = smoothstep(0.65, -0.05, vWorldPos.y - uWaterLevel) * (1.0 - totalRockWeight * 0.45);
-  surfaceAlbedo *= mix(1.0, 0.65, wetness * 0.82);
+  surfaceAlbedo *= mix(1.0, 0.76, wetness * 0.78);
 
   // Broad painted brushstroke normal perturbation (zero fine noisy shimmer)
   float reliefScalar = mix(strokePatch * 0.35, rockFacet * 0.65 + rockBroadPlane * 0.35, totalRockWeight);
@@ -188,7 +192,7 @@ void main() {
   // Nocturnal flora shifts smoothly into rich moonlit cyan-indigo
   float floraMask = (1.0 - totalRockWeight) * (1.0 - submergedMask);
   float effectiveGrassBed = grassBedCover * floraMask * (1.0 - bankZone * 0.65);
-  vec3 nightFloraTint = vec3(max(luma(surfaceAlbedo), 0.015)) * vec3(0.36, 0.74, 1.14);
+  vec3 nightFloraTint = vec3(max(luma(surfaceAlbedo), 0.045)) * vec3(0.42, 0.82, 1.24);
   surfaceAlbedo = mix(surfaceAlbedo, nightFloraTint, nightFactor * floraMask * 0.66);
 
   // Blazing warm golden-lime sunlit key on meadows & warm amber-ochre on cliffs
@@ -197,7 +201,7 @@ void main() {
   vec3 sunWarmRock = vec3(sunLuma) * vec3(1.20, 0.94, 0.56);
   vec3 balancedSunColor = mix(uSunColor, sunGoldenFlora, (0.28 + 0.44 * lowSun) * floraMask);
   balancedSunColor = mix(balancedSunColor, sunWarmRock, (0.22 + 0.36 * lowSun) * (1.0 - floraMask));
-  float grassCanopySunTrans = mix(1.0, 0.22 + 0.16 * patchTone, effectiveGrassBed);
+  float grassCanopySunTrans = mix(1.0, 0.58 + 0.24 * patchTone, effectiveGrassBed);
   vec3 directSun = balancedSunColor * uSunIntensity * celSun * sunVis * 1.04 * grassCanopySunTrans;
 
   // Dramatic nocturnal moonlight key + crisp ridge rim
@@ -205,23 +209,23 @@ void main() {
   float moonCel = kappaCelRamp(moonNdl, brushTerm);
   float moonVis = smoothstep(-0.05, 0.24, uMoonDir.y) * (1.0 - sunVis * 0.86);
   float moonRim = kappaRimOutline(perturbedN, V, uMoonDir, 0.18, 0.14) * (0.45 + 0.55 * totalRockWeight);
-  vec3 directMoon = colMoonSilver * (moonCel * 0.26 + moonRim * 0.28) * moonVis * mix(1.0, 0.55, effectiveGrassBed);
+  vec3 directMoon = colMoonSilver * (moonCel * 0.32 + moonRim * 0.28) * moonVis * mix(1.0, 0.78, effectiveGrassBed);
 
   // Deep, velvety, richly colored chiaroscuro shadow fill (NO flat washed-out ambient!)
   float skyHemi = 0.48 + 0.52 * perturbedN.y;
-  float shadowSide = saturate(max(1.0 - celSun * sunVis, effectiveGrassBed * 0.76));
-  vec3 deepColoredShadow = mix(colRootMidnight, colShadowIndigo, 0.55);
-  deepColoredShadow = mix(deepColoredShadow, colShadowViolet, 0.35 + 0.30 * lowSun);
-  deepColoredShadow = mix(deepColoredShadow, uShadowTintColor * 1.35, 0.40);
+  float shadowSide = saturate(max(1.0 - celSun * sunVis, effectiveGrassBed * 0.28));
+  vec3 deepColoredShadow = mix(colReadableShadowTeal, colShadowIndigo * 1.55, 0.48);
+  deepColoredShadow = mix(deepColoredShadow, colShadowViolet * 1.45, 0.28 + 0.24 * lowSun);
+  deepColoredShadow = mix(deepColoredShadow, uShadowTintColor * 1.85, 0.36);
 
-  vec3 shadowChromaShift = mix(vec3(0.56, 0.92, 1.48), vec3(0.58, 0.84, 1.56), totalRockWeight);
-  vec3 shadowAlbedo = mix(surfaceAlbedo, surfaceAlbedo * shadowChromaShift, shadowSide * 0.58 * (1.0 - nightFactor));
+  vec3 shadowChromaShift = mix(vec3(0.70, 0.96, 1.32), vec3(0.68, 0.88, 1.44), totalRockWeight);
+  vec3 shadowAlbedo = mix(surfaceAlbedo, surfaceAlbedo * shadowChromaShift, shadowSide * 0.42 * (1.0 - nightFactor));
 
-  vec3 skyFill = uAmbientSkyColor * skyHemi * mix(0.32, 0.44, sunVis);
-  vec3 shadowFill = deepColoredShadow * (0.68 + 0.28 * skyHemi) * mix(0.74, 1.02, sunVis);
-  vec3 ambientLight = mix(skyFill, shadowFill, shadowSide * 0.82);
-  ambientLight += uAmbientSkyColor * (0.08 * lowSun * sunVis) + deepColoredShadow * (0.24 * nightFactor);
-  ambientLight *= mix(1.0, 0.62, effectiveGrassBed);
+  vec3 skyFill = uAmbientSkyColor * skyHemi * mix(0.46, 0.58, sunVis);
+  vec3 shadowFill = deepColoredShadow * (0.85 + 0.30 * skyHemi) * mix(0.92, 1.18, sunVis) + uAmbientSkyColor * (0.14 * skyHemi);
+  vec3 ambientLight = mix(skyFill, shadowFill, shadowSide * 0.72);
+  ambientLight += uAmbientSkyColor * (0.12 * lowSun * sunVis) + deepColoredShadow * (0.42 * nightFactor) + uAmbientSkyColor * (0.28 * nightFactor);
+  ambientLight *= mix(1.0, 0.85, effectiveGrassBed);
 
   // Concave curvature & rock plane AO
   float curvatureAO = clamp(1.0 - max(vCurvature, 0.0) * 0.28, 0.48, 1.0);
