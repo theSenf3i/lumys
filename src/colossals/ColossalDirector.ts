@@ -34,16 +34,23 @@ interface SpeciesSlotState {
   readonly spawnProbability: number;
 }
 
+export const MAX_ACTIVE_COLOSSALS = 2;
+const GLOBAL_STAGGER_MIN_SEC = 120.0;
+const GLOBAL_STAGGER_MAX_SEC = 210.0;
+const SPAWN_CHECK_INTERVAL_SEC = 8.0;
+
 export class ColossalDirector {
   private readonly scene: THREE.Scene;
   private readonly terrainData: TerrainData;
   private readonly shared: SharedUniformsContext;
   private readonly onRipple?: (x: number, z: number, strength: number) => void;
   private readonly debugMode: boolean;
+  private readonly directorRng: SeedRNG;
 
   private readonly slots = new Map<ColossalSpecies, SpeciesSlotState>();
   private readonly activeList: ColossalBase[] = [];
   private readonly lastPlayerPos = new THREE.Vector3();
+  private globalSpawnCooldown = 0.0;
   private debugInitialized = false;
   private disposed = false;
 
@@ -54,14 +61,14 @@ export class ColossalDirector {
     this.onRipple = options.onRipple;
     this.debugMode = Boolean(options.debugColossals);
 
-    const directorRng = options.seedRng.fork('director');
-    const earlySpecies = directorRng.pick(ALL_COLOSSAL_SPECIES);
+    this.directorRng = options.seedRng.fork('director');
+    const earlySpecies = this.directorRng.pick(ALL_COLOSSAL_SPECIES);
 
     const probMap: Record<ColossalSpecies, number> = {
-      island_turtle: 0.16,
-      sky_ray: 0.24,
-      tall_strider: 0.18,
-      deep_leviathan: 0.20
+      island_turtle: 0.09,
+      sky_ray: 0.14,
+      tall_strider: 0.10,
+      deep_leviathan: 0.11
     };
 
     for (const species of ALL_COLOSSAL_SPECIES) {
@@ -69,15 +76,15 @@ export class ColossalDirector {
       const initialCooldown = this.debugMode
         ? 0.0
         : species === earlySpecies
-          ? speciesRng.range(8.0, 18.0)
-          : speciesRng.range(28.0, 92.0);
+          ? speciesRng.range(60.0, 115.0)
+          : speciesRng.range(160.0, 320.0);
 
       this.slots.set(species, {
         species,
         rng: speciesRng,
         active: null,
         cooldown: initialCooldown,
-        checkTimer: speciesRng.range(0.0, 3.5),
+        checkTimer: speciesRng.range(0.0, SPAWN_CHECK_INTERVAL_SEC),
         spawnCount: 0,
         spawnProbability: probMap[species]
       });
@@ -236,17 +243,31 @@ export class ColossalDirector {
       }
     }
 
-    let listChanged = false;
+    if (!this.debugMode && this.globalSpawnCooldown > 0) {
+      this.globalSpawnCooldown = Math.max(0.0, this.globalSpawnCooldown - safeDt);
+    }
 
+    let listChanged = false;
+    let activeCount = 0;
+
+    // Pass 1: update all currently active Colossals & process disposals
     for (const slot of this.slots.values()) {
       if (slot.active) {
         slot.active.update(safeDt, elapsedTime, playerPos);
         if (slot.active.isDisposed()) {
           slot.active = null;
-          slot.cooldown = this.debugMode ? 2.0 : slot.rng.range(65.0, 155.0);
+          slot.cooldown = this.debugMode ? 2.0 : slot.rng.range(190.0, 380.0);
           slot.checkTimer = 0.0;
           listChanged = true;
+        } else {
+          activeCount++;
         }
+      }
+    }
+
+    // Pass 2: tick cooldowns and roll spawns respecting MAX_ACTIVE_COLOSSALS & global stagger
+    for (const slot of this.slots.values()) {
+      if (slot.active) {
         continue;
       }
 
@@ -256,15 +277,27 @@ export class ColossalDirector {
       }
 
       if (this.debugMode) {
-        this.spawnSpecies(slot.species, playerPos);
-        listChanged = true;
+        if (this.spawnSpecies(slot.species, playerPos)) {
+          activeCount++;
+          listChanged = true;
+        }
       } else {
+        if (activeCount >= MAX_ACTIVE_COLOSSALS || this.globalSpawnCooldown > 0) {
+          continue;
+        }
         slot.checkTimer += safeDt;
-        if (slot.checkTimer >= 4.0) {
-          slot.checkTimer -= 4.0;
+        if (slot.checkTimer >= SPAWN_CHECK_INTERVAL_SEC) {
+          slot.checkTimer -= SPAWN_CHECK_INTERVAL_SEC;
           if (slot.rng.chance(slot.spawnProbability)) {
-            this.spawnSpecies(slot.species, playerPos);
-            listChanged = true;
+            const spawned = this.spawnSpecies(slot.species, playerPos);
+            if (spawned) {
+              activeCount++;
+              this.globalSpawnCooldown = this.directorRng.range(
+                GLOBAL_STAGGER_MIN_SEC,
+                GLOBAL_STAGGER_MAX_SEC
+              );
+              listChanged = true;
+            }
           }
         }
       }

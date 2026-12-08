@@ -48,3 +48,15 @@ O principal marco pós-v1 será um sistema climático procedimental e orgânico 
   - Controle suave de distância focal, profundidade de campo cinematográfica sutil e captura de tela em alta resolução sem interface diretamente para o dispositivo do jogador.
 - **Diário de Sementes (Seeds):**
   - Registro local opcional das Seeds visitadas com pequenas anotações sobre o horário do dia e os Colossais avistados em cada vale.
+
+---
+
+## 5. Sistema de Mergulho e Encontro Subaquático com Thaumas
+
+Uma expansão planejada para o lago profundo permitirá que o jogador mergulhe abaixo da superfície sem combate nem pressa:
+
+- **Exploração Subaquática Contemplativa:**
+  - Nado lento sob a superfície do lago com filtragem azulada/esmeralda de raios de sol atravessando a água, partículas suspensas e flora aquática bioluminescente à noite.
+  - Áudio submerso abafado com ressonância grave na Web Audio API, mantendo o clima sereno do vale.
+- **Olhar Silencioso de Thaumas Debaixo d'Água:**
+  - Enquanto na superfície **Thaumas** (*Espanto*) segue seu trajeto sem encarar o jogador, debaixo d'água ele poderá diminuir lentamente o ritmo de nado quando o jogador se aproximar e virar a cabeça e os barbilhões sensoriais para encarar o jogador em silêncio por alguns segundos antes de retomar sua rota nas profundezas.

@@ -18,7 +18,8 @@ interface RippleEmitter {
   cooldown: number;
 }
 
-const LEVIATHAN_CRUISE_SPEED = 4.6;
+const LEVIATHAN_SCALE = 1.85;
+const LEVIATHAN_CRUISE_SPEED = 5.4;
 const LEVIATHAN_ARC_PERIOD = 22.0;
 const LEVIATHAN_REST_Z: readonly number[] = [
   7.5, 0.5, -6.0, -12.5, -19.0, -25.5, -31.8, -37.5
@@ -95,21 +96,21 @@ export class DeepLeviathan extends ColossalBase {
   private readonly tmpUp = new THREE.Vector3();
   private readonly tmpMat4 = new THREE.Matrix4();
   private readonly tmpInvRootQuat = new THREE.Quaternion();
-  private readonly tmpGazeQuat = new THREE.Quaternion();
-  private readonly tmpGazeEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   private readonly targetNodeWorld: THREE.Vector3[] = [];
   private readonly solvedNodeWorld: THREE.Vector3[] = [];
   private readonly solvedNodeWorldQuat: THREE.Quaternion[] = [];
 
   constructor(context: ColossalSpawnContext) {
-    super(context, 'deep_leviathan', 30.0);
-    this.maxGazeYaw = 0.78;
-    this.maxGazePitch = 0.32;
-    this.roamingTimeRemaining = context.debugMode
-      ? 160.0
-      : this.rng.range(42.0, 58.0);
+    super(context, 'deep_leviathan', 56.0);
+    this.canGaze = false;
+    this.maxGazeYaw = 0.0;
+    this.maxGazePitch = 0.0;
+    this.setRoamingDuration(
+      context.debugMode ? 160.0 : this.rng.range(45.0, 65.0)
+    );
     this.angularDir = this.rng.chance(0.5) ? 1.0 : -1.0;
+    this.root.scale.setScalar(LEVIATHAN_SCALE);
 
     for (let i = 0; i < 8; i++) {
       this.targetNodeWorld.push(new THREE.Vector3());
@@ -259,11 +260,11 @@ export class DeepLeviathan extends ColossalBase {
     this.flukePivot.add(flukeMarker);
 
     this.emitters.push(
-      { anchor: headMarker, strength: 1.75, cooldown: 0.0 },
-      { anchor: dorsalMarker, strength: 1.85, cooldown: 0.14 },
-      { anchor: leftTipMarker, strength: 1.15, cooldown: 0.24 },
-      { anchor: rightTipMarker, strength: 1.15, cooldown: 0.34 },
-      { anchor: flukeMarker, strength: 1.70, cooldown: 0.44 }
+      { anchor: headMarker, strength: 2.50, cooldown: 0.0 },
+      { anchor: dorsalMarker, strength: 2.70, cooldown: 0.14 },
+      { anchor: leftTipMarker, strength: 1.65, cooldown: 0.24 },
+      { anchor: rightTipMarker, strength: 1.65, cooldown: 0.34 },
+      { anchor: flukeMarker, strength: 2.45, cooldown: 0.44 }
     );
 
     this.trackPoints.push(
@@ -287,7 +288,7 @@ export class DeepLeviathan extends ColossalBase {
       this.state = 'roaming';
       this.arcPhase = 0.42 * Math.PI;
       const pos = this.evalLakeCurve(this.theta);
-      this.currentBodyY = WATER_LEVEL - 0.55 + Math.sin(this.arcPhase) * 3.95;
+      this.currentBodyY = WATER_LEVEL - 0.80 + Math.sin(this.arcPhase) * 4.80;
       this.root.position.set(pos.x, this.currentBodyY, pos.z);
     } else {
       this.theta = this.rng.range(0, Math.PI * 2.0);
@@ -693,17 +694,17 @@ export class DeepLeviathan extends ColossalBase {
 
   private evalLakeCurve(theta: number): { x: number; z: number } {
     const lake = this.terrainData.deepWaterZone;
-    const rx = lake.radiusX * 0.56;
-    const rz = lake.radiusZ * 0.56;
-    const modX = 0.88 + 0.12 * Math.sin(theta * 2.0);
-    const modZ = 0.88 + 0.12 * Math.cos(theta * 2.0);
+    const rx = lake.radiusX * 0.70;
+    const rz = lake.radiusZ * 0.70;
+    const modX = 0.90 + 0.10 * Math.sin(theta * 2.0);
+    const modZ = 0.90 + 0.10 * Math.cos(theta * 2.0);
     let x = lake.centerX + Math.cos(theta) * rx * modX;
     let z = lake.centerZ + Math.sin(theta) * rz * modZ;
 
-    // Bank/depth guard: nudge smoothly inward toward deepWaterZone center if depth < 2.6m
+    // Bank/depth guard: nudge smoothly inward toward deepWaterZone center if depth < 3.4m
     const depth = this.terrainData.sampleWaterDepth(x, z);
-    if (depth < 2.6) {
-      const pull = clampNum((2.6 - depth) / 2.6, 0.0, 0.65);
+    if (depth < 3.4) {
+      const pull = clampNum((3.4 - depth) / 3.4, 0.0, 0.75);
       x += (lake.centerX - x) * pull;
       z += (lake.centerZ - z) * pull;
     }
@@ -752,11 +753,10 @@ export class DeepLeviathan extends ColossalBase {
     }
 
     const arcOmega = (Math.PI * 2.0) / LEVIATHAN_ARC_PERIOD;
-    const swimScale = this.state === 'gazing' ? 0.42 : 1.0;
 
     // 1. Evaluate desired world-space positions along curved lake path + porpoising + traveling swim wave
     for (let i = 0; i < 8; i++) {
-      const ds = LEVIATHAN_REST_Z[i] - LEVIATHAN_REST_Z[1];
+      const ds = (LEVIATHAN_REST_Z[i] - LEVIATHAN_REST_Z[1]) * LEVIATHAN_SCALE;
       const nodeTheta = this.theta + this.angularDir * (ds / dsPerRad);
       const curvePt = this.evalLakeCurve(nodeTheta);
       const curveAhead = this.evalLakeCurve(nodeTheta + this.angularDir * 0.06);
@@ -771,10 +771,10 @@ export class DeepLeviathan extends ColossalBase {
 
       let baseY: number;
       if (this.state === 'roaming') {
-        const nodeArc = this.arcPhase + (ds / LEVIATHAN_CRUISE_SPEED) * arcOmega * 0.88;
-        baseY = WATER_LEVEL - 0.55 + Math.sin(nodeArc) * 3.95;
+        const nodeArc = this.arcPhase + (ds / LEVIATHAN_CRUISE_SPEED) * arcOmega * 0.72;
+        baseY = WATER_LEVEL - 0.80 + Math.sin(nodeArc) * 4.80;
         const depth = this.terrainData.sampleWaterDepth(curvePt.x, curvePt.z);
-        const floorSafeY = WATER_LEVEL - Math.max(depth - 2.4, 1.4);
+        const floorSafeY = WATER_LEVEL - Math.max(depth - 3.6, 1.6);
         baseY = Math.max(baseY, floorSafeY);
       } else {
         baseY = this.currentBodyY - Math.sin(this.currentPitch) * ds;
@@ -784,8 +784,8 @@ export class DeepLeviathan extends ColossalBase {
       const tAlong = i / 7.0;
       const ampEnv = 0.14 + 0.86 * Math.pow(tAlong, 1.42);
       const wavePhase = this.swimPhase - i * 0.66;
-      const dvWave = Math.sin(wavePhase) * 2.15 * ampEnv * swimScale;
-      const latWave = Math.sin(wavePhase * 0.70 + 0.55) * 1.95 * ampEnv * swimScale;
+      const dvWave = Math.sin(wavePhase) * 2.85 * ampEnv;
+      const latWave = Math.sin(wavePhase * 0.70 + 0.55) * 2.65 * ampEnv;
 
       this.targetNodeWorld[i].set(
         curvePt.x + latX * latWave,
@@ -794,11 +794,11 @@ export class DeepLeviathan extends ColossalBase {
       );
     }
 
-    // 2. Enforce exact rest segment lengths from chest root (node 1) outward with bend-angle guard (zero pinching)
+    // 2. Enforce exact scaled segment lengths from chest root (node 1) outward with bend-angle guard (zero pinching)
     this.solvedNodeWorld[1].copy(this.targetNodeWorld[1]);
 
     // Head node 0 forward from chest node 1
-    const headSegLen = LEVIATHAN_REST_Z[0] - LEVIATHAN_REST_Z[1]; // +7.0m
+    const headSegLen = (LEVIATHAN_REST_Z[0] - LEVIATHAN_REST_Z[1]) * LEVIATHAN_SCALE;
     this.tmpDirA.subVectors(this.targetNodeWorld[0], this.solvedNodeWorld[1]);
     if (this.tmpDirA.lengthSq() < 1e-6) {
       this.tmpDirA.set(Math.sin(this.currentYaw), 0, Math.cos(this.currentYaw));
@@ -810,7 +810,7 @@ export class DeepLeviathan extends ColossalBase {
     // Tail chain nodes 2..7 backward from chest node 1
     this.tmpDirB.copy(this.tmpDirA).negate(); // previous backward direction
     for (let i = 2; i < 8; i++) {
-      const segLen = LEVIATHAN_REST_Z[i - 1] - LEVIATHAN_REST_Z[i];
+      const segLen = (LEVIATHAN_REST_Z[i - 1] - LEVIATHAN_REST_Z[i]) * LEVIATHAN_SCALE;
       this.tmpDirA.subVectors(this.targetNodeWorld[i], this.solvedNodeWorld[i - 1]);
       if (this.tmpDirA.lengthSq() < 1e-6) {
         this.tmpDirA.copy(this.tmpDirB);
@@ -849,7 +849,6 @@ export class DeepLeviathan extends ColossalBase {
 
       const bankFade = 1.0 - (i / 7.0) * 0.45;
       const bank = this.currentBank * bankFade;
-      // Tilted reference up vector for smooth banking into lake turns
       this.tmpUp.set(0, 1, 0);
       this.tmpRight.crossVectors(this.tmpUp, this.tmpFwd);
       if (this.tmpRight.lengthSq() < 1e-6) {
@@ -861,7 +860,6 @@ export class DeepLeviathan extends ColossalBase {
 
       const cosB = Math.cos(bank);
       const sinB = Math.sin(bank);
-      // Roll around local +Z (forward)
       const rx = this.tmpRight.x * cosB + this.tmpUp.x * sinB;
       const ry = this.tmpRight.y * cosB + this.tmpUp.y * sinB;
       const rz = this.tmpRight.z * cosB + this.tmpUp.z * sinB;
@@ -875,20 +873,7 @@ export class DeepLeviathan extends ColossalBase {
       this.solvedNodeWorldQuat[i].setFromRotationMatrix(this.tmpMat4);
     }
 
-    // Apply serene gaze rotation cleanly onto head (node 0) & forward chest (node 1)
-    if (this.gazeWeight > 0.001) {
-      const headYaw = this.gazeYawOffset * this.gazeWeight;
-      const headPitch = -this.gazePitchOffset * this.gazeWeight;
-      this.tmpGazeEuler.set(headPitch * 0.72, headYaw * 0.78, 0, 'YXZ');
-      this.tmpGazeQuat.setFromEuler(this.tmpGazeEuler);
-      this.solvedNodeWorldQuat[0].multiply(this.tmpGazeQuat);
-
-      this.tmpGazeEuler.set(headPitch * 0.22, headYaw * 0.24, 0, 'YXZ');
-      this.tmpGazeQuat.setFromEuler(this.tmpGazeEuler);
-      this.solvedNodeWorldQuat[1].multiply(this.tmpGazeQuat);
-    }
-
-    // 4. Write root-local positions & quaternions directly into spineNodes[0..7] and GPU skinning uniforms
+    // 4. Write root-local positions (normalized by LEVIATHAN_SCALE) & quaternions into spineNodes[0..7] and GPU uniforms
     this.root.position.copy(this.solvedNodeWorld[1]);
     this.root.rotation.set(0, this.currentYaw, 0, 'YXZ');
     this.tmpInvRootQuat.copy(this.root.quaternion).invert();
@@ -899,7 +884,8 @@ export class DeepLeviathan extends ColossalBase {
       const node = this.spineNodes[i];
       node.position
         .subVectors(this.solvedNodeWorld[i], this.root.position)
-        .applyQuaternion(this.tmpInvRootQuat);
+        .applyQuaternion(this.tmpInvRootQuat)
+        .divideScalar(LEVIATHAN_SCALE);
       node.quaternion
         .copy(this.tmpInvRootQuat)
         .multiply(this.solvedNodeWorldQuat[i]);
@@ -919,15 +905,14 @@ export class DeepLeviathan extends ColossalBase {
     _elapsedTime: number,
     _playerPos: THREE.Vector3
   ): void {
-    this.swimPhase += dt * 1.55;
+    this.swimPhase += dt * 1.42;
     this.uniforms.uAnimPhase.value = this.swimPhase;
     this.eyeUniforms.uAnimPhase.value = this.swimPhase;
     this.finUniforms.uAnimPhase.value = this.swimPhase;
 
     const lake = this.terrainData.deepWaterZone;
-    const avgRadius = Math.max(25.0, (lake.radiusX + lake.radiusZ) * 0.5 * 0.56);
-    const speedFactor = this.state === 'gazing' ? 0.35 : 1.0;
-    const omega = (LEVIATHAN_CRUISE_SPEED * speedFactor) / avgRadius;
+    const avgRadius = Math.max(30.0, (lake.radiusX + lake.radiusZ) * 0.5 * 0.70);
+    const omega = LEVIATHAN_CRUISE_SPEED / avgRadius;
     this.theta += this.angularDir * omega * dt;
 
     const pos = this.evalLakeCurve(this.theta);
@@ -963,9 +948,9 @@ export class DeepLeviathan extends ColossalBase {
     } else if (this.state === 'roaming') {
       this.roamingTimeRemaining -= dt;
       this.arcPhase += dt * ((Math.PI * 2.0) / LEVIATHAN_ARC_PERIOD);
-      targetY = WATER_LEVEL - 0.55 + Math.sin(this.arcPhase) * 3.95;
+      targetY = WATER_LEVEL - 0.80 + Math.sin(this.arcPhase) * 4.80;
       const depth = this.terrainData.sampleWaterDepth(pos.x, pos.z);
-      const floorSafeY = WATER_LEVEL - Math.max(depth - 2.4, 1.4);
+      const floorSafeY = WATER_LEVEL - Math.max(depth - 3.6, 1.6);
       targetY = Math.max(targetY, floorSafeY);
       targetPitch = -Math.cos(this.arcPhase) * 0.22;
 
@@ -975,11 +960,6 @@ export class DeepLeviathan extends ColossalBase {
       if (this.roamingTimeRemaining <= 0) {
         this.beginDeparture();
       }
-    } else if (this.state === 'gazing') {
-      targetY = WATER_LEVEL + 2.25;
-      targetPitch = -0.14;
-      this.currentBodyY += (targetY - this.currentBodyY) * (1.0 - Math.exp(-dt * 1.6));
-      this.currentPitch += (targetPitch - this.currentPitch) * (1.0 - Math.exp(-dt * 1.6));
     } else if (this.state === 'departing') {
       this.departTimer += dt;
       targetPitch = 0.30; // +X pitch tilts nose (+Z) downward in Three.js
@@ -1018,7 +998,7 @@ export class DeepLeviathan extends ColossalBase {
       emitter.cooldown = Math.max(0, emitter.cooldown - dt);
       emitter.anchor.getWorldPosition(this.tmpWorld);
       const distToSurface = Math.abs(this.tmpWorld.y - WATER_LEVEL);
-      if (distToSurface < 1.85) {
+      if (distToSurface < 2.60) {
         activeNearSurface++;
         if (emitter.cooldown <= 0 && this.onRipple) {
           this.onRipple(this.tmpWorld.x, this.tmpWorld.z, emitter.strength);
@@ -1037,8 +1017,8 @@ export class DeepLeviathan extends ColossalBase {
           maxWorldY = this.tmpWorld.y;
         }
       }
-      const effectiveMaxY = maxWorldY + 1.5;
-      if (effectiveMaxY <= WATER_LEVEL - 2.0 && this.departTimer >= 3.5) {
+      const effectiveMaxY = maxWorldY + 3.0;
+      if (effectiveMaxY <= WATER_LEVEL - 2.5 && this.departTimer >= 3.5) {
         this.markDisposed();
       }
     }

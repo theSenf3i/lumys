@@ -615,16 +615,20 @@ export abstract class ColossalBase {
   protected focused = false;
   protected focusedDwellTime = 0;
 
+  protected canGaze = true;
   protected gazeWeight = 0;
   protected gazeYawOffset = 0;
   protected gazePitchOffset = 0;
   protected gazeHoldTimer = 0;
   protected gazeReturning = false;
   protected gazeCooldown = 14.0;
-  protected maxGazeYaw = 0.72;
-  protected maxGazePitch = 0.28;
+  protected maxGazeYaw = 1.92;
+  protected maxGazePitch = 0.56;
+  protected hasCompletedVisitGaze = false;
+  protected scheduledGazeProgress = 0.40;
 
-  protected roamingTimeRemaining = 120.0;
+  protected totalRoamingDuration = 60.0;
+  protected roamingTimeRemaining = 60.0;
   protected ageSeconds = 0.0;
 
   protected readonly velocityVec = new THREE.Vector3();
@@ -657,7 +661,18 @@ export abstract class ColossalBase {
 
     this.root = new THREE.Group();
     this.root.name = `colossal-${species}-${context.id}`;
-    this.gazeCooldown = this.rng.range(12.0, 24.0);
+    this.gazeCooldown = this.rng.range(8.0, 16.0);
+    this.scheduledGazeProgress = this.rng.range(0.28, 0.54);
+  }
+
+  protected setRoamingDuration(seconds: number): void {
+    const safe = Math.max(10.0, seconds);
+    this.totalRoamingDuration = safe;
+    this.roamingTimeRemaining = safe;
+  }
+
+  public isGazeSupported(): boolean {
+    return this.canGaze;
   }
 
   protected trackGeometry<T extends THREE.BufferGeometry>(geom: T): T {
@@ -724,6 +739,7 @@ export abstract class ColossalBase {
 
   public triggerGaze(playerPos: THREE.Vector3, holdSeconds?: number): boolean {
     if (
+      !this.canGaze ||
       this.state === 'disposed' ||
       this.state === 'departing' ||
       this.state === 'entering'
@@ -735,7 +751,7 @@ export abstract class ColossalBase {
     this.gazeHoldTimer =
       holdSeconds !== undefined && Number.isFinite(holdSeconds)
         ? clampNum(holdSeconds, 2.0, 14.0)
-        : this.rng.range(5.2, 8.2);
+        : this.rng.range(6.6, 7.4);
     this.updateGazeTargets(playerPos, 0.016);
     return true;
   }
@@ -781,6 +797,15 @@ export abstract class ColossalBase {
   }
 
   private updateGazeStateMachine(dt: number, playerPos: THREE.Vector3): void {
+    if (!this.canGaze) {
+      this.gazeWeight = 0;
+      this.gazeYawOffset = 0;
+      this.gazePitchOffset = 0;
+      this.gazeHoldTimer = 0;
+      this.gazeReturning = false;
+      return;
+    }
+
     if (this.state === 'roaming') {
       if (this.focused) {
         this.focusedDwellTime += dt;
@@ -789,16 +814,31 @@ export abstract class ColossalBase {
       }
 
       this.gazeCooldown = Math.max(0, this.gazeCooldown - dt);
-      if (this.gazeCooldown <= 0 && dt > 0) {
-        // Rare naturally (~0.032/s); ~5x higher when focused after contemplative dwell (~1.5s)
-        const rate =
-          this.focused && this.focusedDwellTime >= 1.5 ? 0.165 : 0.032;
-        const p = 1.0 - Math.exp(-rate * dt);
-        if (this.rng.next() < p) {
-          this.triggerGaze(playerPos, this.rng.range(5.4, 8.2));
-        }
+
+      const roamProgress = clampNum(
+        1.0 - this.roamingTimeRemaining / Math.max(1.0, this.totalRoamingDuration),
+        0.0,
+        1.0
+      );
+      if (
+        !this.hasCompletedVisitGaze &&
+        !this.debugMode &&
+        roamProgress >= this.scheduledGazeProgress
+      ) {
+        this.triggerGaze(playerPos, this.rng.range(6.6, 7.4));
+        return;
       }
-      const decay = 1.0 - Math.exp(-dt * 0.75);
+
+      if (
+        this.focused &&
+        this.focusedDwellTime >= 1.2 &&
+        (!this.hasCompletedVisitGaze || this.gazeCooldown <= 0)
+      ) {
+        this.triggerGaze(playerPos, this.rng.range(6.6, 7.4));
+        return;
+      }
+
+      const decay = 1.0 - Math.exp(-dt * 0.85);
       this.gazeWeight += (0.0 - this.gazeWeight) * decay;
       this.gazeYawOffset += (0.0 - this.gazeYawOffset) * decay;
       this.gazePitchOffset += (0.0 - this.gazePitchOffset) * decay;
@@ -808,16 +848,17 @@ export abstract class ColossalBase {
     if (this.state === 'gazing') {
       if (!this.gazeReturning) {
         this.updateGazeTargets(playerPos, dt);
-        const blendIn = 1.0 - Math.exp(-dt * 0.58);
+        const blendIn = 1.0 - Math.exp(-dt * 0.95);
         this.gazeWeight += (1.0 - this.gazeWeight) * blendIn;
-        if (this.gazeWeight > 0.82) {
+        if (this.gazeWeight > 0.85) {
           this.gazeHoldTimer -= dt;
           if (this.gazeHoldTimer <= 0) {
             this.gazeReturning = true;
+            this.hasCompletedVisitGaze = true;
           }
         }
       } else {
-        const blendOut = 1.0 - Math.exp(-dt * 0.62);
+        const blendOut = 1.0 - Math.exp(-dt * 0.78);
         this.gazeWeight += (0.0 - this.gazeWeight) * blendOut;
         this.gazeYawOffset += (0.0 - this.gazeYawOffset) * blendOut;
         this.gazePitchOffset += (0.0 - this.gazePitchOffset) * blendOut;
@@ -826,7 +867,7 @@ export abstract class ColossalBase {
           this.gazeYawOffset = 0;
           this.gazePitchOffset = 0;
           this.gazeReturning = false;
-          this.gazeCooldown = this.rng.range(18.0, 34.0);
+          this.gazeCooldown = this.rng.range(45.0, 75.0);
           this.state = 'roaming';
         }
       }
@@ -862,7 +903,7 @@ export abstract class ColossalBase {
       this.maxGazePitch
     );
 
-    const alpha = 1.0 - Math.exp(-dt * 0.72);
+    const alpha = 1.0 - Math.exp(-dt * 1.45);
     this.gazeYawOffset = lerpAngleRad(this.gazeYawOffset, desiredYaw, alpha);
     this.gazePitchOffset += (desiredPitch - this.gazePitchOffset) * alpha;
   }

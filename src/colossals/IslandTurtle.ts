@@ -31,16 +31,18 @@ interface TurtleLeg {
   initialized: boolean;
 }
 
+const TURTLE_SCALE = 1.85;
+
 const CARAPACE_RX = 35.0;
 const CARAPACE_RZ = 46.0;
 
-const TURTLE_UPPER_LEN = 14.2;
-const TURTLE_LOWER_LEN = 13.4;
-const TURTLE_BELLY_CLEARANCE = 18.6;
-const TURTLE_FOOT_LATERAL_OUT = 5.6;
-const TURTLE_STRIDE_PERIOD = 15.0;
+const TURTLE_UPPER_LEN = 14.2 * TURTLE_SCALE;
+const TURTLE_LOWER_LEN = 13.4 * TURTLE_SCALE;
+const TURTLE_BELLY_CLEARANCE = 18.6 * TURTLE_SCALE;
+const TURTLE_FOOT_LATERAL_OUT = 5.6 * TURTLE_SCALE;
+const TURTLE_STRIDE_PERIOD = 22.0;
 const TURTLE_SWING_FRAC = 0.27;
-const TURTLE_SPEED = 1.72;
+const TURTLE_SPEED = 1.48;
 
 const NECK_NODE_COUNT = 8;
 const NECK_SEG_LEN = 10.5;
@@ -135,12 +137,13 @@ export class IslandTurtle extends ColossalBase {
   private strideClock = 0;
 
   constructor(context: ColossalSpawnContext) {
-    super(context, 'island_turtle', 74.0);
-    this.maxGazeYaw = 1.02;
-    this.maxGazePitch = 0.36;
-    this.roamingTimeRemaining = context.debugMode
-      ? 260.0
-      : this.rng.range(165.0, 230.0);
+    super(context, 'island_turtle', Math.round(74.0 * TURTLE_SCALE));
+    this.canGaze = true;
+    this.maxGazeYaw = 1.98;
+    this.maxGazePitch = 0.58;
+    this.setRoamingDuration(
+      context.debugMode ? 260.0 : this.rng.range(52.0, 74.0)
+    );
 
     // 1. Opaque body/carapace/limbs material
     const bodyMatBundle = createColossalMaterial(context.shared, {
@@ -185,13 +188,18 @@ export class IslandTurtle extends ColossalBase {
     this.bodyPivot.position.y = TURTLE_BELLY_CLEARANCE;
     this.root.add(this.bodyPivot);
 
+    // Scaled visual group keeps mesh-local GPU skinning & flora shaders 100% synchronized
+    const shellVisualGroup = new THREE.Group();
+    shellVisualGroup.scale.setScalar(TURTLE_SCALE);
+    this.bodyPivot.add(shellVisualGroup);
+
     // Build Terraced Carapace + Plastron + Primordial Grove Trees
     const carapaceMesh = new THREE.Mesh(
       this.trackGeometry(this.buildCarapaceAndTreesGeometry()),
       bodyMaterial
     );
     carapaceMesh.frustumCulled = false;
-    this.bodyPivot.add(carapaceMesh);
+    shellVisualGroup.add(carapaceMesh);
 
     // Build Crown Meadow Tufts, Wildflower Accents, Cliff Ferns & Hanging Marginal Vines
     const floraMesh = new THREE.Mesh(
@@ -199,7 +207,7 @@ export class IslandTurtle extends ColossalBase {
       floraMaterial
     );
     floraMesh.frustumCulled = false;
-    this.bodyPivot.add(floraMesh);
+    shellVisualGroup.add(floraMesh);
 
     // Build Layered Mist Wisps curling along carapace cliffs & summit
     const mistMesh = new THREE.Mesh(
@@ -208,12 +216,12 @@ export class IslandTurtle extends ColossalBase {
     );
     mistMesh.renderOrder = 0;
     mistMesh.frustumCulled = false;
-    this.bodyPivot.add(mistMesh);
+    shellVisualGroup.add(mistMesh);
 
     // Build Sinuous Elongated Multi-Vertebra Neck + Expressive Ancient Head
     this.neckSocketPivot = new THREE.Group();
     this.neckSocketPivot.position.set(0, 2.4, 34.0);
-    this.bodyPivot.add(this.neckSocketPivot);
+    shellVisualGroup.add(this.neckSocketPivot);
 
     const neckAndHeadMesh = new THREE.Mesh(
       this.trackGeometry(this.buildNeckAndHeadGeometry()),
@@ -225,7 +233,7 @@ export class IslandTurtle extends ColossalBase {
     // Build Sculpted Ancient Tail
     this.tailPivot = new THREE.Group();
     this.tailPivot.position.set(0, 2.6, -40.5);
-    this.bodyPivot.add(this.tailPivot);
+    shellVisualGroup.add(this.tailPivot);
 
     const tailMesh = new THREE.Mesh(
       this.trackGeometry(this.buildTailGeometry()),
@@ -243,10 +251,10 @@ export class IslandTurtle extends ColossalBase {
       x: number;
       z: number;
     }> = [
-      { name: 'FL', sideSign: -1, foreSign: 1, phaseOffset: 0.0, x: -24.2, z: 21.5 },
-      { name: 'FR', sideSign: 1, foreSign: 1, phaseOffset: 0.5, x: 24.2, z: 21.5 },
-      { name: 'BL', sideSign: -1, foreSign: -1, phaseOffset: 0.75, x: -23.6, z: -21.0 },
-      { name: 'BR', sideSign: 1, foreSign: -1, phaseOffset: 0.25, x: 23.6, z: -21.0 }
+      { name: 'FL', sideSign: -1, foreSign: 1, phaseOffset: 0.0, x: -24.2 * TURTLE_SCALE, z: 21.5 * TURTLE_SCALE },
+      { name: 'FR', sideSign: 1, foreSign: 1, phaseOffset: 0.5, x: 24.2 * TURTLE_SCALE, z: 21.5 * TURTLE_SCALE },
+      { name: 'BL', sideSign: -1, foreSign: -1, phaseOffset: 0.75, x: -23.6 * TURTLE_SCALE, z: -21.0 * TURTLE_SCALE },
+      { name: 'BR', sideSign: 1, foreSign: -1, phaseOffset: 0.25, x: 23.6 * TURTLE_SCALE, z: -21.0 * TURTLE_SCALE }
     ];
 
     const upperLegGeom = this.trackGeometry(this.buildUpperLegGeometry());
@@ -254,10 +262,11 @@ export class IslandTurtle extends ColossalBase {
 
     for (const spec of legSpecs) {
       const hipPivot = new THREE.Group();
-      hipPivot.position.set(spec.x, -0.4, spec.z);
+      hipPivot.position.set(spec.x, -0.4 * TURTLE_SCALE, spec.z);
       this.bodyPivot.add(hipPivot);
 
       const upperMesh = new THREE.Mesh(upperLegGeom, bodyMaterial);
+      upperMesh.scale.setScalar(TURTLE_SCALE);
       upperMesh.frustumCulled = false;
       hipPivot.add(upperMesh);
 
@@ -266,6 +275,7 @@ export class IslandTurtle extends ColossalBase {
       hipPivot.add(kneePivot);
 
       const lowerMesh = new THREE.Mesh(lowerLegGeom, bodyMaterial);
+      lowerMesh.scale.setScalar(TURTLE_SCALE);
       lowerMesh.frustumCulled = false;
       kneePivot.add(lowerMesh);
 
@@ -274,7 +284,7 @@ export class IslandTurtle extends ColossalBase {
         sideSign: spec.sideSign,
         foreSign: spec.foreSign,
         phaseOffset: spec.phaseOffset,
-        hipLocal: new THREE.Vector3(spec.x, -0.4, spec.z),
+        hipLocal: new THREE.Vector3(spec.x, -0.4 * TURTLE_SCALE, spec.z),
         hipPivot,
         kneePivot,
         plantWorld: new THREE.Vector3(),
@@ -1062,6 +1072,7 @@ export class IslandTurtle extends ColossalBase {
 
   private buildUpperLegGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
+    const rawUpperLen = TURTLE_UPPER_LEN / TURTLE_SCALE;
     // Broad armored mossy shoulder/hip collar nestled cleanly beneath marginal overhang
     builder.appendSculptedEllipsoid(0, 0, 0, 5.6, 4.9, 5.6, 10, 14, (nx, ny, nz, px, py, pz) => {
       const scute = 1.0 + 0.08 * Math.cos(nx * 5.0) * Math.sin(nz * 4.0);
@@ -1087,7 +1098,7 @@ export class IslandTurtle extends ColossalBase {
     }));
     builder.appendLoftedTube(12, 14, (t) => ({
       x: 0,
-      y: -t * TURTLE_UPPER_LEN,
+      y: -t * rawUpperLen,
       z: 0,
       rx: 5.5 - 0.80 * t,
       rz: 5.2 - 0.65 * t,
@@ -1102,6 +1113,7 @@ export class IslandTurtle extends ColossalBase {
 
   private buildLowerLegAndFootGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
+    const rawLowerLen = TURTLE_LOWER_LEN / TURTLE_SCALE;
     // Layered armored knee/elbow shield with weathered scute crest
     builder.appendSculptedEllipsoid(0, 0, 0.45, 5.1, 4.5, 5.2, 10, 14, (nx, ny, nz, px, py, pz) => {
       const armor = 1.0 + 0.10 * Math.cos(nx * 4.5) * Math.max(0.0, nz);
@@ -1119,7 +1131,7 @@ export class IslandTurtle extends ColossalBase {
       const flare = smoothstepNum(0.60, 1.0, t) * 2.05;
       return {
         x: 0,
-        y: -t * TURTLE_LOWER_LEN,
+        y: -t * rawLowerLen,
         z: 0,
         rx: 4.9 - 0.58 * t + flare,
         rz: 4.7 - 0.48 * t + flare * 1.10,
@@ -1135,7 +1147,7 @@ export class IslandTurtle extends ColossalBase {
       const a = -0.78 + (toe / 3) * 1.56;
       builder.appendSculptedEllipsoid(
         Math.sin(a) * 5.2,
-        -TURTLE_LOWER_LEN + 1.15,
+        -rawLowerLen + 1.15,
         Math.cos(a) * 5.5,
         1.72,
         1.28,
@@ -1270,7 +1282,7 @@ export class IslandTurtle extends ColossalBase {
           break;
         }
         const dPlayer = Math.hypot(wx - playerPos.x, wz - playerPos.z);
-        if (dPlayer < 320.0) {
+        if (dPlayer < 350.0) {
           valid = false;
           break;
         }
@@ -1294,7 +1306,7 @@ export class IslandTurtle extends ColossalBase {
         const wx = Math.cos(a) * r;
         const wz = Math.sin(a) * r;
         if (this.terrainData.sampleWaterDepth(wx, wz) > 0.05) continue;
-        if (Math.hypot(wx - playerPos.x, wz - playerPos.z) < 310.0) continue;
+        if (Math.hypot(wx - playerPos.x, wz - playerPos.z) < 340.0) continue;
         const h = this.terrainData.sampleHeight(wx, wz);
         if (h > bestH) {
           bestH = h;
@@ -1393,19 +1405,23 @@ export class IslandTurtle extends ColossalBase {
       const wz = cz - lx * sinY + lz * cosY;
       return this.terrainData.sampleHeight(wx, wz);
     };
+    const hipForeX = 24.2 * TURTLE_SCALE;
+    const hipForeZ = 21.5 * TURTLE_SCALE;
+    const hipAftX = 23.6 * TURTLE_SCALE;
+    const hipAftZ = -21.0 * TURTLE_SCALE;
     const hC = this.terrainData.sampleHeight(cx, cz);
-    const hFL = sampleCorner(-24.2 - TURTLE_FOOT_LATERAL_OUT, 21.5);
-    const hFR = sampleCorner(24.2 + TURTLE_FOOT_LATERAL_OUT, 21.5);
-    const hBL = sampleCorner(-23.6 - TURTLE_FOOT_LATERAL_OUT, -21.0);
-    const hBR = sampleCorner(23.6 + TURTLE_FOOT_LATERAL_OUT, -21.0);
+    const hFL = sampleCorner(-hipForeX - TURTLE_FOOT_LATERAL_OUT, hipForeZ);
+    const hFR = sampleCorner(hipForeX + TURTLE_FOOT_LATERAL_OUT, hipForeZ);
+    const hBL = sampleCorner(-hipAftX - TURTLE_FOOT_LATERAL_OUT, hipAftZ);
+    const hBR = sampleCorner(hipAftX + TURTLE_FOOT_LATERAL_OUT, hipAftZ);
 
     const pitch = clampNum(
-      -Math.atan2((hFL + hFR) * 0.5 - (hBL + hBR) * 0.5, 42.5),
+      -Math.atan2((hFL + hFR) * 0.5 - (hBL + hBR) * 0.5, 42.5 * TURTLE_SCALE),
       -0.28,
       0.28
     );
     const roll = clampNum(
-      Math.atan2((hFR + hBR) * 0.5 - (hFL + hBL) * 0.5, 48.0 + TURTLE_FOOT_LATERAL_OUT * 2.0),
+      Math.atan2((hFR + hBR) * 0.5 - (hFL + hBL) * 0.5, 48.0 * TURTLE_SCALE + TURTLE_FOOT_LATERAL_OUT * 2.0),
       -0.24,
       0.24
     );
@@ -1414,7 +1430,7 @@ export class IslandTurtle extends ColossalBase {
     const sinP = Math.sin(pitch);
     const cosR = Math.cos(roll);
     const sinR = Math.sin(roll);
-    const hipY = TURTLE_BELLY_CLEARANCE - 0.4;
+    const hipY = TURTLE_BELLY_CLEARANCE - 0.4 * TURTLE_SCALE;
     const maxVertBudget = (TURTLE_UPPER_LEN + TURTLE_LOWER_LEN) * 0.85;
     const cornerMaxBodyY = (lx: number, lz: number, h: number): number => {
       const hipOffset = (lx * sinR + hipY * cosR) * cosP - lz * sinP;
@@ -1422,14 +1438,13 @@ export class IslandTurtle extends ColossalBase {
     };
 
     const maxBodyY = Math.min(
-      cornerMaxBodyY(-24.2, 21.5, hFL),
-      cornerMaxBodyY(24.2, 21.5, hFR),
-      cornerMaxBodyY(-23.6, -21.0, hBL),
-      cornerMaxBodyY(23.6, -21.0, hBR)
+      cornerMaxBodyY(-hipForeX, hipForeZ, hFL),
+      cornerMaxBodyY(hipForeX, hipForeZ, hFR),
+      cornerMaxBodyY(-hipAftX, hipAftZ, hBL),
+      cornerMaxBodyY(hipAftX, hipAftZ, hBR)
     );
 
     const avgBodyY = 0.34 * hC + 0.165 * (hFL + hFR + hBL + hBR);
-    // Keep belly comfortably clear of central terrain crest while respecting sloped corner reach
     const minBellySafeY = hC - TURTLE_BELLY_CLEARANCE * 0.20;
     const bodyY = Math.max(minBellySafeY, Math.min(avgBodyY, maxBodyY));
     return { bodyY, maxBodyY, pitch, roll };
@@ -1486,19 +1501,19 @@ export class IslandTurtle extends ColossalBase {
       const strideSwayYaw =
         Math.sin(stridePhase - t * 1.65) * 0.038 * t * idleSuppress;
 
-      // Progressive multi-vertebra gaze curve sweeping smoothly from cervical base to full cranial alignment
-      const gazeCurveWeight = smoothstepNum(0.02, 0.86, t) * (0.55 + 0.58 * t);
+      // Progressive multi-vertebra gaze curve sweeping smoothly from cervical base to full 1.0 cranial alignment
+      const gazeCurveWeight = smoothstepNum(0.0, 0.92, t);
       const nodeYaw = clampNum(
         idleScanYaw + strideSwayYaw + gazeYaw * gazeCurveWeight,
-        -1.22,
-        1.22
+        -2.05,
+        2.05
       );
       const nodeElev = clampNum(
         baseElev + breathElev + strideNod + gazePitch * gazeCurveWeight,
-        -0.52,
-        0.62
+        -0.68,
+        0.68
       );
-      const nodeRoll = -nodeYaw * 0.18 * t;
+      const nodeRoll = -nodeYaw * 0.16 * t;
 
       // Positive elevation lifts +Z toward +Y via negative X Euler rotation
       this.tmpSpineEuler.set(-nodeElev, nodeYaw, nodeRoll, 'YXZ');
@@ -1531,7 +1546,7 @@ export class IslandTurtle extends ColossalBase {
     this.neckUniforms.uAnimPhase.value = this.strideClock;
     this.floraUniforms.uAnimPhase.value = this.strideClock;
 
-    const speedFactor = this.state === 'gazing' ? 0.35 : 1.0;
+    const speedFactor = this.state === 'gazing' ? 0.30 : 1.0;
     const targetSpeed = TURTLE_SPEED * speedFactor;
     this.currentSpeed += (targetSpeed - this.currentSpeed) * (1.0 - Math.exp(-dt * 2.4));
     this.routeDistance += this.currentSpeed * dt;
@@ -1575,7 +1590,7 @@ export class IslandTurtle extends ColossalBase {
 
     // Monumental slow breathing & weighty gait sway (smoothedBodyDrop applied continuously inside solveAllLegsIK)
     const breathPhase = this.strideClock * 0.58;
-    const breathLift = Math.sin(breathPhase) * 0.34;
+    const breathLift = Math.sin(breathPhase) * 0.34 * TURTLE_SCALE;
     this.bodyPivot.position.y = TURTLE_BELLY_CLEARANCE + breathLift - this.smoothedBodyDrop;
     this.bodyPivot.rotation.z =
       Math.sin(this.strideClock * ((Math.PI * 2.0) / TURTLE_STRIDE_PERIOD)) * 0.020;
@@ -1684,7 +1699,7 @@ export class IslandTurtle extends ColossalBase {
       this.smoothedBodyDrop += (clampedTargetDrop - this.smoothedBodyDrop) * dropAlpha;
     }
 
-    const breathLift = Math.sin(this.strideClock * 0.58) * 0.34;
+    const breathLift = Math.sin(this.strideClock * 0.58) * 0.34 * TURTLE_SCALE;
     this.bodyPivot.position.y = TURTLE_BELLY_CLEARANCE + breathLift - this.smoothedBodyDrop;
     this.root.updateMatrixWorld(true);
     this.bodyPivot.getWorldQuaternion(this.tmpBodyWorldQuat);
@@ -1697,7 +1712,7 @@ export class IslandTurtle extends ColossalBase {
         const s = smoothstepNum(0.0, 1.0, phase / swingFrac);
         const arc = Math.sin(s * Math.PI);
         const lift = Math.pow(arc, 1.15) * swingLiftHeight;
-        const outwardClear = arc * 1.8 * leg.sideSign;
+        const outwardClear = arc * 1.8 * TURTLE_SCALE * leg.sideSign;
         this.tmpFootWorld.lerpVectors(leg.plantWorld, leg.nextWorld, s);
         this.tmpFootWorld.x += outwardClear * cosY;
         this.tmpFootWorld.z -= outwardClear * sinY;
@@ -1706,7 +1721,7 @@ export class IslandTurtle extends ColossalBase {
         const s = smoothstepNum(0.0, 1.0, leg.catchupT);
         const arc = Math.sin(s * Math.PI);
         const lift = Math.pow(arc, 1.15) * swingLiftHeight * 0.78;
-        const outwardClear = arc * 1.4 * leg.sideSign;
+        const outwardClear = arc * 1.4 * TURTLE_SCALE * leg.sideSign;
         this.tmpFootWorld.lerpVectors(leg.catchupStart, leg.nextWorld, s);
         this.tmpFootWorld.x += outwardClear * cosY;
         this.tmpFootWorld.z -= outwardClear * sinY;
@@ -1781,7 +1796,7 @@ export class IslandTurtle extends ColossalBase {
 
   public getFocusTargetPosition(out = new THREE.Vector3()): THREE.Vector3 {
     this.bodyPivot.getWorldPosition(this.tmpBodyWorld);
-    this.tmpBodyWorld.y += 12.5;
+    this.tmpBodyWorld.y += 12.5 * TURTLE_SCALE;
     this.getHeadPosition(this.tmpHeadWorld);
     return out.lerpVectors(this.tmpBodyWorld, this.tmpHeadWorld, 0.42);
   }
