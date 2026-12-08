@@ -31,8 +31,8 @@ interface ParticleUniforms extends SharedUniformsMap {
 }
 
 const HALF_WORLD = WORLD_SIZE * 0.5;
-const TOTAL_PARTICLE_CAPACITY = 3800;
-const SPEC_CHUNK_GRID = 6;
+const TOTAL_PARTICLE_CAPACITY = 4800;
+const SPEC_CHUNK_GRID = 8;
 const SPEC_FOG_CULL_CUTOFF = 460.0;
 const WATER_SPORE_MAX_DIST_SQ = 360.0 * 360.0;
 
@@ -944,9 +944,9 @@ export class SpeculativeFlora {
 
     for (let i = 0; i < treeAnchors.length; i++) {
       const anchor = treeAnchors[i];
-      if (!rng.chance(0.64)) continue;
+      if (!rng.chance(0.72)) continue;
 
-      const count = rng.int(2, 6);
+      const count = rng.int(2, 7);
       for (let k = 0; k < count; k++) {
         const t = rng.range(0.12, 0.58);
         const azimuth = rng.range(0.0, Math.PI * 2.0);
@@ -969,13 +969,13 @@ export class SpeculativeFlora {
     // Ring World Tree lower trunk bark with giant bracket shelf fungi
     if (this.worldTreeAnchor) {
       const wt = this.worldTreeAnchor;
-      for (let i = 0; i < 42; i++) {
+      for (let i = 0; i < 90; i++) {
         const ang = rng.range(0.0, Math.PI * 2.0);
         const rad = wt.baseRadius * rng.range(0.95, 1.12);
-        const yOff = rng.range(1.2, 13.5);
+        const yOff = rng.range(1.5, 22.0);
         dummy.position.set(wt.x + Math.cos(ang) * rad, wt.y + yOff, wt.z + Math.sin(ang) * rad);
         dummy.rotation.set(rng.range(-0.05, 0.05), Math.atan2(Math.cos(ang), Math.sin(ang)), rng.range(-0.05, 0.05));
-        const sc = rng.range(1.4, 2.8);
+        const sc = rng.range(1.6, 3.2);
         dummy.scale.set(sc, sc, sc);
         dummy.updateMatrix();
         matrices.push(dummy.matrix.clone());
@@ -994,7 +994,7 @@ export class SpeculativeFlora {
   ): void {
     const baseGeom = buildToadstoolClusterGeometry();
     const matrices: THREE.Matrix4[] = [];
-    const target = 1850;
+    const target = 6000;
     const dummy = new THREE.Object3D();
     const sp = terrainData.spawnPoint;
     const wt = this.worldTreeAnchor;
@@ -1022,7 +1022,7 @@ export class SpeculativeFlora {
 
     // Pass 0: Enchanted sanctuary ring around World Tree roots
     if (wt) {
-      for (let a = 0; a < 1400 && matrices.length < 320; a++) {
+      for (let a = 0; a < 3600 && matrices.length < 950; a++) {
         const ang = rng.range(0.0, Math.PI * 2.0);
         const r = rng.range(wt.sanctuaryInnerRadius, wt.sanctuaryOuterRadius);
         tryPlace(wt.x + Math.cos(ang) * r, wt.z + Math.sin(ang) * r, 0.15, 1.0, 1.75);
@@ -1053,10 +1053,11 @@ export class SpeculativeFlora {
     }
 
     // Pass 2: Moist woodland floor colonies
-    for (let a = 0; a < 22000 && matrices.length < target; a++) {
-      const wx = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
-      const wz = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
-      if (tryPlace(wx, wz, 0.48)) {
+    for (let a = 0; a < 58000 && matrices.length < target; a++) {
+      const span = rng.chance(0.85) ? 680.0 : HALF_WORLD - 28.0;
+      const wx = rng.range(-span, span);
+      const wz = rng.range(-span, span);
+      if (tryPlace(wx, wz, 0.34)) {
         const c = rng.int(2, 4);
         for (let k = 0; k < c && matrices.length < target; k++) {
           const ang = rng.range(0.0, Math.PI * 2.0);
@@ -1078,7 +1079,7 @@ export class SpeculativeFlora {
   ): void {
     const baseGeom = buildParasolMushroomGeometry();
     const matrices: THREE.Matrix4[] = [];
-    const target = 1350;
+    const target = 4500;
     const dummy = new THREE.Object3D();
     const sp = terrainData.spawnPoint;
     const wt = this.worldTreeAnchor;
@@ -1105,7 +1106,7 @@ export class SpeculativeFlora {
     };
 
     if (wt) {
-      for (let a = 0; a < 1200 && matrices.length < 280; a++) {
+      for (let a = 0; a < 3200 && matrices.length < 820; a++) {
         const ang = rng.range(0.0, Math.PI * 2.0);
         const r = rng.range(wt.sanctuaryInnerRadius + 1.0, wt.sanctuaryOuterRadius);
         tryPlace(wt.x + Math.cos(ang) * r, wt.z + Math.sin(ang) * r, 0.15, 1.05, 1.72);
@@ -1114,19 +1115,20 @@ export class SpeculativeFlora {
 
     for (let i = 0; i < treeAnchors.length && matrices.length < target; i++) {
       const t = treeAnchors[i];
-      if (!rng.chance(0.55)) continue;
-      const n = rng.int(1, 3);
+      if (!rng.chance(0.65)) continue;
+      const n = rng.int(1, 4);
       for (let k = 0; k < n && matrices.length < target; k++) {
         const a = rng.range(0.0, Math.PI * 2.0);
         const r = t.trunkRadius + rng.range(1.2, 5.2);
-        tryPlace(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r, 0.34);
+        tryPlace(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r, 0.30);
       }
     }
 
-    for (let a = 0; a < 20000 && matrices.length < target; a++) {
-      const wx = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
-      const wz = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
-      tryPlace(wx, wz, 0.46);
+    for (let a = 0; a < 50000 && matrices.length < target; a++) {
+      const span = rng.chance(0.85) ? 680.0 : HALF_WORLD - 28.0;
+      const wx = rng.range(-span, span);
+      const wz = rng.range(-span, span);
+      tryPlace(wx, wz, 0.34);
     }
 
     this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 305.0, 0.6);
@@ -1141,7 +1143,7 @@ export class SpeculativeFlora {
   ): void {
     const baseGeom = buildMossyMushroomClusterGeometry();
     const matrices: THREE.Matrix4[] = [];
-    const target = 1650;
+    const target = 5200;
     const dummy = new THREE.Object3D();
     const sp = terrainData.spawnPoint;
     const wt = this.worldTreeAnchor;
@@ -1169,12 +1171,12 @@ export class SpeculativeFlora {
 
     if (wt) {
       // Hug World Tree root buttress corridors densely
-      for (let i = 0; i < wt.roots.length && matrices.length < 280; i++) {
+      for (let i = 0; i < wt.roots.length && matrices.length < 850; i++) {
         const rt = wt.roots[i];
-        for (let k = 0; k < 22 && matrices.length < 280; k++) {
+        for (let k = 0; k < 56 && matrices.length < 850; k++) {
           const t = rng.range(0.15, 0.95);
-          const rx = rt.startX + (rt.fullEndX - rt.startX) * t + rng.range(-3.6, 3.6);
-          const rz = rt.startZ + (rt.fullEndZ - rt.startZ) * t + rng.range(-3.6, 3.6);
+          const rx = rt.startX + (rt.fullEndX - rt.startX) * t + rng.range(-4.8, 4.8);
+          const rz = rt.startZ + (rt.fullEndZ - rt.startZ) * t + rng.range(-4.8, 4.8);
           tryPlace(rx, rz, 0.10, 0.95, 1.75);
         }
       }
@@ -1198,10 +1200,11 @@ export class SpeculativeFlora {
       tryPlace(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r, 0.30);
     }
 
-    for (let a = 0; a < 18000 && matrices.length < target; a++) {
-      const wx = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
-      const wz = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
-      tryPlace(wx, wz, 0.45);
+    for (let a = 0; a < 50000 && matrices.length < target; a++) {
+      const span = rng.chance(0.85) ? 680.0 : HALF_WORLD - 28.0;
+      const wx = rng.range(-span, span);
+      const wz = rng.range(-span, span);
+      tryPlace(wx, wz, 0.32);
     }
 
     this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 260.0, 0.4);
@@ -1215,7 +1218,7 @@ export class SpeculativeFlora {
   ): void {
     const baseGeom = buildLuminousReedGeometry();
     const matrices: THREE.Matrix4[] = [];
-    const target = 1750;
+    const target = 4000;
     const sp = terrainData.spawnPoint;
     const dummy = new THREE.Object3D();
     const riverNodes = terrainData.riverPath;
@@ -1280,7 +1283,7 @@ export class SpeculativeFlora {
       }
     }
 
-    for (let a = 0; a < 28000 && matrices.length < target; a++) {
+    for (let a = 0; a < 56000 && matrices.length < target; a++) {
       let wx = 0.0;
       let wz = 0.0;
       if (riverNodes.length > 0 && rng.chance(0.76)) {
@@ -1315,7 +1318,7 @@ export class SpeculativeFlora {
   ): void {
     const baseGeom = buildSporeBlossomGeometry();
     const matrices: THREE.Matrix4[] = [];
-    const target = 1450;
+    const target = 4800;
     const sp = terrainData.spawnPoint;
     const wt = this.worldTreeAnchor;
     const dummy = new THREE.Object3D();
@@ -1357,7 +1360,7 @@ export class SpeculativeFlora {
     };
 
     if (wt) {
-      for (let a = 0; a < 1100 && matrices.length < 240; a++) {
+      for (let a = 0; a < 3200 && matrices.length < 780; a++) {
         const ang = rng.range(0.0, Math.PI * 2.0);
         const r = rng.range(wt.sanctuaryInnerRadius, wt.sanctuaryOuterRadius);
         tryPlaceBlossom(wt.x + Math.cos(ang) * r, wt.z + Math.sin(ang) * r, 0.16, 65.0, 0.95, 1.56);
@@ -1386,10 +1389,11 @@ export class SpeculativeFlora {
       }
     }
 
-    for (let a = 0; a < 34000 && matrices.length < target; a++) {
-      const wx = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
-      const wz = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
-      if (tryPlaceBlossom(wx, wz, 0.48, 56.0, 0.82, 1.38) && rng.chance(0.45)) {
+    for (let a = 0; a < 72000 && matrices.length < target; a++) {
+      const span = rng.chance(0.85) ? 680.0 : HALF_WORLD - 28.0;
+      const wx = rng.range(-span, span);
+      const wz = rng.range(-span, span);
+      if (tryPlaceBlossom(wx, wz, 0.34, 56.0, 0.82, 1.38) && rng.chance(0.55)) {
         const neighbors = rng.int(2, 5);
         for (let n = 0; n < neighbors && matrices.length < target; n++) {
           const ang = rng.range(0.0, Math.PI * 2.0);
@@ -1410,7 +1414,7 @@ export class SpeculativeFlora {
   ): void {
     const baseGeom = buildWildflowerClusterGeometry();
     const matrices: THREE.Matrix4[] = [];
-    const target = 3600;
+    const target = 14000;
     const sp = terrainData.spawnPoint;
     const wt = this.worldTreeAnchor;
     const dummy = new THREE.Object3D();
@@ -1444,15 +1448,15 @@ export class SpeculativeFlora {
     };
 
     if (wt) {
-      for (let a = 0; a < 1600 && matrices.length < 440; a++) {
+      for (let a = 0; a < 4400 && matrices.length < 1300; a++) {
         const ang = rng.range(0.0, Math.PI * 2.0);
-        const r = rng.range(wt.sanctuaryInnerRadius, wt.sanctuaryOuterRadius + 10.0);
+        const r = rng.range(wt.sanctuaryInnerRadius, wt.sanctuaryOuterRadius + 16.0);
         tryPlaceFlower(wt.x + Math.cos(ang) * r, wt.z + Math.sin(ang) * r, 0.95, 1.56);
       }
     }
 
-    const vistaQuota = Math.floor(target * 0.42);
-    for (let c = 0; c < 520 && matrices.length < vistaQuota; c++) {
+    const vistaQuota = Math.floor(target * 0.40);
+    for (let c = 0; c < 1300 && matrices.length < vistaQuota; c++) {
       const fwdDist = rng.range(7.0, 220.0);
       const latSpread = 12.0 + fwdDist * 0.65;
       const latOffset = rng.range(-latSpread, latSpread);
@@ -1472,21 +1476,21 @@ export class SpeculativeFlora {
     }
 
     const riverNodes = terrainData.riverPath;
-    for (let a = 0; a < 28000 && matrices.length < target; a++) {
+    for (let a = 0; a < 82000 && matrices.length < target; a++) {
       let wx = 0.0;
       let wz = 0.0;
-      if (riverNodes.length > 0 && rng.chance(0.48)) {
+      if (riverNodes.length > 0 && rng.chance(0.42)) {
         const node = rng.pick(riverNodes);
         const ang = rng.range(0.0, Math.PI * 2.0);
         const off = node.width * rng.range(0.55, 1.45);
         wx = node.x + Math.cos(ang) * off;
         wz = node.z + Math.sin(ang) * off;
       } else {
-        wx = rng.range(-740.0, 740.0);
-        wz = rng.range(-740.0, 740.0);
+        wx = rng.range(-680.0, 680.0);
+        wz = rng.range(-680.0, 680.0);
       }
-      if (tryPlaceFlower(wx, wz) && rng.chance(0.62)) {
-        const cluster = rng.int(3, 8);
+      if (tryPlaceFlower(wx, wz) && rng.chance(0.68)) {
+        const cluster = rng.int(4, 10);
         for (let n = 0; n < cluster && matrices.length < target; n++) {
           const ang = rng.range(0.0, Math.PI * 2.0);
           const rad = rng.range(0.5, 4.4);
@@ -1506,7 +1510,7 @@ export class SpeculativeFlora {
   ): void {
     const baseGeom = buildBellflowerSpireGeometry();
     const matrices: THREE.Matrix4[] = [];
-    const target = 2400;
+    const target = 8500;
     const sp = terrainData.spawnPoint;
     const wt = this.worldTreeAnchor;
     const dummy = new THREE.Object3D();
@@ -1532,17 +1536,17 @@ export class SpeculativeFlora {
     };
 
     if (wt) {
-      for (let a = 0; a < 1400 && matrices.length < 340; a++) {
+      for (let a = 0; a < 3600 && matrices.length < 980; a++) {
         const ang = rng.range(0.0, Math.PI * 2.0);
-        const r = rng.range(wt.sanctuaryInnerRadius, wt.sanctuaryOuterRadius + 12.0);
+        const r = rng.range(wt.sanctuaryInnerRadius, wt.sanctuaryOuterRadius + 16.0);
         tryPlace(wt.x + Math.cos(ang) * r, wt.z + Math.sin(ang) * r, 0.95, 1.52);
       }
     }
 
-    for (let a = 0; a < 24000 && matrices.length < target; a++) {
-      const wx = rng.range(-740.0, 740.0);
-      const wz = rng.range(-740.0, 740.0);
-      if (tryPlace(wx, wz) && rng.chance(0.55)) {
+    for (let a = 0; a < 68000 && matrices.length < target; a++) {
+      const wx = rng.range(-680.0, 680.0);
+      const wz = rng.range(-680.0, 680.0);
+      if (tryPlace(wx, wz) && rng.chance(0.62)) {
         const c = rng.int(3, 7);
         for (let k = 0; k < c && matrices.length < target; k++) {
           const ang = rng.range(0.0, Math.PI * 2.0);
@@ -1563,7 +1567,7 @@ export class SpeculativeFlora {
   ): void {
     const baseGeom = buildShorelineIrisGeometry();
     const matrices: THREE.Matrix4[] = [];
-    const target = 1600;
+    const target = 4200;
     const dummy = new THREE.Object3D();
     const riverNodes = terrainData.riverPath;
     const lake = terrainData.deepWaterZone;
@@ -1588,7 +1592,7 @@ export class SpeculativeFlora {
       return true;
     };
 
-    for (let a = 0; a < 24000 && matrices.length < target; a++) {
+    for (let a = 0; a < 56000 && matrices.length < target; a++) {
       let wx = 0.0;
       let wz = 0.0;
       if (riverNodes.length > 0 && rng.chance(0.72)) {
@@ -1624,7 +1628,7 @@ export class SpeculativeFlora {
   ): void {
     const baseGeom = buildWaterLilyGeometry();
     const matrices: THREE.Matrix4[] = [];
-    const target = 1550;
+    const target = 3600;
     const dummy = new THREE.Object3D();
     const lake = terrainData.deepWaterZone;
     const riverNodes = terrainData.riverPath;
@@ -1647,7 +1651,7 @@ export class SpeculativeFlora {
     };
 
     const lakeQuota = Math.floor(target * 0.55);
-    for (let attempt = 0; attempt < 22000 && matrices.length < lakeQuota; attempt++) {
+    for (let attempt = 0; attempt < 48000 && matrices.length < lakeQuota; attempt++) {
       const ang = rng.range(0.0, Math.PI * 2.0);
       const rad = rng.range(0.84, 1.52);
       const wx = lake.centerX + Math.cos(ang) * lake.radiusX * rad;
@@ -1662,7 +1666,7 @@ export class SpeculativeFlora {
       }
     }
 
-    for (let attempt = 0; attempt < 24000 && matrices.length < target; attempt++) {
+    for (let attempt = 0; attempt < 48000 && matrices.length < target; attempt++) {
       let wx = 0.0;
       let wz = 0.0;
       if (riverNodes.length > 0 && rng.chance(0.75)) {

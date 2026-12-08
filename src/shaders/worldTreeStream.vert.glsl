@@ -42,8 +42,8 @@ void main() {
   );
 
   float camDist = length(centerWorld - cameraPosition);
-  float elevMask = smoothstep(42.0, 120.0, centerWorld.y);
-  float maxFadeDist = mix(340.0, 860.0, elevMask);
+  float elevMask = smoothstep(45.0, 140.0, centerWorld.y);
+  float maxFadeDist = mix(360.0, 1250.0, elevMask);
   float distFade = 1.0 - smoothstep(maxFadeDist * 0.45, maxFadeDist, camDist);
   float lifeEnv = sin(life * PI);
   float twinkle = 0.68 + 0.32 * sin(uTime * 2.1 + phase * 19.0);

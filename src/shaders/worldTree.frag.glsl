@@ -52,14 +52,14 @@ vec3 applySkyMonumentFog(
 
   float baseFog = saturate(1.0 - exp(-(distOpticalDepth + valleyMistDepth)));
 
-  float farStart = mix(220.0, 520.0, elevMask);
-  float farEnd = mix(420.0, 1180.0, elevMask);
+  float farStart = mix(220.0, 680.0, elevMask);
+  float farEnd = mix(420.0, 1850.0, elevMask);
   float farRamp = smoothstep(farStart, farEnd, dist);
-  float farClosure = mix(farRamp * farRamp, farRamp, 0.55) * mix(1.0, 0.56, elevMask);
+  float farClosure = mix(farRamp * farRamp, farRamp, 0.50) * mix(1.0, 0.48, elevMask);
   float fogFactor = saturate(max(baseFog, farClosure));
 
   // Keep luminous sap veins & glowing canopy curtains readable against distant dusk/night sky
-  float maxVeil = mix(1.0, mix(0.64, 0.34, glowProtection), elevMask);
+  float maxVeil = mix(1.0, mix(0.54, 0.26, glowProtection), elevMask);
   fogFactor = min(fogFactor, maxVeil);
 
   vec3 horizonTarget = computeFogScatterColor(rayDir);
@@ -116,7 +116,7 @@ void main() {
     vec3 highBark = mix(colBarkUmber * 1.15, colBarkSilver, smoothstep(0.45, 0.95, vTreeProgress));
     albedo = mix(colBarkUmber, mix(colBarkOchre, highBark, smoothstep(0.38, 0.88, vTreeProgress)), smoothstep(0.28, 0.74, brushTerm));
     float relRootY = vWorldPos.y - uTreeBaseY;
-    float rootMoss = (1.0 - smoothstep(1.5, 16.0, relRootY)) * smoothstep(0.18, 0.66, N.y + barkBrush * 0.40);
+    float rootMoss = (1.0 - smoothstep(2.0, 28.0, relRootY)) * smoothstep(0.18, 0.66, N.y + barkBrush * 0.40);
     albedo = mix(albedo, colEmerald * 0.82, rootMoss * 0.86);
     isFlora = 0.24 + rootMoss * 0.45;
   } else if (partKind < 1.5) {

@@ -47,8 +47,8 @@ void main() {
   float isMossTuft = step(0.65, bladeType) * (1.0 - step(0.88, bladeType));
   float isReed = step(0.88, bladeType);
 
-  float nearFullness = 1.0 + 0.22 * (1.0 - smoothstep(2.0, 24.0, camDistXZ));
-  float scaleCurve = smoothstep(0.05, 1.0, distFade);
+  float nearFullness = 1.12 + 0.24 * (1.0 - smoothstep(2.0, 28.0, camDistXZ));
+  float scaleCurve = smoothstep(0.04, 1.0, distFade);
   float hScale = aBladeMeta.y * scaleCurve;
   float reedPlumeFlare = 1.0 + isReed * smoothstep(0.70, 1.0, saturate(position.y)) * 1.15;
   float rosetteFlare = mix(1.0, 1.75 + 0.85 * saturate(position.y), max(isClover, isMossTuft * 0.65));

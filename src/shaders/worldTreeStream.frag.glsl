@@ -57,9 +57,9 @@ void main() {
 
   // Sky-monument atmospheric visibility curve for streams above canopy height (y > 45m)
   float camDist = length(vWorldPos - cameraPosition);
-  float elevMask = smoothstep(45.0, 120.0, vWorldPos.y);
-  float fadeStart = mix(170.0, 560.0, elevMask);
-  float fadeEnd = mix(410.0, 1180.0, elevMask);
+  float elevMask = smoothstep(45.0, 140.0, vWorldPos.y);
+  float fadeStart = mix(170.0, 740.0, elevMask);
+  float fadeEnd = mix(410.0, 1850.0, elevMask);
   float distFade = 1.0 - smoothstep(fadeStart, fadeEnd, camDist);
 
   float skyBoost = streamKind < 0.5 ? 1.18 : 0.92;

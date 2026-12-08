@@ -73,12 +73,12 @@ const GRASS_CHUNK_SIZE = 64.0;
 const GRASS_GRID_COUNT = Math.floor(WORLD_SIZE / GRASS_CHUNK_SIZE); // 32
 const HALF_WORLD = WORLD_SIZE * 0.5;
 const POOL_SIZE = 42;
-const MAX_GRASS_INSTANCES_PER_CHUNK = 16800;
-const MAX_GRASS_ATTEMPTS_PER_CHUNK = 22000;
+const MAX_GRASS_INSTANCES_PER_CHUNK = 22000;
+const MAX_GRASS_ATTEMPTS_PER_CHUNK = 28000;
 const CHUNKS_PER_FRAME_BUDGET = 4;
-const TREE_BOULDER_CHUNK_GRID = 4;
-const FERN_CHUNK_GRID = 6;
-const SHRUB_CHUNK_GRID = 6;
+const TREE_BOULDER_CHUNK_GRID = 6;
+const FERN_CHUNK_GRID = 8;
+const SHRUB_CHUNK_GRID = 8;
 
 const TREE_VARIANT_COUNT = 4;
 const FERN_VARIANT_COUNT = 3;
@@ -1112,7 +1112,7 @@ export class Foliage {
         slot.fullCount = 0;
       } else {
         activeKeys.add(slot.chunkKey);
-        const lodFactor = distSq < 6400.0 ? 1.0 : distSq < 14400.0 ? 0.56 : 0.24;
+        const lodFactor = distSq < 7200.0 ? 1.0 : distSq < 15600.0 ? 0.74 : 0.42;
         slot.mesh.count = Math.floor(slot.fullCount * this.preset.grassDensityScale * lodFactor);
         slot.mesh.visible = slot.mesh.count > 0;
       }
@@ -1336,7 +1336,7 @@ export class Foliage {
     slot.centerZ = centerZ;
     slot.fullCount = count;
 
-    const lodFactor = distSq < 6400.0 ? 1.0 : distSq < 14400.0 ? 0.56 : 0.24;
+    const lodFactor = distSq < 7200.0 ? 1.0 : distSq < 15600.0 ? 0.74 : 0.42;
     slot.mesh.position.set(centerX, 0.0, centerZ);
     slot.mesh.updateMatrixWorld(true);
     slot.mesh.count = Math.floor(count * this.preset.grassDensityScale * lodFactor);
@@ -1473,80 +1473,140 @@ export class Foliage {
     // Pass 1: Archetype 1 — Graceful Weeping Willows along riverbanks & lakeshores
     const riverNodes = this.terrainData.riverPath;
     const lake = this.terrainData.deepWaterZone;
-    const willowTarget = 115;
-    for (let a = 0; a < 9000 && variants[1].matrices.length < willowTarget; a++) {
+    const willowTarget = 420;
+    const canPlaceWillow = (x: number, z: number): boolean => {
+      if (this.terrainData.sampleWaterDepth(x, z) > 0.02) return false;
+      if (this.terrainData.sampleSlope(x, z) > 0.36) return false;
+      const h = this.terrainData.sampleHeight(x, z);
+      return h >= 0.22 && h <= 16.0;
+    };
+    for (let a = 0; a < 32000 && variants[1].matrices.length < willowTarget; a++) {
       let wx = 0.0;
       let wz = 0.0;
       if (riverNodes.length > 0 && treeRng.chance(0.72)) {
         const node = treeRng.pick(riverNodes);
         const ang = treeRng.range(0.0, Math.PI * 2.0);
-        const off = node.width * treeRng.range(0.56, 0.92);
+        const off = node.width * treeRng.range(0.56, 0.96);
         wx = node.x + Math.cos(ang) * off;
         wz = node.z + Math.sin(ang) * off;
       } else {
         const ang = treeRng.range(0.0, Math.PI * 2.0);
-        const rad = treeRng.range(1.06, 1.38);
+        const rad = treeRng.range(1.06, 1.44);
         wx = lake.centerX + Math.cos(ang) * lake.radiusX * rad;
         wz = lake.centerZ + Math.sin(ang) * lake.radiusZ * rad;
       }
-      if (this.terrainData.sampleWaterDepth(wx, wz) > 0.02) continue;
-      if (this.terrainData.sampleSlope(wx, wz) > 0.34) continue;
-      const h = this.terrainData.sampleHeight(wx, wz);
-      if (h < 0.25 || h > 14.0) continue;
-      tryRegisterTree(wx, wz, 1, 12.0, 0.90, 1.20);
+      if (!canPlaceWillow(wx, wz)) continue;
+      if (tryRegisterTree(wx, wz, 1, 6.8, 0.95, 1.34) && variants[1].matrices.length < willowTarget) {
+        const sibs = treeRng.int(1, 2);
+        for (let s = 0; s < sibs && variants[1].matrices.length < willowTarget; s++) {
+          const sa = treeRng.range(0.0, Math.PI * 2.0);
+          const sr = treeRng.range(7.2, 15.0);
+          const sx = wx + Math.cos(sa) * sr;
+          const sz = wz + Math.sin(sa) * sr;
+          if (canPlaceWillow(sx, sz)) {
+            tryRegisterTree(sx, sz, 1, 6.8, 0.95, 1.34);
+          }
+        }
+      }
     }
 
-    // Pass 2: Archetype 2 — Tall Alpine Spires / Cypress-Pines on hillsides & ridges
-    const alpineTarget = 160;
-    for (let a = 0; a < 11000 && variants[2].matrices.length < alpineTarget; a++) {
-      const wx = treeRng.range(-HALF_WORLD + 42.0, HALF_WORLD - 42.0);
-      const wz = treeRng.range(-HALF_WORLD + 42.0, HALF_WORLD - 42.0);
-      if (this.terrainData.sampleWaterDepth(wx, wz) > 0.0) continue;
-      const h = this.terrainData.sampleHeight(wx, wz);
-      if (h < 18.0 || h > 118.0) continue;
-      const slope = this.terrainData.sampleSlope(wx, wz);
-      if (slope > 0.48) continue;
-      if (this.terrainData.sampleMoisture(wx, wz) < 0.24) continue;
-      tryRegisterTree(wx, wz, 2, 9.5, 0.88, 1.24);
+    // Pass 2: Archetype 2 — Tall Alpine Spires / Cypress-Pines in dense hillside & ridge woods
+    const alpineTarget = 1200;
+    const canPlaceAlpine = (x: number, z: number): boolean => {
+      if (this.terrainData.sampleWaterDepth(x, z) > 0.0) return false;
+      const h = this.terrainData.sampleHeight(x, z);
+      if (h < 12.0 || h > 122.0) return false;
+      if (this.terrainData.sampleSlope(x, z) > 0.50) return false;
+      return this.terrainData.sampleMoisture(x, z) >= 0.22;
+    };
+    for (let a = 0; a < 55000 && variants[2].matrices.length < alpineTarget; a++) {
+      const span = treeRng.chance(0.84) ? 680.0 : HALF_WORLD - 42.0;
+      const wx = treeRng.range(-span, span);
+      const wz = treeRng.range(-span, span);
+      if (!canPlaceAlpine(wx, wz)) continue;
+      if (tryRegisterTree(wx, wz, 2, 5.6, 0.92, 1.38) && variants[2].matrices.length < alpineTarget) {
+        const sibs = treeRng.int(2, 4);
+        for (let s = 0; s < sibs && variants[2].matrices.length < alpineTarget; s++) {
+          const sa = treeRng.range(0.0, Math.PI * 2.0);
+          const sr = treeRng.range(6.5, 16.5);
+          const sx = wx + Math.cos(sa) * sr;
+          const sz = wz + Math.sin(sa) * sr;
+          if (canPlaceAlpine(sx, sz)) {
+            tryRegisterTree(sx, sz, 2, 5.6, 0.92, 1.38);
+          }
+        }
+      }
     }
 
-    // Pass 3: Archetypes 0 (Hearthwood Oak) & 3 (Flowering Blossom Grove) across valleys & sanctuary ring
-    const oakTarget = 165;
-    const blossomTarget = 120;
+    // Pass 3: Archetypes 0 (Hearthwood Oak) & 3 (Flowering Blossom Grove) in lush valley groves & sanctuary ring
+    const oakTarget = 1100;
+    const blossomTarget = 650;
+    const canPlaceOak = (x: number, z: number): boolean => {
+      if (this.terrainData.sampleWaterDepth(x, z) > 0.0) return false;
+      if (this.terrainData.sampleSlope(x, z) > 0.38) return false;
+      const h = this.terrainData.sampleHeight(x, z);
+      if (h < 1.0 || h > 68.0) return false;
+      return this.terrainData.sampleMoisture(x, z) >= 0.24;
+    };
+    const canPlaceBlossom = (x: number, z: number): boolean => {
+      if (this.terrainData.sampleWaterDepth(x, z) > 0.0) return false;
+      if (this.terrainData.sampleSlope(x, z) > 0.34) return false;
+      const h = this.terrainData.sampleHeight(x, z);
+      if (h < 1.0 || h > 52.0) return false;
+      return this.terrainData.sampleMoisture(x, z) >= 0.24;
+    };
     for (
       let a = 0;
-      a < 15000 && (variants[0].matrices.length < oakTarget || variants[3].matrices.length < blossomTarget);
+      a < 68000 && (variants[0].matrices.length < oakTarget || variants[3].matrices.length < blossomTarget);
       a++
     ) {
       let wx = 0.0;
       let wz = 0.0;
-      const isBlossomBias = variants[3].matrices.length < blossomTarget && treeRng.chance(0.42);
-      if (isBlossomBias && this.worldTreeAnchor && treeRng.chance(0.28)) {
+      const isBlossomBias = variants[3].matrices.length < blossomTarget && treeRng.chance(0.40);
+      if (isBlossomBias && this.worldTreeAnchor && treeRng.chance(0.22)) {
         const ang = treeRng.range(0.0, Math.PI * 2.0);
-        const r = treeRng.range(this.worldTreeAnchor.clearingRadius + 4.0, this.worldTreeAnchor.sanctuaryOuterRadius + 28.0);
+        const r = treeRng.range(this.worldTreeAnchor.clearingRadius + 4.0, this.worldTreeAnchor.sanctuaryOuterRadius + 48.0);
         wx = this.worldTreeAnchor.x + Math.cos(ang) * r;
         wz = this.worldTreeAnchor.z + Math.sin(ang) * r;
       } else {
-        wx = treeRng.range(-HALF_WORLD + 36.0, HALF_WORLD - 36.0);
-        wz = treeRng.range(-HALF_WORLD + 36.0, HALF_WORLD - 36.0);
+        const span = treeRng.chance(0.84) ? 680.0 : HALF_WORLD - 36.0;
+        wx = treeRng.range(-span, span);
+        wz = treeRng.range(-span, span);
       }
 
-      if (this.terrainData.sampleWaterDepth(wx, wz) > 0.0) continue;
-      const slope = this.terrainData.sampleSlope(wx, wz);
-      if (slope > 0.36) continue;
-      const h = this.terrainData.sampleHeight(wx, wz);
-      if (h < 1.2 || h > 64.0) continue;
-      const moisture = this.terrainData.sampleMoisture(wx, wz);
-      if (moisture < 0.34) continue;
-
-      if (isBlossomBias && h < 48.0 && slope <= 0.30) {
-        tryRegisterTree(wx, wz, 3, 10.5, 0.88, 1.15);
+      if (isBlossomBias) {
+        if (!canPlaceBlossom(wx, wz)) continue;
+        if (tryRegisterTree(wx, wz, 3, 6.4, 0.94, 1.32) && variants[3].matrices.length < blossomTarget) {
+          const sibs = treeRng.int(2, 4);
+          for (let s = 0; s < sibs && variants[3].matrices.length < blossomTarget; s++) {
+            const sa = treeRng.range(0.0, Math.PI * 2.0);
+            const sr = treeRng.range(6.8, 17.0);
+            const sx = wx + Math.cos(sa) * sr;
+            const sz = wz + Math.sin(sa) * sr;
+            if (canPlaceBlossom(sx, sz)) {
+              tryRegisterTree(sx, sz, 3, 6.4, 0.94, 1.32);
+            }
+          }
+        }
       } else if (variants[0].matrices.length < oakTarget) {
+        if (!canPlaceOak(wx, wz)) continue;
+        const moisture = this.terrainData.sampleMoisture(wx, wz);
         const groveScore =
           moisture * 0.78 +
           0.18 * (Math.sin(wx * 0.018 + wz * 0.013) * Math.cos(wx * 0.025 - wz * 0.019));
-        if (groveScore < 0.34 && !treeRng.chance(0.20)) continue;
-        tryRegisterTree(wx, wz, 0, 10.5, 0.88, 1.18);
+        if (groveScore < 0.24 && !treeRng.chance(0.32)) continue;
+        if (tryRegisterTree(wx, wz, 0, 6.2, 0.94, 1.36) && variants[0].matrices.length < oakTarget) {
+          const sibs = treeRng.int(2, 4);
+          for (let s = 0; s < sibs && variants[0].matrices.length < oakTarget; s++) {
+            const sa = treeRng.range(0.0, Math.PI * 2.0);
+            const sr = treeRng.range(6.6, 17.0);
+            const sx = wx + Math.cos(sa) * sr;
+            const sz = wz + Math.sin(sa) * sr;
+            if (canPlaceOak(sx, sz)) {
+              tryRegisterTree(sx, sz, 0, 6.2, 0.94, 1.36);
+            }
+          }
+        }
       }
     }
 
@@ -1587,8 +1647,8 @@ export class Foliage {
       matricesPerVariant.push([]);
     }
 
-    const totalTarget = 5400;
-    const maxAttempts = 46000;
+    const totalTarget = 18000;
+    const maxAttempts = 120000;
     let totalPlaced = 0;
     const dummy = new THREE.Object3D();
     const wt = this.worldTreeAnchor;
@@ -1605,10 +1665,10 @@ export class Foliage {
       if (h > 65.0) return false;
 
       const vIdx = fernRng.int(0, FERN_VARIANT_COUNT - 1);
-      const sc = fernRng.range(1.02, 1.48);
+      const sc = fernRng.range(1.12, 1.72);
       dummy.position.set(wx, h - 0.12, wz);
       dummy.rotation.set(fernRng.range(-0.08, 0.08), fernRng.range(0.0, Math.PI * 2.0), fernRng.range(-0.08, 0.08));
-      dummy.scale.set(sc, sc * fernRng.range(0.9, 1.12), sc);
+      dummy.scale.set(sc, sc * fernRng.range(0.92, 1.16), sc);
       dummy.updateMatrix();
       matricesPerVariant[vIdx].push(dummy.matrix.clone());
       totalPlaced++;
@@ -1617,18 +1677,30 @@ export class Foliage {
 
     // Sanctuary ring ferns around World Tree roots
     if (wt) {
-      const wtTarget = 420;
-      for (let a = 0; a < 2200 && totalPlaced < wtTarget; a++) {
+      const wtTarget = 1400;
+      for (let a = 0; a < 6400 && totalPlaced < wtTarget; a++) {
         const ang = fernRng.range(0.0, Math.PI * 2.0);
-        const r = fernRng.range(trunkMinR, wt.sanctuaryOuterRadius);
-        tryPlaceFern(wt.x + Math.cos(ang) * r, wt.z + Math.sin(ang) * r, 0.22);
+        const r = fernRng.range(trunkMinR, wt.sanctuaryOuterRadius + 18.0);
+        tryPlaceFern(wt.x + Math.cos(ang) * r, wt.z + Math.sin(ang) * r, 0.16);
       }
     }
 
     for (let a = 0; a < maxAttempts && totalPlaced < totalTarget; a++) {
-      const wx = fernRng.range(-HALF_WORLD + 24.0, HALF_WORLD - 24.0);
-      const wz = fernRng.range(-HALF_WORLD + 24.0, HALF_WORLD - 24.0);
-      tryPlaceFern(wx, wz, 0.46);
+      let wx = 0.0;
+      let wz = 0.0;
+      if (this.treeAnchors.length > 0 && fernRng.chance(0.52)) {
+        const tree = fernRng.pick(this.treeAnchors);
+        const ang = fernRng.range(0.0, Math.PI * 2.0);
+        const r = fernRng.range(1.6, 11.0);
+        wx = tree.x + Math.cos(ang) * r;
+        wz = tree.z + Math.sin(ang) * r;
+        tryPlaceFern(wx, wz, 0.24);
+      } else {
+        const span = fernRng.chance(0.85) ? 680.0 : HALF_WORLD - 24.0;
+        wx = fernRng.range(-span, span);
+        wz = fernRng.range(-span, span);
+        tryPlaceFern(wx, wz, 0.30);
+      }
     }
 
     for (let v = 0; v < FERN_VARIANT_COUNT; v++) {
@@ -1637,7 +1709,7 @@ export class Foliage {
       this.spatialChunks.push(
         ...buildSpatialInstancedChunks(geoms[v], this.fernMaterial, mats, {
           gridCount: FERN_CHUNK_GRID,
-          maxDistance: 255.0,
+          maxDistance: 275.0,
           layer: 1,
           densityScale: this.preset.foliageDensityScale,
           scaleByDensity: true,
@@ -1658,7 +1730,7 @@ export class Foliage {
       matricesPerVariant.push([]);
     }
 
-    const totalTarget = 2200;
+    const totalTarget = 11500;
     let placed = 0;
     const dummy = new THREE.Object3D();
     const wt = this.worldTreeAnchor;
@@ -1669,16 +1741,16 @@ export class Foliage {
       if (this.isInsideSpawnOrVista(wx, wz, 11.0, 42.0, 8.0)) return false;
       if (wt && this.isInsideWorldTreeRadius(wx, wz, trunkMinR)) return false;
       if (this.terrainData.sampleWaterDepth(wx, wz) > 0.02) return false;
-      if (this.terrainData.sampleSlope(wx, wz) > 0.42) return false;
+      if (this.terrainData.sampleSlope(wx, wz) > 0.44) return false;
       const h = this.terrainData.sampleHeight(wx, wz);
       if (h < 0.8 || h > 68.0) return false;
-      if (this.terrainData.sampleMoisture(wx, wz) < 0.36) return false;
+      if (this.terrainData.sampleMoisture(wx, wz) < 0.24) return false;
 
       const vIdx = shrubRng.chance(0.54) ? 1 : 0;
-      const sc = shrubRng.range(0.75, 1.38);
+      const sc = shrubRng.range(0.92, 1.72);
       dummy.position.set(wx, h - 0.14, wz);
       dummy.rotation.set(shrubRng.range(-0.07, 0.07), shrubRng.range(0.0, Math.PI * 2.0), shrubRng.range(-0.07, 0.07));
-      dummy.scale.set(sc, sc * shrubRng.range(0.85, 1.15), sc);
+      dummy.scale.set(sc, sc * shrubRng.range(0.88, 1.18), sc);
       dummy.updateMatrix();
       matricesPerVariant[vIdx].push(dummy.matrix.clone());
       placed++;
@@ -1686,25 +1758,26 @@ export class Foliage {
     };
 
     if (wt) {
-      for (let a = 0; a < 1400 && placed < 260; a++) {
+      for (let a = 0; a < 4200 && placed < 900; a++) {
         const ang = shrubRng.range(0.0, Math.PI * 2.0);
-        const r = shrubRng.range(trunkMinR, wt.sanctuaryOuterRadius + 12.0);
+        const r = shrubRng.range(trunkMinR, wt.sanctuaryOuterRadius + 20.0);
         tryPlaceShrub(wt.x + Math.cos(ang) * r, wt.z + Math.sin(ang) * r);
       }
     }
 
-    for (let a = 0; a < 28000 && placed < totalTarget; a++) {
+    for (let a = 0; a < 95000 && placed < totalTarget; a++) {
       let wx = 0.0;
       let wz = 0.0;
-      if (this.treeAnchors.length > 0 && shrubRng.chance(0.38)) {
+      if (this.treeAnchors.length > 0 && shrubRng.chance(0.55)) {
         const tree = shrubRng.pick(this.treeAnchors);
         const ang = shrubRng.range(0.0, Math.PI * 2.0);
-        const r = shrubRng.range(2.6, 8.5);
+        const r = shrubRng.range(2.0, 12.0);
         wx = tree.x + Math.cos(ang) * r;
         wz = tree.z + Math.sin(ang) * r;
       } else {
-        wx = shrubRng.range(-HALF_WORLD + 26.0, HALF_WORLD - 26.0);
-        wz = shrubRng.range(-HALF_WORLD + 26.0, HALF_WORLD - 26.0);
+        const span = shrubRng.chance(0.85) ? 680.0 : HALF_WORLD - 26.0;
+        wx = shrubRng.range(-span, span);
+        wz = shrubRng.range(-span, span);
       }
       tryPlaceShrub(wx, wz);
     }
@@ -1715,7 +1788,7 @@ export class Foliage {
       this.spatialChunks.push(
         ...buildSpatialInstancedChunks(geoms[v], this.shrubMaterial, mats, {
           gridCount: SHRUB_CHUNK_GRID,
-          maxDistance: 245.0,
+          maxDistance: 285.0,
           layer: 1,
           densityScale: this.preset.foliageDensityScale,
           scaleByDensity: true,

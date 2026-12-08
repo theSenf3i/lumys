@@ -234,19 +234,19 @@ function resolveWorldTreeAnchorCoords(terrainData: TerrainData): { x: number; y:
   const lake = terrainData.deepWaterZone;
 
   const isDrySite = (cx: number, cz: number): boolean => {
-    if (Math.abs(cx) > HALF_WORLD - 220 || Math.abs(cz) > HALF_WORLD - 220) return false;
+    if (Math.abs(cx) > HALF_WORLD - 240 || Math.abs(cz) > HALF_WORLD - 240) return false;
     const dSpawn = Math.hypot(cx - sp.x, cz - sp.z);
-    if (dSpawn < 68.0) return false;
+    if (dSpawn < 92.0) return false;
     const lakeNorm = Math.hypot(
       (cx - lake.centerX) / Math.max(1.0, lake.radiusX),
       (cz - lake.centerZ) / Math.max(1.0, lake.radiusZ)
     );
-    if (lakeNorm < 1.35) return false;
+    if (lakeNorm < 1.38) return false;
 
     if (terrainData.sampleWaterDepth(cx, cz) > 0.0) return false;
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * TWO_PI;
-      if (terrainData.sampleWaterDepth(cx + Math.cos(a) * 14.0, cz + Math.sin(a) * 14.0) > 0.0) {
+      if (terrainData.sampleWaterDepth(cx + Math.cos(a) * 26.0, cz + Math.sin(a) * 26.0) > 0.0) {
         return false;
       }
     }
@@ -313,9 +313,9 @@ export class WorldTree {
     this.group.name = 'LumynsWorldTree';
 
     const site = resolveWorldTreeAnchorCoords(terrainData);
-    const treeHeight = rng.range(196.0, 218.0);
-    const baseRadius = rng.range(12.6, 14.6);
-    const trunkCollisionRadius = baseRadius + 1.4;
+    const treeHeight = rng.range(345.0, 395.0);
+    const baseRadius = rng.range(30.0, 36.0);
+    const trunkCollisionRadius = baseRadius + 2.2;
     const baseY = site.y;
 
     const treeUniforms: WorldTreeUniforms = {
@@ -377,15 +377,15 @@ export class WorldTree {
     };
 
     const trunkTwistSign = rng.chance(0.5) ? 1.0 : -1.0;
-    const trunkLeanX = rng.range(-7.5, 7.5);
-    const trunkLeanZ = rng.range(-7.5, 7.5);
+    const trunkLeanX = rng.range(-10.5, 10.5);
+    const trunkLeanZ = rng.range(-10.5, 10.5);
     const sampleTrunkCenter = (t: number): { x: number; y: number; z: number; r: number; twist: number } => {
-      const y = baseY - 6.0 + t * (treeHeight + 6.0);
-      const flare = Math.exp(-t * 8.5) * 0.44;
-      const waist = 1.0 - 0.56 * Math.pow(clamp(t, 0.0, 1.0), 0.78);
-      const crownFlare = 1.0 + 0.14 * Math.exp(-Math.pow((t - 0.80) / 0.12, 2.0));
+      const y = baseY - 8.0 + t * (treeHeight + 8.0);
+      const flare = Math.exp(-t * 6.5) * 0.42;
+      const waist = 1.0 - 0.42 * Math.pow(clamp(t, 0.0, 1.0), 0.72);
+      const crownFlare = 1.0 + 0.16 * Math.exp(-Math.pow((t - 0.78) / 0.13, 2.0));
       const r = baseRadius * (waist + flare) * crownFlare;
-      const spiralR = Math.sin(t * Math.PI * 1.15) * 4.2;
+      const spiralR = Math.sin(t * Math.PI * 1.15) * 7.5;
       const twist = t * 1.38 * TWO_PI * trunkTwistSign;
       return {
         x: site.x + trunkLeanX * t * t + Math.cos(twist * 0.6) * spiralR,
@@ -398,8 +398,8 @@ export class WorldTree {
 
     appendOrthonormalTube(
       woodBuf,
-      40,
-      24,
+      48,
+      28,
       (t) => {
         const c = sampleTrunkCenter(t);
         return {
@@ -408,37 +408,37 @@ export class WorldTree {
           z: c.z,
           radius: c.r,
           twist: c.twist,
-          fluteAmp: 0.16 * (1.0 - t * 0.55) + 0.05,
-          fluteFreq: 6.0,
-          veinStrength: 0.72 + 0.28 * Math.sin(t * Math.PI),
-          veinCount: 7.0,
+          fluteAmp: 0.15 * (1.0 - t * 0.5) + 0.05,
+          fluteFreq: 7.0,
+          veinStrength: 0.76 + 0.24 * Math.sin(t * Math.PI),
+          veinCount: 9.0,
           veinPhase: 0.4,
           treeProgress: t * 0.62,
           ao: 0.52 + 0.44 * smoothstep(0.0, 0.72, t),
-          windWeight: Math.max(0.0, t - 0.45) * 0.85
+          windWeight: Math.max(0.0, t - 0.48) * 0.65
         };
       },
       0.21
     );
 
-    // 10 Flared Buttress Roots + 5 secondary root forks buried cleanly below real ground height
-    const rootCount = 10;
+    // 12 Titanic Flared Buttress Roots + 6 secondary root forks buried cleanly below real ground height
+    const rootCount = 12;
     const rootSegments: WorldTreeRootSegment[] = [];
     const rootTips: Array<{ x: number; y: number; z: number; azimuth: number }> = [];
     let maxRootTipDeltaY = -999.0;
 
     for (let rIdx = 0; rIdx < rootCount; rIdx++) {
-      const azimuth = (rIdx / rootCount) * TWO_PI + rng.range(-0.16, 0.16);
-      const length = rng.range(52.0, 98.0);
-      const startY = baseY + rng.range(9.5, 15.0);
-      const rootRad = baseRadius * rng.range(0.32, 0.44);
-      const meanderAmp = rng.range(3.5, 9.5) * (rIdx % 2 === 0 ? 1.0 : -1.0);
+      const azimuth = (rIdx / rootCount) * TWO_PI + rng.range(-0.14, 0.14);
+      const length = rng.range(95.0, 165.0);
+      const startY = baseY + rng.range(18.0, 28.0);
+      const rootRad = baseRadius * rng.range(0.30, 0.40);
+      const meanderAmp = rng.range(6.0, 16.0) * (rIdx % 2 === 0 ? 1.0 : -1.0);
       const dirX = Math.cos(azimuth);
       const dirZ = Math.sin(azimuth);
       const perpX = -dirZ;
       const perpZ = dirX;
 
-      const startDist = baseRadius * 0.52;
+      const startDist = baseRadius * 0.48;
       const sampleRootAt = (t: number): { wx: number; wz: number; wy: number; rad: number } => {
         const dist = startDist + t * length;
         const curve = Math.sin(t * Math.PI * 1.15) * meanderAmp;
@@ -449,16 +449,16 @@ export class WorldTree {
 
         // Smooth transition from trunk shoulder -> terrain contour hug -> buried underground tip
         const shoulderWeight = Math.pow(1.0 - smoothstep(0.0, 0.34, t), 1.8);
-        const shoulderY = startY * shoulderWeight + (groundY + rad * 0.35) * (1.0 - shoulderWeight);
-        const tipBury = smoothstep(0.76, 1.0, t) * (rad * 1.85 + 2.6);
+        const shoulderY = startY * shoulderWeight + (groundY + rad * 0.32) * (1.0 - shoulderWeight);
+        const tipBury = smoothstep(0.74, 1.0, t) * (rad * 2.1 + 3.2);
         const wy = shoulderY - tipBury;
         return { wx, wz, wy, rad };
       };
 
       appendOrthonormalTube(
         woodBuf,
-        22,
-        10,
+        24,
+        12,
         (t) => {
           const p = sampleRootAt(t);
           return {
@@ -512,13 +512,13 @@ export class WorldTree {
       if (rIdx % 2 === 0) {
         const forkBase = sampleRootAt(0.46);
         const forkAngle = azimuth + (rIdx % 4 === 0 ? 0.46 : -0.46);
-        const forkLen = rng.range(24.0, 36.0);
+        const forkLen = rng.range(42.0, 68.0);
         const fDirX = Math.cos(forkAngle);
         const fDirZ = Math.sin(forkAngle);
         const forkRad = forkBase.rad * 0.72;
         appendOrthonormalTube(
           woodBuf,
-          10,
+          12,
           8,
           (t) => {
             const fx = forkBase.wx + fDirX * t * forkLen;
@@ -528,7 +528,7 @@ export class WorldTree {
             const fy =
               forkBase.wy * (1.0 - smoothstep(0.0, 0.35, t)) +
               (fg + rHere * 0.20) * smoothstep(0.0, 0.35, t) -
-              smoothstep(0.68, 1.0, t) * (rHere * 1.9 + 2.4);
+              smoothstep(0.68, 1.0, t) * (rHere * 2.1 + 3.0);
             return {
               x: fx,
               y: fy,
@@ -550,28 +550,28 @@ export class WorldTree {
       }
     }
 
-    // 6 Gigantic Arching Primary Sky-Boughs + 12 Secondary Sub-Boughs (Yggdrasil Sky Vault)
-    const boughCount = 6;
+    // 7 Gigantic Arching Primary Sky-Boughs + 14 Secondary Sub-Boughs (Yggdrasil Sky Vault)
+    const boughCount = 7;
     const crownClusters: Array<{ x: number; y: number; z: number; rx: number; ry: number; rz: number; isBlossom: boolean; seed: number }> = [];
     const curtainAnchors: Array<{ x: number; y: number; z: number; len: number; halfW: number; seed: number }> = [];
     const skyStreamStarts: Array<{ x: number; y: number; z: number; angle: number }> = [];
     let maxBoughReach = 0.0;
 
     for (let b = 0; b < boughCount; b++) {
-      const launchT = 0.66 + (b % 3) * 0.105;
+      const launchT = 0.63 + (b % 3) * 0.11;
       const launchCenter = sampleTrunkCenter(launchT);
-      const bAngle = (b / boughCount) * TWO_PI + rng.range(-0.18, 0.18);
-      const bSpan = rng.range(154.0, 202.0);
+      const bAngle = (b / boughCount) * TWO_PI + rng.range(-0.16, 0.16);
+      const bSpan = rng.range(245.0, 330.0);
       if (bSpan > maxBoughReach) maxBoughReach = bSpan;
 
-      const archApex = rng.range(36.0, 62.0);
-      const endDrop = rng.range(-10.0, 14.0);
-      const sweepCurve = rng.range(-24.0, 24.0);
+      const archApex = rng.range(58.0, 96.0);
+      const endDrop = rng.range(-12.0, 22.0);
+      const sweepCurve = rng.range(-38.0, 38.0);
       const dirX = Math.cos(bAngle);
       const dirZ = Math.sin(bAngle);
       const perpX = -dirZ;
       const perpZ = dirX;
-      const bBaseRad = launchCenter.r * rng.range(0.58, 0.70);
+      const bBaseRad = launchCenter.r * rng.range(0.56, 0.70);
 
       const sampleBoughAt = (t: number): { x: number; y: number; z: number; r: number } => {
         const dist = t * bSpan;
@@ -587,7 +587,7 @@ export class WorldTree {
 
       appendOrthonormalTube(
         woodBuf,
-        24,
+        28,
         12,
         (t) => {
           const p = sampleBoughAt(t);
@@ -611,17 +611,17 @@ export class WorldTree {
       );
 
       // Foliage clouds, canopy blossoms & hanging Pandoran curtains along primary sky-bough
-      for (let k = 0; k < 5; k++) {
-        const kt = 0.24 + k * 0.18;
+      for (let k = 0; k < 6; k++) {
+        const kt = 0.18 + k * 0.155;
         const bp = sampleBoughAt(kt);
-        const spread = 13.5 + k * 2.2;
+        const spread = 22.0 + k * 3.8;
         crownClusters.push({
-          x: bp.x + rng.range(-6.0, 6.0),
-          y: bp.y + rng.range(4.0, 10.0),
-          z: bp.z + rng.range(-6.0, 6.0),
-          rx: spread * rng.range(1.02, 1.38),
+          x: bp.x + rng.range(-9.0, 9.0),
+          y: bp.y + rng.range(6.0, 15.0),
+          z: bp.z + rng.range(-9.0, 9.0),
+          rx: spread * rng.range(1.05, 1.42),
           ry: spread * rng.range(0.42, 0.58),
-          rz: spread * rng.range(1.02, 1.38),
+          rz: spread * rng.range(1.05, 1.42),
           isBlossom: false,
           seed: rng.next()
         });
@@ -629,64 +629,64 @@ export class WorldTree {
         const sideAng = bAngle + (k % 2 === 0 ? 1.2 : -1.2);
         crownClusters.push({
           x: bp.x + Math.cos(sideAng) * spread * 0.68,
-          y: bp.y + rng.range(2.0, 7.0),
+          y: bp.y + rng.range(3.0, 10.0),
           z: bp.z + Math.sin(sideAng) * spread * 0.68,
-          rx: spread * rng.range(0.68, 0.92),
-          ry: spread * rng.range(0.36, 0.48),
-          rz: spread * rng.range(0.68, 0.92),
+          rx: spread * rng.range(0.70, 0.94),
+          ry: spread * rng.range(0.36, 0.50),
+          rz: spread * rng.range(0.70, 0.94),
           isBlossom: false,
           seed: rng.next()
         });
         if (k >= 1) {
           crownClusters.push({
-            x: bp.x + rng.range(-9.0, 9.0),
-            y: bp.y + rng.range(0.5, 6.5),
-            z: bp.z + rng.range(-9.0, 9.0),
-            rx: rng.range(5.4, 8.6),
-            ry: rng.range(3.2, 4.8),
-            rz: rng.range(5.4, 8.6),
+            x: bp.x + rng.range(-14.0, 14.0),
+            y: bp.y + rng.range(1.0, 9.0),
+            z: bp.z + rng.range(-14.0, 14.0),
+            rx: rng.range(8.5, 13.5),
+            ry: rng.range(5.0, 7.8),
+            rz: rng.range(8.5, 13.5),
             isBlossom: true,
             seed: rng.next()
           });
         }
-        const curtainsHere = k >= 2 ? 3 : 2;
+        const curtainsHere = k >= 2 ? 4 : 3;
         for (let c = 0; c < curtainsHere; c++) {
           curtainAnchors.push({
             x: bp.x + rng.range(-spread * 0.65, spread * 0.65),
-            y: bp.y - rng.range(0.5, 3.0),
+            y: bp.y - rng.range(0.5, 4.5),
             z: bp.z + rng.range(-spread * 0.65, spread * 0.65),
-            len: rng.range(18.0, 42.0),
-            halfW: rng.range(0.75, 1.45),
+            len: rng.range(28.0, 66.0),
+            halfW: rng.range(1.15, 2.2),
             seed: rng.next()
           });
         }
       }
 
       const tipPt = sampleBoughAt(0.78);
-      skyStreamStarts.push({ x: tipPt.x, y: tipPt.y + 1.5, z: tipPt.z, angle: bAngle });
+      skyStreamStarts.push({ x: tipPt.x, y: tipPt.y + 2.5, z: tipPt.z, angle: bAngle });
       const midPt = sampleBoughAt(0.42);
-      skyStreamStarts.push({ x: midPt.x, y: midPt.y + 3.0, z: midPt.z, angle: bAngle + 0.35 });
+      skyStreamStarts.push({ x: midPt.x, y: midPt.y + 5.0, z: midPt.z, angle: bAngle + 0.35 });
 
       // 2 Secondary Sub-Boughs per Primary Bough
       for (let sub = 0; sub < 2; sub++) {
-        const subT = 0.34 + sub * 0.30;
+        const subT = 0.32 + sub * 0.32;
         const subOrigin = sampleBoughAt(subT);
         const subAngle = bAngle + (sub === 0 ? 0.58 : -0.58) + rng.range(-0.14, 0.14);
-        const subLen = rng.range(54.0, 82.0);
+        const subLen = rng.range(88.0, 136.0);
         const sDirX = Math.cos(subAngle);
         const sDirZ = Math.sin(subAngle);
         const subRad = subOrigin.r * 0.68;
 
         const sampleSubAt = (t: number): { x: number; y: number; z: number; r: number } => ({
           x: subOrigin.x + sDirX * t * subLen,
-          y: subOrigin.y + Math.sin(t * Math.PI * 0.85) * 26.0 + t * 12.0,
+          y: subOrigin.y + Math.sin(t * Math.PI * 0.85) * 38.0 + t * 18.0,
           z: subOrigin.z + sDirZ * t * subLen,
           r: subRad * (1.0 - t * 0.86)
         });
 
         appendOrthonormalTube(
           woodBuf,
-          14,
+          16,
           8,
           (t) => {
             const p = sampleSubAt(t);
@@ -706,37 +706,37 @@ export class WorldTree {
               windWeight: 0.65 + t * 1.35
             };
           },
-          (b * 2 + sub) / 12
+          (b * 2 + sub) / 14
         );
 
         for (let sk = 1; sk <= 2; sk++) {
-          const spPt = sampleSubAt(sk * 0.45);
+          const spPt = sampleSubAt(sk * 0.46);
           crownClusters.push({
-            x: spPt.x + rng.range(-4.0, 4.0),
-            y: spPt.y + rng.range(3.5, 8.0),
-            z: spPt.z + rng.range(-4.0, 4.0),
-            rx: rng.range(12.5, 18.0),
-            ry: rng.range(7.2, 10.5),
-            rz: rng.range(12.5, 18.0),
+            x: spPt.x + rng.range(-6.0, 6.0),
+            y: spPt.y + rng.range(5.0, 12.0),
+            z: spPt.z + rng.range(-6.0, 6.0),
+            rx: rng.range(20.0, 30.0),
+            ry: rng.range(11.0, 16.5),
+            rz: rng.range(20.0, 30.0),
             isBlossom: false,
             seed: rng.next()
           });
           crownClusters.push({
-            x: spPt.x + rng.range(-6.0, 6.0),
-            y: spPt.y + rng.range(0.5, 5.0),
-            z: spPt.z + rng.range(-6.0, 6.0),
-            rx: rng.range(4.5, 6.8),
-            ry: rng.range(3.2, 4.8),
-            rz: rng.range(4.5, 6.8),
+            x: spPt.x + rng.range(-9.0, 9.0),
+            y: spPt.y + rng.range(1.0, 7.5),
+            z: spPt.z + rng.range(-9.0, 9.0),
+            rx: rng.range(7.0, 11.0),
+            ry: rng.range(4.8, 7.2),
+            rz: rng.range(7.0, 11.0),
             isBlossom: true,
             seed: rng.next()
           });
           curtainAnchors.push({
-            x: spPt.x + rng.range(-5.0, 5.0),
-            y: spPt.y - 1.2,
-            z: spPt.z + rng.range(-5.0, 5.0),
-            len: rng.range(16.0, 34.0),
-            halfW: rng.range(0.75, 1.35),
+            x: spPt.x + rng.range(-7.5, 7.5),
+            y: spPt.y - 1.5,
+            z: spPt.z + rng.range(-7.5, 7.5),
+            len: rng.range(24.0, 52.0),
+            halfW: rng.range(1.1, 2.0),
             seed: rng.next()
           });
         }
@@ -745,19 +745,31 @@ export class WorldTree {
 
     // Central Crown Apex Clusters above trunk top
     const apexCenter = sampleTrunkCenter(0.98);
-    for (let a = 0; a < 8; a++) {
-      const ang = (a / 8) * TWO_PI;
-      const rad = a === 0 ? 0.0 : rng.range(14.0, 28.0);
+    for (let a = 0; a < 12; a++) {
+      const ang = (a / 12) * TWO_PI;
+      const rad = a === 0 ? 0.0 : rng.range(24.0, 48.0);
       crownClusters.push({
         x: apexCenter.x + Math.cos(ang) * rad,
-        y: apexCenter.y + rng.range(8.0, 24.0),
+        y: apexCenter.y + rng.range(12.0, 42.0),
         z: apexCenter.z + Math.sin(ang) * rad,
-        rx: rng.range(18.0, 26.0),
-        ry: rng.range(10.0, 15.0),
-        rz: rng.range(18.0, 26.0),
+        rx: rng.range(28.0, 42.0),
+        ry: rng.range(15.0, 24.0),
+        rz: rng.range(28.0, 42.0),
         isBlossom: false,
         seed: rng.next()
       });
+      if (a % 3 === 0) {
+        crownClusters.push({
+          x: apexCenter.x + Math.cos(ang) * (rad * 0.72),
+          y: apexCenter.y + rng.range(6.0, 26.0),
+          z: apexCenter.z + Math.sin(ang) * (rad * 0.72),
+          rx: rng.range(10.0, 16.0),
+          ry: rng.range(6.0, 10.0),
+          rz: rng.range(10.0, 16.0),
+          isBlossom: true,
+          seed: rng.next()
+        });
+      }
     }
 
     const woodGeom = new THREE.BufferGeometry();
@@ -834,10 +846,10 @@ export class WorldTree {
       z: site.z,
       baseRadius,
       trunkCollisionRadius,
-      clearingRadius: Math.max(46.0, baseRadius + 32.0),
-      sanctuaryInnerRadius: trunkCollisionRadius + 2.0,
-      sanctuaryOuterRadius: 68.0,
-      colossalAvoidRadius: 82.0,
+      clearingRadius: Math.max(72.0, baseRadius + 40.0),
+      sanctuaryInnerRadius: trunkCollisionRadius + 3.0,
+      sanctuaryOuterRadius: 118.0,
+      colossalAvoidRadius: 128.0,
       height: treeHeight,
       boughSpan,
       roots: rootSegments
@@ -1058,52 +1070,52 @@ export class WorldTree {
     for (let i = 0; i < skyStarts.length; i++) {
       const st = skyStarts[i];
       const outAngle = i === 0 ? lakeAngle : st.angle + rng.range(-0.22, 0.22);
-      const reach = rng.range(190.0, 320.0);
+      const reach = rng.range(280.0, 460.0);
       const endGroundY = Math.max(
         terrainData.sampleHeight(st.x + Math.cos(outAngle) * reach, st.z + Math.sin(outAngle) * reach),
         WATER_LEVEL
       );
       const pts: THREE.Vector3[] = [];
-      const steps = 56;
+      const steps = 64;
       const latSign = i % 2 === 0 ? 1.0 : -1.0;
       const dirX = Math.cos(outAngle);
       const dirZ = Math.sin(outAngle);
       const perpX = -dirZ;
       const perpZ = dirX;
 
-      const targetY = endGroundY + rng.range(18.0, 44.0);
+      const targetY = endGroundY + rng.range(24.0, 58.0);
       for (let s = 0; s <= steps; s++) {
         const t = s / steps;
-        const sweep = Math.sin(t * Math.PI * 1.15) * 32.0 * latSign;
-        const wx = st.x + dirX * reach * t + perpX * sweep;
-        const wz = st.z + dirZ * reach * t + perpZ * sweep;
-        const wy = st.y + (targetY - st.y) * Math.pow(t, 1.25) + Math.sin(t * Math.PI) * 28.0;
+        const sweep = Math.sin(t * Math.PI * 1.15) * 48.0 * latSign;
+        const wx = clamp(st.x + dirX * reach * t + perpX * sweep, -HALF_WORLD + 24.0, HALF_WORLD - 24.0);
+        const wz = clamp(st.z + dirZ * reach * t + perpZ * sweep, -HALF_WORLD + 24.0, HALF_WORLD - 24.0);
+        const wy = st.y + (targetY - st.y) * Math.pow(t, 1.25) + Math.sin(t * Math.PI) * 44.0;
         pts.push(new THREE.Vector3(wx, wy, wz));
       }
-      appendCrossedRibbon(pts, 2.2, 4.8, 0.0, rng.next());
+      appendCrossedRibbon(pts, 3.2, 6.8, 0.0, rng.next());
     }
 
     // 2. Ground-hugging Root Ley-Streams fanning out toward groves, hills & riverbanks
     for (let i = 0; i < rootTips.length; i++) {
       const rt = rootTips[i];
       const outAngle = rt.azimuth + rng.range(-0.24, 0.24);
-      const reach = rng.range(68.0, 148.0);
+      const reach = rng.range(105.0, 200.0);
       const dirX = Math.cos(outAngle);
       const dirZ = Math.sin(outAngle);
       const perpX = -dirZ;
       const perpZ = dirX;
       const waveSign = i % 2 === 0 ? 1.0 : -1.0;
       const pts: THREE.Vector3[] = [];
-      const steps = 30;
+      const steps = 36;
       for (let s = 0; s <= steps; s++) {
         const t = s / steps;
-        const meander = Math.sin(t * Math.PI * 1.6) * 11.0 * waveSign;
+        const meander = Math.sin(t * Math.PI * 1.6) * 16.0 * waveSign;
         const wx = clamp(rt.x + dirX * reach * t + perpX * meander, -HALF_WORLD + 24.0, HALF_WORLD - 24.0);
         const wz = clamp(rt.z + dirZ * reach * t + perpZ * meander, -HALF_WORLD + 24.0, HALF_WORLD - 24.0);
         const gY = Math.max(terrainData.sampleHeight(wx, wz), WATER_LEVEL);
-        pts.push(new THREE.Vector3(wx, gY + 0.65 + Math.sin(t * Math.PI) * 0.75, wz));
+        pts.push(new THREE.Vector3(wx, gY + 0.85 + Math.sin(t * Math.PI) * 0.95, wz));
       }
-      appendCrossedRibbon(pts, 1.45, 3.1, 1.0, rng.next());
+      appendCrossedRibbon(pts, 2.0, 4.2, 1.0, rng.next());
     }
 
     const geom = new THREE.BufferGeometry();
@@ -1124,7 +1136,7 @@ export class WorldTree {
     clusters: ReadonlyArray<{ x: number; y: number; z: number; rx: number; ry: number; rz: number }>,
     rootTips: ReadonlyArray<{ x: number; y: number; z: number; azimuth: number }>
   ): { geom: THREE.InstancedBufferGeometry; fullCount: number } {
-    const fullCount = 560;
+    const fullCount = 820;
     const sporeData = new Float32Array(fullCount * 4);
     const sporeParams = new Float32Array(fullCount * 4);
 
@@ -1133,24 +1145,24 @@ export class WorldTree {
       let ax = site.x;
       let ay = site.y;
       let az = site.z;
-      let orbitRad = 8.0;
-      let riseH = 18.0;
-      let sizeM = rng.range(0.16, 0.34);
+      let orbitRad = 12.0;
+      let riseH = 26.0;
+      let sizeM = rng.range(0.22, 0.44);
 
       if (mode < 4 && clusters.length > 0) {
         // High sky-bough seed-wisps drifting softly off canopy clusters
         const cl = clusters[i % clusters.length];
         ax = cl.x + rng.range(-cl.rx * 0.65, cl.rx * 0.65);
-        ay = cl.y - rng.range(2.0, 14.0);
+        ay = cl.y - rng.range(3.0, 22.0);
         az = cl.z + rng.range(-cl.rz * 0.65, cl.rz * 0.65);
-        orbitRad = rng.range(4.0, 14.0);
-        riseH = rng.range(14.0, 32.0);
-        sizeM = rng.range(0.45, 0.92);
+        orbitRad = rng.range(6.0, 20.0);
+        riseH = rng.range(18.0, 44.0);
+        sizeM = rng.range(0.65, 1.25);
       } else if (mode < 7 && rootTips.length > 0) {
         // Sanctuary root-ring spores rising around buttresses & ley-streams
         const rt = rootTips[i % rootTips.length];
         const ang = rng.range(0.0, TWO_PI);
-        const r = rng.range(1.5, 16.0);
+        const r = rng.range(2.5, 28.0);
         ax = rt.x + Math.cos(ang) * r;
         az = rt.z + Math.sin(ang) * r;
         ay = Math.max(terrainData.sampleHeight(ax, az), WATER_LEVEL) + 0.35;
