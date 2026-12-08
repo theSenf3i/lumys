@@ -1251,7 +1251,8 @@ export class IslandTurtle extends ColossalBase {
         }
         const px = Math.cos(a) * bestR;
         const pz = Math.sin(a) * bestR;
-        points.push(new THREE.Vector3(px, this.terrainData.sampleHeight(px, pz), pz));
+        const safePt = this.avoidWorldTreePoint(px, pz, 95.0);
+        points.push(new THREE.Vector3(safePt.x, this.terrainData.sampleHeight(safePt.x, safePt.z), safePt.z));
       }
       const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.5);
       const len = curve.getLength();
@@ -1338,7 +1339,8 @@ export class IslandTurtle extends ColossalBase {
       }
       const px = Math.cos(a) * chosenR;
       const pz = Math.sin(a) * chosenR;
-      points.push(new THREE.Vector3(px, this.terrainData.sampleHeight(px, pz), pz));
+      const safePt = this.avoidWorldTreePoint(px, pz, 95.0);
+      points.push(new THREE.Vector3(safePt.x, this.terrainData.sampleHeight(safePt.x, safePt.z), safePt.z));
     }
 
     const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.5);
@@ -1363,6 +1365,8 @@ export class IslandTurtle extends ColossalBase {
     const uNext = clampNum((dist + 8.0) / this.routeLength, 0.0, 1.0);
     this.routeCurve.getPointAt(u, this.tmpPos);
     this.routeCurve.getPointAt(uNext, this.tmpNextPos);
+    this.applyWorldTreeSteering(this.tmpPos, 95.0);
+    this.applyWorldTreeSteering(this.tmpNextPos, 95.0);
     this.tmpDir.subVectors(this.tmpNextPos, this.tmpPos);
     this.currentYaw = Math.atan2(this.tmpDir.x, this.tmpDir.z);
 
@@ -1564,6 +1568,8 @@ export class IslandTurtle extends ColossalBase {
     const uAhead = clampNum((this.routeDistance + 12.0) / this.routeLength, 0.0, 1.0);
     this.routeCurve.getPointAt(u, this.tmpPos);
     this.routeCurve.getPointAt(uAhead, this.tmpNextPos);
+    this.applyWorldTreeSteering(this.tmpPos, 95.0);
+    this.applyWorldTreeSteering(this.tmpNextPos, 95.0);
     this.tmpDir.subVectors(this.tmpNextPos, this.tmpPos);
 
     if (Math.hypot(this.tmpDir.x, this.tmpDir.z) > 1e-4) {

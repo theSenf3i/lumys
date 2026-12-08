@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { FootstepSurface } from '../audio/audioUtils';
 import type { TerrainData } from '../core/TerrainData';
+import type { WorldTreeAnchor } from '../world/WorldTree';
 import {
   PLAYER_EYE_HEIGHT,
   WALKABLE_WATER_MAX_DEPTH,
@@ -112,6 +113,7 @@ export class FirstPersonController {
   private dragTravelPx = 0;
 
   private terrainData: TerrainData | null = null;
+  private worldTreeAnchor: WorldTreeAnchor | null = null;
   private enabled = true;
   private menuOpen = false;
   private customCameraOverride = false;
@@ -183,6 +185,10 @@ export class FirstPersonController {
     this.terrainData = terrainData;
   }
 
+  public setWorldTreeAnchor(anchor: WorldTreeAnchor | null): void {
+    this.worldTreeAnchor = anchor;
+  }
+
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (!enabled) {
@@ -252,6 +258,21 @@ export class FirstPersonController {
   public syncFromCamera(options?: SyncFromCameraOptions): void {
     this.posX = Number.isFinite(this.camera.position.x) ? this.camera.position.x : 0;
     this.posZ = Number.isFinite(this.camera.position.z) ? this.camera.position.z : 0;
+
+    if (this.worldTreeAnchor && !options?.preserveCustomElevation) {
+      const dx = this.posX - this.worldTreeAnchor.x;
+      const dz = this.posZ - this.worldTreeAnchor.z;
+      const dist = Math.hypot(dx, dz);
+      const minR = this.worldTreeAnchor.trunkCollisionRadius + 1.0;
+      if (dist < minR) {
+        const nx = dist > 1e-4 ? dx / dist : 1.0;
+        const nz = dist > 1e-4 ? dz / dist : 0.0;
+        this.posX = this.worldTreeAnchor.x + nx * minR;
+        this.posZ = this.worldTreeAnchor.z + nz * minR;
+        this.camera.position.x = this.posX;
+        this.camera.position.z = this.posZ;
+      }
+    }
 
     if (this.terrainData && !options?.preserveCustomElevation) {
       const groundY = this.terrainData.sampleHeight(this.posX, this.posZ);
@@ -642,6 +663,53 @@ export class FirstPersonController {
         nz = this.posZ;
         this.velX = 0;
         this.velZ = 0;
+      }
+    }
+
+    // 4. Smooth radial trunk + inner buttress root collision around central World Tree
+    if (this.worldTreeAnchor) {
+      const wt = this.worldTreeAnchor;
+      const tdx = nx - wt.x;
+      const tdz = nz - wt.z;
+      const tDist = Math.hypot(tdx, tdz);
+      const minR = wt.trunkCollisionRadius;
+      if (tDist < minR) {
+        const rx = tDist > 1e-4 ? tdx / tDist : 1.0;
+        const rz = tDist > 1e-4 ? tdz / tDist : 0.0;
+        nx = wt.x + rx * minR;
+        nz = wt.z + rz * minR;
+        const inwardDot = this.velX * rx + this.velZ * rz;
+        if (inwardDot < 0) {
+          this.velX -= inwardDot * rx;
+          this.velZ -= inwardDot * rz;
+        }
+      }
+
+      // Inner tall buttress shoulders (keep outer low/buried root paths walkable)
+      for (let i = 0; i < wt.roots.length; i++) {
+        const seg = wt.roots[i];
+        const segDx = seg.endX - seg.startX;
+        const segDz = seg.endZ - seg.startZ;
+        const segLenSq = segDx * segDx + segDz * segDz;
+        if (segLenSq < 1e-4) continue;
+        const projT = clamp(((nx - seg.startX) * segDx + (nz - seg.startZ) * segDz) / segLenSq, 0.0, 1.0);
+        const cx = seg.startX + segDx * projT;
+        const cz = seg.startZ + segDz * projT;
+        const rdx = nx - cx;
+        const rdz = nz - cz;
+        const rDist = Math.hypot(rdx, rdz);
+        const segColR = seg.radius * (1.0 - projT * 0.45) + 0.45;
+        if (rDist < segColR) {
+          const rx = rDist > 1e-4 ? rdx / rDist : -segDz / Math.sqrt(segLenSq);
+          const rz = rDist > 1e-4 ? rdz / rDist : segDx / Math.sqrt(segLenSq);
+          nx = cx + rx * segColR;
+          nz = cz + rz * segColR;
+          const inwardDot = this.velX * rx + this.velZ * rz;
+          if (inwardDot < 0) {
+            this.velX -= inwardDot * rx;
+            this.velZ -= inwardDot * rz;
+          }
+        }
       }
     }
 

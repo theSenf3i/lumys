@@ -38,6 +38,7 @@ import { SkyAtmosphere } from '../world/SkyAtmosphere';
 import { SpeculativeFlora } from '../world/SpeculativeFlora';
 import { Terrain } from '../world/Terrain';
 import { Water } from '../world/Water';
+import { WorldTree } from '../world/WorldTree';
 import { ColossalDirector } from '../colossals/ColossalDirector';
 import { AudioEngine } from '../audio/AudioEngine';
 import { FirstPersonController } from '../player/FirstPersonController';
@@ -70,6 +71,7 @@ export class Engine {
   private terrainData: TerrainData | null = null;
   private terrain: Terrain | null = null;
   private water: Water | null = null;
+  private worldTree: WorldTree | null = null;
   private foliage: Foliage | null = null;
   private speculativeFlora: SpeculativeFlora | null = null;
   private colossalDirector: ColossalDirector | null = null;
@@ -270,6 +272,8 @@ export class Engine {
     this.foliage?.update(this.camera.position, true, frustum);
     this.speculativeFlora?.setQualityPreset(this.qualityPreset);
     this.speculativeFlora?.update(this.camera.position, frustum);
+    this.worldTree?.setQualityPreset(this.qualityPreset);
+    this.worldTree?.update(this.camera.position, frustum);
     this.godRaysEffect.setNumSteps(this.qualityPreset.name === 'Ultra' ? 20 : 12);
   }
 
@@ -336,6 +340,10 @@ export class Engine {
 
   public getWater(): Water | null {
     return this.water;
+  }
+
+  public getWorldTree(): WorldTree | null {
+    return this.worldTree;
   }
 
   public getFoliage(): Foliage | null {
@@ -435,6 +443,7 @@ export class Engine {
     const frustum = this.updateMainFrustum();
     const pos = this.camera.position;
     this.terrain?.update(pos, frustum);
+    this.worldTree?.update(pos, frustum);
     this.foliage?.update(pos, true, frustum);
     this.speculativeFlora?.update(pos, frustum);
     this.colossalDirector?.update(0, this.shared.uniforms.uTime.value, pos);
@@ -546,11 +555,25 @@ export class Engine {
             );
             this.scene.add(this.water.mesh);
 
+            this.worldTree = new WorldTree(
+              nextTerrain,
+              this.seedRng.fork('world-tree'),
+              this.shared,
+              this.qualityPreset
+            );
+            this.scene.add(this.worldTree.group);
+            this.worldTree.update(this.camera.position, initFrustum);
+
+            const wtAnchor = this.worldTree.getAnchor();
+            this.playerController.setWorldTreeAnchor(wtAnchor);
+            this.playerController.syncFromCamera();
+
             this.foliage = new Foliage(
               nextTerrain,
               this.seedRng.fork('foliage'),
               this.shared,
-              this.qualityPreset
+              this.qualityPreset,
+              wtAnchor
             );
             this.scene.add(this.foliage.group);
             this.foliage.update(this.camera.position, true, initFrustum);
@@ -561,7 +584,9 @@ export class Engine {
               this.foliage.getTreeAnchors(),
               this.seedRng.fork('speculative-flora'),
               this.shared,
-              this.qualityPreset
+              this.qualityPreset,
+              wtAnchor,
+              this.foliage.getBoulderAnchors()
             );
             this.scene.add(this.speculativeFlora.group);
             this.speculativeFlora.update(this.camera.position, initFrustum);
@@ -572,6 +597,11 @@ export class Engine {
               shared: this.shared,
               seedRng: this.seedRng.fork('colossals'),
               onRipple: (x, z, strength) => this.addRipple(x, z, strength),
+              worldTreeExclusion: {
+                x: wtAnchor.x,
+                z: wtAnchor.z,
+                radius: wtAnchor.colossalAvoidRadius
+              },
               debugColossals: this.debugColossals
             });
             this.colossalDirector.update(
@@ -740,6 +770,7 @@ export class Engine {
     const frustum = this.updateMainFrustum();
     u.uPlayerPos.value.copy(this.camera.position);
     this.terrain?.update(this.camera.position, frustum);
+    this.worldTree?.update(this.camera.position, frustum);
     this.foliage?.update(this.camera.position, false, frustum);
     this.speculativeFlora?.update(this.camera.position, frustum);
     this.colossalDirector?.update(dt, u.uTime.value, this.camera.position);
@@ -819,6 +850,7 @@ export class Engine {
 
   private disposeWorldMeshes(): void {
     this.colossalFocus.reset();
+    this.playerController.setWorldTreeAnchor(null);
     this.playerController.setTerrainData(null);
     if (this.colossalDirector) {
       this.colossalDirector.dispose();
@@ -836,6 +868,11 @@ export class Engine {
       this.scene.remove(this.foliage.group);
       this.foliage.dispose();
       this.foliage = null;
+    }
+    if (this.worldTree) {
+      this.scene.remove(this.worldTree.group);
+      this.worldTree.dispose();
+      this.worldTree = null;
     }
     if (this.water) {
       this.scene.remove(this.water.mesh);

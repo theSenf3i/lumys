@@ -7,6 +7,9 @@ export interface QualityPresetConfig {
   readonly qualityLevel: number;
   readonly grassChunkRadius: number;
   readonly grassDensityScale: number;
+  readonly foliageDensityScale: number;
+  readonly floraDensityScale: number;
+  readonly worldTreeSporeScale: number;
   readonly waterReflectionScale: number;
   readonly cloudSteps: number;
   readonly terrainSegments: number;
@@ -20,6 +23,9 @@ export const QUALITY_PRESETS: Record<QualityPresetName, QualityPresetConfig> = {
     qualityLevel: 0.0,
     grassChunkRadius: 112,
     grassDensityScale: 0.60,
+    foliageDensityScale: 0.70,
+    floraDensityScale: 0.68,
+    worldTreeSporeScale: 0.65,
     waterReflectionScale: 0.5,
     cloudSteps: 16,
     terrainSegments: 256,
@@ -31,6 +37,9 @@ export const QUALITY_PRESETS: Record<QualityPresetName, QualityPresetConfig> = {
     qualityLevel: 1.0,
     grassChunkRadius: 160,
     grassDensityScale: 1.0,
+    foliageDensityScale: 1.0,
+    floraDensityScale: 1.0,
+    worldTreeSporeScale: 1.0,
     waterReflectionScale: 1.0,
     cloudSteps: 32,
     terrainSegments: 512,

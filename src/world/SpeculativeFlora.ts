@@ -8,7 +8,7 @@ import type { SeedRNG } from '../core/SeedRNG';
 import type { SharedUniformsContext, SharedUniformsMap } from '../core/SharedUniforms';
 import type { TerrainData } from '../core/TerrainData';
 import { WATER_LEVEL, WORLD_SIZE } from '../core/WorldConstants';
-import { sampleTreeTrunkSurface, type TreeAnchor } from './Foliage';
+import { sampleTreeTrunkSurface, type BoulderAnchor, type TreeAnchor } from './Foliage';
 import {
   applySpatialChunkDensity,
   buildSpatialInstancedChunks,
@@ -16,6 +16,7 @@ import {
   type SpatialChunkEntry
 } from './SpatialChunking';
 import type { Terrain } from './Terrain';
+import type { WorldTreeAnchor } from './WorldTree';
 
 interface SpeculativeUniforms extends SharedUniformsMap {
   uSpecKind: THREE.IUniform<number>;
@@ -30,7 +31,7 @@ interface ParticleUniforms extends SharedUniformsMap {
 }
 
 const HALF_WORLD = WORLD_SIZE * 0.5;
-const TOTAL_PARTICLE_CAPACITY = 3400;
+const TOTAL_PARTICLE_CAPACITY = 3800;
 const SPEC_CHUNK_GRID = 6;
 const SPEC_FOG_CULL_CUTOFF = 460.0;
 const WATER_SPORE_MAX_DIST_SQ = 360.0 * 360.0;
@@ -52,17 +53,132 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
+function weldNormalPairs(geom: THREE.BufferGeometry, pairs: Array<[number, number]>): void {
+  const normAttr = geom.getAttribute('normal');
+  for (let i = 0; i < pairs.length; i++) {
+    const [a, b] = pairs[i];
+    const nx = normAttr.getX(a) + normAttr.getX(b);
+    const ny = normAttr.getY(a) + normAttr.getY(b);
+    const nz = normAttr.getZ(a) + normAttr.getZ(b);
+    const len = Math.hypot(nx, ny, nz);
+    if (len > 1e-6) {
+      normAttr.setXYZ(a, nx / len, ny / len, nz / len);
+      normAttr.setXYZ(b, nx / len, ny / len, nz / len);
+    }
+  }
+  normAttr.needsUpdate = true;
+}
+
+function appendMushroomCapAndStem(
+  positions: number[],
+  normals: number[],
+  specMeta: number[],
+  indices: number[],
+  ox: number,
+  oz: number,
+  height: number,
+  capRadius: number,
+  capThickness: number,
+  tiltX: number,
+  tiltZ: number,
+  gillGlow: number,
+  flutedBell: boolean
+): void {
+  const stemSegs = 6;
+  const stemRadial = 6;
+  const stemStride = stemRadial + 1;
+  const stemBase = positions.length / 3;
+  const stemRad = capRadius * (flutedBell ? 0.14 : 0.24);
+  const topX = ox + tiltX;
+  const topZ = oz + tiltZ;
+
+  for (let r = 0; r <= stemSegs; r++) {
+    const t = r / stemSegs;
+    const cx = ox + tiltX * t * t;
+    const cz = oz + tiltZ * t * t;
+    const cy = t * height;
+    const rad = stemRad * (1.12 - t * 0.36);
+    for (let s = 0; s <= stemRadial; s++) {
+      const a = (s / stemRadial) * Math.PI * 2.0;
+      const nx = Math.cos(a);
+      const nz = Math.sin(a);
+      positions.push(cx + nx * rad, cy, cz + nz * rad);
+      normals.push(nx, 0.15, nz);
+      specMeta.push(0.05, 0.08, t * 0.22, 0.0);
+    }
+  }
+
+  for (let r = 0; r < stemSegs; r++) {
+    for (let s = 0; s < stemRadial; s++) {
+      const i0 = stemBase + r * stemStride + s;
+      const i1 = i0 + 1;
+      const i2 = i0 + stemStride;
+      const i3 = i2 + 1;
+      indices.push(i0, i2, i1, i1, i2, i3);
+    }
+  }
+
+  // Cap top & underside glowing gills
+  const capSegs = 12;
+  const topCenterIdx = positions.length / 3;
+  positions.push(topX, height + capThickness, topZ);
+  normals.push(0.0, 1.0, 0.0);
+  specMeta.push(0.50, gillGlow * 0.28, 0.24, 0.0);
+
+  const gillCenterIdx = positions.length / 3;
+  positions.push(topX, height - capThickness * 0.08, topZ);
+  normals.push(0.0, -1.0, 0.0);
+  specMeta.push(0.92, gillGlow, 0.22, 0.0);
+
+  const midRingBase = positions.length / 3;
+  for (let s = 0; s <= capSegs; s++) {
+    const a = (s / capSegs) * Math.PI * 2.0;
+    const flute = flutedBell ? 1.0 + 0.08 * Math.cos(a * 8.0) : 1.0;
+    const midR = capRadius * 0.56 * flute;
+    const mx = topX + Math.cos(a) * midR;
+    const mz = topZ + Math.sin(a) * midR;
+    positions.push(mx, height + capThickness * 0.62, mz);
+    normals.push(Math.cos(a) * 0.45, 0.89, Math.sin(a) * 0.45);
+    specMeta.push(0.50, gillGlow * 0.34, 0.24, 0.0);
+  }
+
+  const rimRingBase = positions.length / 3;
+  for (let s = 0; s <= capSegs; s++) {
+    const a = (s / capSegs) * Math.PI * 2.0;
+    const flute = flutedBell ? 1.0 + 0.12 * Math.cos(a * 8.0) : 1.0;
+    const rx = topX + Math.cos(a) * capRadius * flute;
+    const rz = topZ + Math.sin(a) * capRadius * flute;
+    // Top rim
+    positions.push(rx, height + (flutedBell ? -capThickness * 0.18 : 0.0), rz);
+    normals.push(Math.cos(a) * 0.72, 0.68, Math.sin(a) * 0.72);
+    specMeta.push(0.50, gillGlow * 0.42, 0.25, 0.0);
+    // Gill rim
+    positions.push(rx, height - (flutedBell ? capThickness * 0.22 : 0.015), rz);
+    normals.push(Math.cos(a) * 0.3, -0.94, Math.sin(a) * 0.3);
+    specMeta.push(0.92, gillGlow * 0.86, 0.25, 0.0);
+  }
+
+  for (let s = 0; s < capSegs; s++) {
+    const m0 = midRingBase + s;
+    const m1 = m0 + 1;
+    const r0 = rimRingBase + s * 2;
+    const r1 = r0 + 2;
+    indices.push(topCenterIdx, m1, m0);
+    indices.push(m0, m1, r0, m1, r1, r0);
+    indices.push(gillCenterIdx, r0 + 1, r1 + 1);
+  }
+}
+
 function buildShelfFungusGeometry(): THREE.BufferGeometry {
-  // 3 overlapping scalloped semicircular shelves protruding outward (+Z)
   const positions: number[] = [];
   const normals: number[] = [];
   const specMeta: number[] = [];
   const indices: number[] = [];
 
   const shelves = [
-    { y: 0.0, radius: 0.24, thickness: 0.044, yaw: 0.0 },
-    { y: 0.08, radius: 0.19, thickness: 0.038, yaw: 0.28 },
-    { y: -0.07, radius: 0.16, thickness: 0.034, yaw: -0.26 }
+    { y: 0.0, radius: 0.26, thickness: 0.048, yaw: 0.0 },
+    { y: 0.08, radius: 0.20, thickness: 0.040, yaw: 0.28 },
+    { y: -0.07, radius: 0.17, thickness: 0.036, yaw: -0.26 }
   ];
 
   const radialSegs = 10;
@@ -72,7 +188,6 @@ function buildShelfFungusGeometry(): THREE.BufferGeometry {
     const sinY = Math.sin(sh.yaw);
     const baseVertex = positions.length / 3;
 
-    // Center top & bottom vertices (aSpecMeta.x = partMask: 0.0 top cap, 1.0 bottom gills)
     positions.push(0.0, sh.y + sh.thickness * 0.5, -0.02);
     normals.push(0.0, 1.0, 0.0);
     specMeta.push(0.0, 0.15, 0.0, 0.0);
@@ -81,7 +196,6 @@ function buildShelfFungusGeometry(): THREE.BufferGeometry {
     normals.push(0.0, -1.0, 0.0);
     specMeta.push(1.0, 0.72, 0.0, 0.0);
 
-    // Arc vertices (-PI/2 to +PI/2 pointing +Z)
     for (let i = 0; i <= radialSegs; i++) {
       const t = i / radialSegs;
       const angle = (t - 0.5) * Math.PI;
@@ -91,12 +205,10 @@ function buildShelfFungusGeometry(): THREE.BufferGeometry {
       const rx = lx * cosY + lz * sinY;
       const rz = -lx * sinY + lz * cosY;
 
-      // Top rim
       positions.push(rx, sh.y + sh.thickness * 0.14, rz);
       normals.push(rx, 0.65, rz);
       specMeta.push(0.15, 0.42, 0.0, 0.0);
 
-      // Bottom gill rim (high glowMask)
       positions.push(rx, sh.y - sh.thickness * 0.24, rz);
       normals.push(rx, -0.75, rz);
       specMeta.push(1.0, 1.0, 0.0, 0.0);
@@ -107,11 +219,8 @@ function buildShelfFungusGeometry(): THREE.BufferGeometry {
     for (let i = 0; i < radialSegs; i++) {
       const r0 = baseVertex + 2 + i * 2;
       const r1 = r0 + 2;
-      // Top cap
       indices.push(topCenter, r0, r1);
-      // Bottom gills
       indices.push(botCenter, r1 + 1, r0 + 1);
-      // Outer rim
       indices.push(r0, r0 + 1, r1);
       indices.push(r1, r0 + 1, r1 + 1);
     }
@@ -126,8 +235,107 @@ function buildShelfFungusGeometry(): THREE.BufferGeometry {
   return geom;
 }
 
+function buildToadstoolClusterGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const specMeta: number[] = [];
+  const indices: number[] = [];
+
+  const specs = [
+    { ox: 0.0, oz: 0.0, h: 0.46, r: 0.20, th: 0.14, tx: 0.04, tz: -0.03 },
+    { ox: 0.22, oz: 0.12, h: 0.34, r: 0.15, th: 0.11, tx: 0.08, tz: 0.05 },
+    { ox: -0.19, oz: 0.14, h: 0.38, r: 0.16, th: 0.11, tx: -0.07, tz: 0.06 },
+    { ox: 0.08, oz: -0.22, h: 0.28, r: 0.13, th: 0.09, tx: 0.04, tz: -0.07 },
+    { ox: -0.14, oz: -0.16, h: 0.22, r: 0.11, th: 0.08, tx: -0.05, tz: -0.04 }
+  ];
+
+  for (let i = 0; i < specs.length; i++) {
+    const sp = specs[i];
+    appendMushroomCapAndStem(positions, normals, specMeta, indices, sp.ox, sp.oz, sp.h, sp.r, sp.th, sp.tx, sp.tz, 0.58, false);
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geom.setAttribute('aSpecMeta', new THREE.Float32BufferAttribute(specMeta, 4));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+  return geom;
+}
+
+function buildParasolMushroomGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const specMeta: number[] = [];
+  const indices: number[] = [];
+
+  const specs = [
+    { ox: 0.0, oz: 0.0, h: 1.12, r: 0.36, th: 0.16, tx: 0.09, tz: 0.05 },
+    { ox: 0.28, oz: -0.16, h: 0.84, r: 0.27, th: 0.13, tx: 0.12, tz: -0.07 },
+    { ox: -0.24, oz: 0.20, h: 0.68, r: 0.22, th: 0.11, tx: -0.10, tz: 0.08 }
+  ];
+
+  for (let i = 0; i < specs.length; i++) {
+    const sp = specs[i];
+    appendMushroomCapAndStem(positions, normals, specMeta, indices, sp.ox, sp.oz, sp.h, sp.r, sp.th, sp.tx, sp.tz, 0.96, true);
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geom.setAttribute('aSpecMeta', new THREE.Float32BufferAttribute(specMeta, 4));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+  return geom;
+}
+
+function buildMossyMushroomClusterGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const specMeta: number[] = [];
+  const indices: number[] = [];
+
+  // 1. Low mossy cushion base (partMask = 0.0)
+  const cushion = new THREE.IcosahedronGeometry(0.36, 1);
+  const cPos = cushion.getAttribute('position');
+  const cNorm = cushion.getAttribute('normal');
+  const cIdx = cushion.getIndex();
+  const cBase = positions.length / 3;
+  for (let i = 0; i < cPos.count; i++) {
+    const vx = cPos.getX(i);
+    const vy = cPos.getY(i);
+    const vz = cPos.getZ(i);
+    positions.push(vx * 1.18, Math.max(-0.04, vy * 0.34 + 0.04), vz * 1.12);
+    normals.push(cNorm.getX(i), Math.max(0.2, cNorm.getY(i)), cNorm.getZ(i));
+    specMeta.push(0.0, 0.08, 0.0, 0.0);
+  }
+  if (cIdx) {
+    for (let i = 0; i < cIdx.count; i++) indices.push(cBase + cIdx.getX(i));
+  } else {
+    for (let i = 0; i < cPos.count; i++) indices.push(cBase + i);
+  }
+  cushion.dispose();
+
+  // 2. 7 clustered tiny button mushrooms sprouting from cushion
+  for (let k = 0; k < 7; k++) {
+    const a = (k / 7) * Math.PI * 2.0 + 0.3;
+    const rad = k === 0 ? 0.0 : 0.22;
+    const ox = Math.cos(a) * rad;
+    const oz = Math.sin(a) * rad;
+    const h = k === 0 ? 0.26 : 0.16 + (k % 3) * 0.04;
+    appendMushroomCapAndStem(positions, normals, specMeta, indices, ox, oz, h, 0.085, 0.06, ox * 0.18, oz * 0.18, 0.45, false);
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geom.setAttribute('aSpecMeta', new THREE.Float32BufferAttribute(specMeta, 4));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+  return geom;
+}
+
 function buildLuminousReedGeometry(): THREE.BufferGeometry {
-  // Curved slender stalk + smooth terminal glowing lantern pod (10 radial segments)
   const positions: number[] = [];
   const normals: number[] = [];
   const specMeta: number[] = [];
@@ -143,7 +351,6 @@ function buildLuminousReedGeometry(): THREE.BufferGeometry {
     const y = t * 1.68;
     const archZ = t * t * 0.18;
 
-    // Stalk tapers up to t=0.68, then swells into terminal lantern pod [0.70..1.0]
     let radius = 0.028 * (1.0 - t * 0.45);
     let glow = 0.0;
     if (t >= 0.66) {
@@ -171,8 +378,7 @@ function buildLuminousReedGeometry(): THREE.BufferGeometry {
       const i1 = i0 + 1;
       const i2 = i0 + ringVerts;
       const i3 = i2 + 1;
-      indices.push(i0, i2, i1);
-      indices.push(i1, i2, i3);
+      indices.push(i0, i2, i1, i1, i2, i3);
     }
   }
 
@@ -182,34 +388,16 @@ function buildLuminousReedGeometry(): THREE.BufferGeometry {
   geom.setAttribute('aSpecMeta', new THREE.Float32BufferAttribute(specMeta, 4));
   geom.setIndex(indices);
   geom.computeVertexNormals();
-
-  const normAttr = geom.getAttribute('normal');
-  for (let i = 0; i < seamPairs.length; i++) {
-    const [a, b] = seamPairs[i];
-    const nx = normAttr.getX(a) + normAttr.getX(b);
-    const ny = normAttr.getY(a) + normAttr.getY(b);
-    const nz = normAttr.getZ(a) + normAttr.getZ(b);
-    const len = Math.hypot(nx, ny, nz);
-    if (len > 1e-6) {
-      const ux = nx / len;
-      const uy = ny / len;
-      const uz = nz / len;
-      normAttr.setXYZ(a, ux, uy, uz);
-      normAttr.setXYZ(b, ux, uy, uz);
-    }
-  }
-  normAttr.needsUpdate = true;
+  weldNormalPairs(geom, seamPairs);
   return geom;
 }
 
 function buildSporeBlossomGeometry(): THREE.BufferGeometry {
-  // Curved organic basal rosette leaves + 5 upward-facing fluted chalice petals + glowing central stamen orb
   const positions: number[] = [];
   const normals: number[] = [];
   const specMeta: number[] = [];
   const indices: number[] = [];
 
-  // 1. Central stamen orb (partMask = 1.0)
   const orb = new THREE.IcosahedronGeometry(0.155, 1);
   const orbPos = orb.getAttribute('position');
   const orbNorm = orb.getAttribute('normal');
@@ -221,24 +409,18 @@ function buildSporeBlossomGeometry(): THREE.BufferGeometry {
     specMeta.push(1.0, 1.0, 0.16, 0.0);
   }
   if (orbIdx) {
-    for (let i = 0; i < orbIdx.count; i++) {
-      indices.push(orbBase + orbIdx.getX(i));
-    }
+    for (let i = 0; i < orbIdx.count; i++) indices.push(orbBase + orbIdx.getX(i));
   } else {
-    for (let i = 0; i < orbPos.count; i++) {
-      indices.push(orbBase + i);
-    }
+    for (let i = 0; i < orbPos.count; i++) indices.push(orbBase + i);
   }
   orb.dispose();
 
-  // 2. 5 chalice petals around stamen (partMask = 0.5, upward-facing winding)
   const petalCount = 5;
   for (let p = 0; p < petalCount; p++) {
     const yaw = (p / petalCount) * Math.PI * 2.0;
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
     const baseV = positions.length / 3;
-
     const rows = 5;
     for (let r = 0; r <= rows; r++) {
       const t = r / rows;
@@ -246,7 +428,6 @@ function buildSporeBlossomGeometry(): THREE.BufferGeometry {
       const y = 0.22 + Math.sin(t * Math.PI * 0.68) * 0.38;
       const halfW = 0.14 * Math.sin(clamp(t * 0.88 + 0.12, 0, 1) * Math.PI);
       const glow = 0.22 + 0.56 * (1.0 - t) + 0.32 * t * t;
-
       for (let edge = -1; edge <= 1; edge++) {
         const lx = edge * halfW;
         const lz = dist;
@@ -257,31 +438,24 @@ function buildSporeBlossomGeometry(): THREE.BufferGeometry {
         specMeta.push(0.5, glow, t * 0.28, 0.0);
       }
     }
-
     for (let r = 0; r < rows; r++) {
       const row0 = baseV + r * 3;
       const row1 = row0 + 3;
-      indices.push(row0, row1, row0 + 1);
-      indices.push(row0 + 1, row1, row1 + 1);
-      indices.push(row0 + 1, row1 + 1, row0 + 2);
-      indices.push(row0 + 2, row1 + 1, row1 + 2);
+      indices.push(row0, row1, row0 + 1, row0 + 1, row1, row1 + 1, row0 + 1, row1 + 1, row0 + 2, row0 + 2, row1 + 1, row1 + 2);
     }
   }
 
-  // 3. 5 curved multi-segment basal rosette leaves (partMask = 0.0)
   for (let l = 0; l < 5; l++) {
     const yaw = ((l + 0.5) / 5) * Math.PI * 2.0;
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
     const baseV = positions.length / 3;
-
     const leafRows = 4;
     for (let r = 0; r <= leafRows; r++) {
       const t = r / leafRows;
       const dist = 0.04 + t * 0.50;
       const y = 0.04 + Math.sin(t * Math.PI * 0.82) * 0.15 - t * t * 0.03;
       const halfW = 0.125 * Math.sin(Math.pow(clamp(t * 0.88 + 0.12, 0, 1), 0.58) * Math.PI);
-
       for (let edge = -1; edge <= 1; edge++) {
         const lx = edge * halfW;
         const lz = dist;
@@ -292,14 +466,10 @@ function buildSporeBlossomGeometry(): THREE.BufferGeometry {
         specMeta.push(0.0, 0.0, t * 0.18, 0.0);
       }
     }
-
     for (let r = 0; r < leafRows; r++) {
       const row0 = baseV + r * 3;
       const row1 = row0 + 3;
-      indices.push(row0, row1, row0 + 1);
-      indices.push(row0 + 1, row1, row1 + 1);
-      indices.push(row0 + 1, row1 + 1, row0 + 2);
-      indices.push(row0 + 2, row1 + 1, row1 + 2);
+      indices.push(row0, row1, row0 + 1, row0 + 1, row1, row1 + 1, row0 + 1, row1 + 1, row0 + 2, row0 + 2, row1 + 1, row1 + 2);
     }
   }
 
@@ -313,7 +483,6 @@ function buildSporeBlossomGeometry(): THREE.BufferGeometry {
 }
 
 function buildWildflowerClusterGeometry(): THREE.BufferGeometry {
-  // Multi-stem vibrant Kappa wildflower cluster (5 blooms per instance rising cleanly above grass)
   const positions: number[] = [];
   const normals: number[] = [];
   const specMeta: number[] = [];
@@ -333,7 +502,6 @@ function buildWildflowerClusterGeometry(): THREE.BufferGeometry {
     const tipZ = fl.oz + fl.tiltZ;
     const tipY = fl.h;
 
-    // Slender emerald stem ribbon (crossed 2 quads, partMask = 0.0)
     const stemW = 0.022;
     for (let q = 0; q < 2; q++) {
       const ang = q * Math.PI * 0.5;
@@ -349,17 +517,11 @@ function buildWildflowerClusterGeometry(): THREE.BufferGeometry {
       for (let v = 0; v < 4; v++) {
         normals.push(-Math.sin(ang), 0.35, Math.cos(ang));
       }
-      specMeta.push(
-        0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0, 0.85, 0.0,
-        0.0, 0.0, 0.85, 0.0
-      );
+      specMeta.push(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.85, 0.0, 0.0, 0.0, 0.85, 0.0);
       indices.push(baseV, baseV + 1, baseV + 2, baseV + 1, baseV + 3, baseV + 2);
     }
 
-    // 5 sculptural cupped petals around flower head (partMask = 0.55)
-    const petalCount = 5;
+    const petalCount = 6;
     for (let p = 0; p < petalCount; p++) {
       const yaw = (p / petalCount) * Math.PI * 2.0 + b * 0.7;
       const cosY = Math.cos(yaw);
@@ -369,8 +531,8 @@ function buildWildflowerClusterGeometry(): THREE.BufferGeometry {
       const pzMid = tipZ + sinY * fl.r * 0.55;
       const pxTip = tipX + cosY * fl.r;
       const pzTip = tipZ + sinY * fl.r;
-      const perpX = -sinY * fl.r * 0.36;
-      const perpZ = cosY * fl.r * 0.36;
+      const perpX = -sinY * fl.r * 0.34;
+      const perpZ = cosY * fl.r * 0.34;
 
       positions.push(
         tipX, tipY - 0.01, tipZ,
@@ -378,18 +540,8 @@ function buildWildflowerClusterGeometry(): THREE.BufferGeometry {
         pxMid + perpX, tipY + 0.045, pzMid + perpZ,
         pxTip, tipY + 0.085, pzTip
       );
-      normals.push(
-        0.0, 1.0, 0.0,
-        cosY * 0.25, 0.96, sinY * 0.25,
-        cosY * 0.25, 0.96, sinY * 0.25,
-        cosY * 0.35, 0.92, sinY * 0.35
-      );
-      specMeta.push(
-        0.95, 0.45, 0.90, 0.0,
-        0.55, 0.80, 0.95, 0.0,
-        0.55, 0.80, 0.95, 0.0,
-        0.55, 1.00, 1.00, 0.0
-      );
+      normals.push(0.0, 1.0, 0.0, cosY * 0.25, 0.96, sinY * 0.25, cosY * 0.25, 0.96, sinY * 0.25, cosY * 0.35, 0.92, sinY * 0.35);
+      specMeta.push(0.95, 0.45, 0.90, 0.0, 0.55, 0.80, 0.95, 0.0, 0.55, 0.80, 0.95, 0.0, 0.55, 1.00, 1.00, 0.0);
       indices.push(pBase, pBase + 1, pBase + 2, pBase + 1, pBase + 3, pBase + 2);
     }
   }
@@ -403,8 +555,169 @@ function buildWildflowerClusterGeometry(): THREE.BufferGeometry {
   return geom;
 }
 
+function buildBellflowerSpireGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const specMeta: number[] = [];
+  const indices: number[] = [];
+
+  const spires = [
+    { ox: 0.0, oz: 0.0, h: 1.24, leanX: 0.16, leanZ: 0.08 },
+    { ox: 0.22, oz: -0.14, h: 0.98, leanX: 0.24, leanZ: -0.14 },
+    { ox: -0.20, oz: 0.16, h: 1.06, leanX: -0.22, leanZ: 0.18 }
+  ];
+
+  for (let sIdx = 0; sIdx < spires.length; sIdx++) {
+    const sp = spires[sIdx];
+    const segs = 6;
+    const w = 0.024;
+    const baseV = positions.length / 3;
+    for (let r = 0; r <= segs; r++) {
+      const t = r / segs;
+      const cx = sp.ox + sp.leanX * t * t;
+      const cz = sp.oz + sp.leanZ * t * t;
+      const cy = t * sp.h;
+      const hw = w * (1.0 - t * 0.55);
+      positions.push(cx - hw, cy, cz, cx + hw, cy, cz);
+      normals.push(0.0, 0.3, 0.95, 0.0, 0.3, 0.95);
+      specMeta.push(0.0, 0.0, t, 0.0, 0.0, 0.0, t, 0.0);
+    }
+    for (let r = 0; r < segs; r++) {
+      const r0 = baseV + r * 2;
+      indices.push(r0, r0 + 1, r0 + 2, r0 + 1, r0 + 3, r0 + 2);
+    }
+
+    // 5 tiered star/bell florets spiraling up the upper half of each spire
+    for (let f = 0; f < 5; f++) {
+      const ft = 0.42 + f * 0.135;
+      const ang = f * 2.1 + sIdx * 1.4;
+      const fx = sp.ox + sp.leanX * ft * ft + Math.cos(ang) * 0.08;
+      const fz = sp.oz + sp.leanZ * ft * ft + Math.sin(ang) * 0.08;
+      const fy = ft * sp.h;
+      const floretR = 0.135 * (1.0 - f * 0.08);
+      const petalCount = 4;
+      for (let p = 0; p < petalCount; p++) {
+        const yaw = (p / petalCount) * Math.PI * 2.0 + ang;
+        const cosY = Math.cos(yaw);
+        const sinY = Math.sin(yaw);
+        const px = -sinY * floretR * 0.42;
+        const pz = cosY * floretR * 0.42;
+        const pBase = positions.length / 3;
+        positions.push(
+          fx, fy, fz,
+          fx + cosY * floretR * 0.55 - px, fy - 0.03, fz + sinY * floretR * 0.55 - pz,
+          fx + cosY * floretR * 0.55 + px, fy - 0.03, fz + sinY * floretR * 0.55 + pz,
+          fx + cosY * floretR, fy - 0.07, fz + sinY * floretR
+        );
+        normals.push(0.0, 1.0, 0.0, cosY * 0.4, 0.9, sinY * 0.4, cosY * 0.4, 0.9, sinY * 0.4, cosY * 0.5, 0.85, sinY * 0.5);
+        specMeta.push(0.92, 0.55, ft, 0.0, 0.55, 0.82, ft, 0.0, 0.55, 0.82, ft, 0.0, 0.55, 1.0, ft, 0.0);
+        indices.push(pBase, pBase + 1, pBase + 2, pBase + 1, pBase + 3, pBase + 2);
+      }
+    }
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geom.setAttribute('aSpecMeta', new THREE.Float32BufferAttribute(specMeta, 4));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+  return geom;
+}
+
+function buildShorelineIrisGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const specMeta: number[] = [];
+  const indices: number[] = [];
+
+  // 1. Fan of 6 tall emerald sword leaves
+  for (let l = 0; l < 6; l++) {
+    const yaw = (l / 6) * Math.PI * 2.0 + 0.2;
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const sx = -sinY;
+    const sz = cosY;
+    const leafH = 0.72 + (l % 3) * 0.14;
+    const arch = 0.24 + (l % 2) * 0.08;
+    const baseV = positions.length / 3;
+    for (let r = 0; r <= 4; r++) {
+      const t = r / 4;
+      const hw = 0.048 * (1.0 - t * 0.85);
+      const cx = cosY * t * t * arch;
+      const cz = sinY * t * t * arch;
+      const cy = t * leafH;
+      positions.push(cx - sx * hw, cy, cz - sz * hw, cx + sx * hw, cy, cz + sz * hw);
+      normals.push(cosY * 0.4, 0.9, sinY * 0.4, cosY * 0.4, 0.9, sinY * 0.4);
+      specMeta.push(0.0, 0.0, t * 0.65, 0.0, 0.0, 0.0, t * 0.65, 0.0);
+    }
+    for (let r = 0; r < 4; r++) {
+      const r0 = baseV + r * 2;
+      indices.push(r0, r0 + 1, r0 + 2, r0 + 1, r0 + 3, r0 + 2);
+    }
+  }
+
+  // 2. 3 Sculpted Iris Blooms rising above sword leaves
+  const blooms = [
+    { ox: 0.0, oz: 0.0, h: 1.06 },
+    { ox: 0.18, oz: 0.12, h: 0.88 },
+    { ox: -0.16, oz: -0.10, h: 0.94 }
+  ];
+  for (let b = 0; b < blooms.length; b++) {
+    const bl = blooms[b];
+    // Slender stalk
+    const sBase = positions.length / 3;
+    positions.push(bl.ox - 0.018, 0.0, bl.oz, bl.ox + 0.018, 0.0, bl.oz, bl.ox - 0.014, bl.h, bl.oz, bl.ox + 0.014, bl.h, bl.oz);
+    for (let k = 0; k < 4; k++) normals.push(0.0, 0.3, 0.95);
+    specMeta.push(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.8, 0.0, 0.0, 0.0, 0.8, 0.0);
+    indices.push(sBase, sBase + 1, sBase + 2, sBase + 1, sBase + 3, sBase + 2);
+
+    // 3 drooping fall petals + 3 upright standard petals
+    for (let p = 0; p < 3; p++) {
+      const yaw = (p / 3) * Math.PI * 2.0 + b * 0.8;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const px = -sinY * 0.085;
+      const pz = cosY * 0.085;
+      const fBase = positions.length / 3;
+      positions.push(
+        bl.ox, bl.h, bl.oz,
+        bl.ox + cosY * 0.12 - px, bl.h + 0.02, bl.oz + sinY * 0.12 - pz,
+        bl.ox + cosY * 0.12 + px, bl.h + 0.02, bl.oz + sinY * 0.12 + pz,
+        bl.ox + cosY * 0.22, bl.h - 0.08, bl.oz + sinY * 0.22
+      );
+      normals.push(0, 1, 0, cosY * 0.4, 0.9, sinY * 0.4, cosY * 0.4, 0.9, sinY * 0.4, cosY * 0.5, 0.8, sinY * 0.5);
+      specMeta.push(0.92, 0.55, 0.9, 0.0, 0.55, 0.85, 0.95, 0.0, 0.55, 0.85, 0.95, 0.0, 0.55, 1.0, 1.0, 0.0);
+      indices.push(fBase, fBase + 1, fBase + 2, fBase + 1, fBase + 3, fBase + 2);
+
+      const uBase = positions.length / 3;
+      const uYaw = yaw + Math.PI / 3;
+      const uc = Math.cos(uYaw);
+      const us = Math.sin(uYaw);
+      const upx = -us * 0.06;
+      const upz = uc * 0.06;
+      positions.push(
+        bl.ox, bl.h, bl.oz,
+        bl.ox + uc * 0.06 - upx, bl.h + 0.10, bl.oz + us * 0.06 - upz,
+        bl.ox + uc * 0.06 + upx, bl.h + 0.10, bl.oz + us * 0.06 + upz,
+        bl.ox + uc * 0.08, bl.h + 0.18, bl.oz + us * 0.08
+      );
+      normals.push(0, 1, 0, uc * 0.4, 0.9, us * 0.4, uc * 0.4, 0.9, us * 0.4, uc * 0.3, 0.95, us * 0.3);
+      specMeta.push(0.55, 0.65, 0.9, 0.0, 0.55, 0.85, 0.95, 0.0, 0.55, 0.85, 0.95, 0.0, 0.55, 1.0, 1.0, 0.0);
+      indices.push(uBase, uBase + 1, uBase + 2, uBase + 1, uBase + 3, uBase + 2);
+    }
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geom.setAttribute('aSpecMeta', new THREE.Float32BufferAttribute(specMeta, 4));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+  return geom;
+}
+
 function buildWaterLilyGeometry(): THREE.BufferGeometry {
-  // Vivid emerald floating lily pads + pale-pink/white Kappa pointed lotus flower (extra_t382s)
   const positions: number[] = [];
   const normals: number[] = [];
   const specMeta: number[] = [];
@@ -416,7 +729,6 @@ function buildWaterLilyGeometry(): THREE.BufferGeometry {
     { ox: -0.44, oz: 0.38, r: 0.29, notchAngle: 4.5, y: 0.014 }
   ];
 
-  // 1. Notched emerald lily pads (partMask = 0.0)
   const padSegs = 12;
   for (let p = 0; p < pads.length; p++) {
     const pad = pads[p];
@@ -438,7 +750,6 @@ function buildWaterLilyGeometry(): THREE.BufferGeometry {
     }
   }
 
-  // 2. Two-tier pointed Kappa lotus blossom resting on the main pad (partMask = 0.65 petals, 1.0 golden core)
   const tiers = [
     { count: 8, rad: 0.26, lift: 0.13, phase: 0.0 },
     { count: 6, rad: 0.17, lift: 0.21, phase: 0.32 }
@@ -460,18 +771,8 @@ function buildWaterLilyGeometry(): THREE.BufferGeometry {
         cosY * midR + perpX, 0.05 + tier.lift * 0.45, sinY * midR + perpZ,
         cosY * tier.rad, 0.05 + tier.lift, sinY * tier.rad
       );
-      normals.push(
-        0.0, 1.0, 0.0,
-        cosY * 0.35, 0.92, sinY * 0.35,
-        cosY * 0.35, 0.92, sinY * 0.35,
-        cosY * 0.45, 0.88, sinY * 0.45
-      );
-      specMeta.push(
-        1.0, 0.35, 0.10, 0.0,
-        0.65, 0.72, 0.14, 0.0,
-        0.65, 0.72, 0.14, 0.0,
-        0.65, 1.00, 0.18, 0.0
-      );
+      normals.push(0.0, 1.0, 0.0, cosY * 0.35, 0.92, sinY * 0.35, cosY * 0.35, 0.92, sinY * 0.35, cosY * 0.45, 0.88, sinY * 0.45);
+      specMeta.push(1.0, 0.35, 0.10, 0.0, 0.65, 0.72, 0.14, 0.0, 0.65, 0.72, 0.14, 0.0, 0.65, 1.00, 0.18, 0.0);
       indices.push(bV, bV + 2, bV + 1, bV + 1, bV + 2, bV + 3);
     }
   }
@@ -520,7 +821,8 @@ function createParticleQuadGeometry(
 export class SpeculativeFlora {
   public readonly group: THREE.Group;
 
-  private readonly shared: SharedUniformsContext;
+  private readonly worldTreeAnchor: WorldTreeAnchor | null;
+  private readonly boulderAnchors: readonly BoulderAnchor[];
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.ShaderMaterial[] = [];
   private readonly spatialChunks: SpatialChunkEntry[] = [];
@@ -538,9 +840,12 @@ export class SpeculativeFlora {
     treeAnchors: readonly TreeAnchor[],
     seedRng: SeedRNG,
     shared: SharedUniformsContext,
-    preset: QualityPresetConfig
+    preset: QualityPresetConfig,
+    worldTreeAnchor?: WorldTreeAnchor | null,
+    boulderAnchors: readonly BoulderAnchor[] = []
   ) {
-    this.shared = shared;
+    this.worldTreeAnchor = worldTreeAnchor ?? null;
+    this.boulderAnchors = boulderAnchors;
     this.group = new THREE.Group();
     this.group.name = 'LumynsSpeculativeFlora';
 
@@ -570,14 +875,30 @@ export class SpeculativeFlora {
       return mat;
     };
 
+    // 4 Fungi Archetypes:
     this.buildTreeFungi(treeAnchors, seedRng.fork('fungi'), makeSpecMat(0.0, 240.0, 340.0, false, THREE.DoubleSide), preset);
+    this.buildToadstoolClusters(terrainData, treeAnchors, seedRng.fork('toadstools'), makeSpecMat(5.0, 175.0, 265.0, false, THREE.DoubleSide), preset);
+    this.buildParasolMushrooms(terrainData, treeAnchors, seedRng.fork('parasols'), makeSpecMat(6.0, 195.0, 295.0, true, THREE.DoubleSide), preset);
+    this.buildMossyMushroomClusters(terrainData, treeAnchors, seedRng.fork('moss-mush'), makeSpecMat(7.0, 165.0, 250.0, false, THREE.DoubleSide), preset);
+
+    // Richer Wildflowers, Bellflower Spires, Spore Blossoms, Shoreline Reeds, Irises & Water Lilies:
     this.buildLuminousReeds(terrainData, seedRng.fork('reeds'), makeSpecMat(1.0, 290.0, 410.0, true, THREE.FrontSide), preset);
     this.buildSporeBlossoms(terrainData, seedRng.fork('blossoms'), makeSpecMat(2.0, 270.0, 385.0, false, THREE.DoubleSide), preset);
-    this.buildWildflowerClusters(terrainData, seedRng.fork('wildflowers'), makeSpecMat(3.0, 175.0, 275.0, true, THREE.DoubleSide), preset);
-    this.buildWaterLilies(terrainData, seedRng.fork('water-lilies'), makeSpecMat(4.0, 195.0, 310.0, false, THREE.DoubleSide), preset);
+    this.buildWildflowerClusters(terrainData, seedRng.fork('wildflowers'), makeSpecMat(3.0, 185.0, 285.0, true, THREE.DoubleSide), preset);
+    this.buildBellflowerSpires(terrainData, seedRng.fork('bellflowers'), makeSpecMat(8.0, 195.0, 295.0, true, THREE.DoubleSide), preset);
+    this.buildShorelineIrises(terrainData, seedRng.fork('irises'), makeSpecMat(9.0, 195.0, 295.0, true, THREE.DoubleSide), preset);
+    this.buildWaterLilies(terrainData, seedRng.fork('water-lilies'), makeSpecMat(4.0, 205.0, 320.0, false, THREE.DoubleSide), preset);
 
-    // GPU Atmospheric Particles (borrowed read-only height & waterDepth textures from Terrain)
+    // GPU Atmospheric Particles
     this.buildAtmosphericParticles(terrainData, terrain, seedRng.fork('particles'), shared, preset);
+  }
+
+  private isInsideWorldTreeTrunk(wx: number, wz: number, padding = 0.2): boolean {
+    if (!this.worldTreeAnchor) return false;
+    const dx = wx - this.worldTreeAnchor.x;
+    const dz = wz - this.worldTreeAnchor.z;
+    const r = this.worldTreeAnchor.trunkCollisionRadius + padding;
+    return dx * dx + dz * dz < r * r;
   }
 
   private createSpecInstancedMesh(
@@ -600,7 +921,7 @@ export class SpeculativeFlora {
         gridCount: SPEC_CHUNK_GRID,
         maxDistance: Math.min(maxDistance, SPEC_FOG_CULL_CUTOFF),
         layer: 1,
-        densityScale: preset.grassDensityScale,
+        densityScale: preset.floraDensityScale,
         scaleByDensity,
         windPadding,
         group: this.group
@@ -623,11 +944,11 @@ export class SpeculativeFlora {
 
     for (let i = 0; i < treeAnchors.length; i++) {
       const anchor = treeAnchors[i];
-      if (!rng.chance(0.58)) continue;
+      if (!rng.chance(0.64)) continue;
 
-      const count = rng.int(2, 5);
+      const count = rng.int(2, 6);
       for (let k = 0; k < count; k++) {
-        const t = rng.range(0.14, 0.60);
+        const t = rng.range(0.12, 0.58);
         const azimuth = rng.range(0.0, Math.PI * 2.0);
         const { localPos, localOutward } = sampleTreeTrunkSurface(anchor.trunkProfile, t, azimuth, 0.86);
 
@@ -638,15 +959,252 @@ export class SpeculativeFlora {
         const outwardYaw = Math.atan2(worldOutward.x, worldOutward.z);
         dummy.position.copy(worldPos);
         dummy.rotation.set(rng.range(-0.06, 0.06), outwardYaw, rng.range(-0.06, 0.06));
-        const sc = rng.range(0.75, 1.35);
+        const sc = rng.range(0.75, 1.40);
         dummy.scale.set(sc, sc, sc);
         dummy.updateMatrix();
+        matrices.push(dummy.matrix.clone());
+      }
+    }
 
+    // Ring World Tree lower trunk bark with giant bracket shelf fungi
+    if (this.worldTreeAnchor) {
+      const wt = this.worldTreeAnchor;
+      for (let i = 0; i < 42; i++) {
+        const ang = rng.range(0.0, Math.PI * 2.0);
+        const rad = wt.baseRadius * rng.range(0.95, 1.12);
+        const yOff = rng.range(1.2, 13.5);
+        dummy.position.set(wt.x + Math.cos(ang) * rad, wt.y + yOff, wt.z + Math.sin(ang) * rad);
+        dummy.rotation.set(rng.range(-0.05, 0.05), Math.atan2(Math.cos(ang), Math.sin(ang)), rng.range(-0.05, 0.05));
+        const sc = rng.range(1.4, 2.8);
+        dummy.scale.set(sc, sc, sc);
+        dummy.updateMatrix();
         matrices.push(dummy.matrix.clone());
       }
     }
 
     this.createSpecInstancedMesh(baseGeom, material, matrices, preset, false, 350.0, 0.5);
+  }
+
+  private buildToadstoolClusters(
+    terrainData: TerrainData,
+    treeAnchors: readonly TreeAnchor[],
+    rng: SeedRNG,
+    material: THREE.ShaderMaterial,
+    preset: QualityPresetConfig
+  ): void {
+    const baseGeom = buildToadstoolClusterGeometry();
+    const matrices: THREE.Matrix4[] = [];
+    const target = 1850;
+    const dummy = new THREE.Object3D();
+    const sp = terrainData.spawnPoint;
+    const wt = this.worldTreeAnchor;
+
+    const tryPlace = (wx: number, wz: number, minMoist: number, scMin = 0.85, scMax = 1.52): boolean => {
+      if (Math.abs(wx) > HALF_WORLD - 26.0 || Math.abs(wz) > HALF_WORLD - 26.0) return false;
+      const dx = wx - sp.x;
+      const dz = wz - sp.z;
+      if (dx * dx + dz * dz < 24.0) return false;
+      if (this.isInsideWorldTreeTrunk(wx, wz, 0.25)) return false;
+      if (terrainData.sampleWaterDepth(wx, wz) > 0.02) return false;
+      if (terrainData.sampleSlope(wx, wz) > 0.42) return false;
+      if (terrainData.sampleMoisture(wx, wz) < minMoist) return false;
+      const h = terrainData.sampleHeight(wx, wz);
+      if (h > 68.0) return false;
+
+      const sc = rng.range(scMin, scMax);
+      dummy.position.set(wx, h - 0.03, wz);
+      dummy.rotation.set(rng.range(-0.08, 0.08), rng.range(0.0, Math.PI * 2.0), rng.range(-0.08, 0.08));
+      dummy.scale.set(sc, sc * rng.range(0.90, 1.20), sc);
+      dummy.updateMatrix();
+      matrices.push(dummy.matrix.clone());
+      return true;
+    };
+
+    // Pass 0: Enchanted sanctuary ring around World Tree roots
+    if (wt) {
+      for (let a = 0; a < 1400 && matrices.length < 320; a++) {
+        const ang = rng.range(0.0, Math.PI * 2.0);
+        const r = rng.range(wt.sanctuaryInnerRadius, wt.sanctuaryOuterRadius);
+        tryPlace(wt.x + Math.cos(ang) * r, wt.z + Math.sin(ang) * r, 0.15, 1.0, 1.75);
+      }
+    }
+
+    // Pass 1: Tree bases & mossy boulder margins
+    for (let i = 0; i < treeAnchors.length && matrices.length < target; i++) {
+      const t = treeAnchors[i];
+      if (!rng.chance(0.72)) continue;
+      const n = rng.int(2, 5);
+      for (let k = 0; k < n && matrices.length < target; k++) {
+        const a = rng.range(0.0, Math.PI * 2.0);
+        const r = t.trunkRadius + rng.range(0.5, 4.2);
+        tryPlace(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r, 0.30);
+      }
+    }
+
+    for (let i = 0; i < this.boulderAnchors.length && matrices.length < target; i++) {
+      const b = this.boulderAnchors[i];
+      if (!rng.chance(0.65)) continue;
+      const n = rng.int(1, 3);
+      for (let k = 0; k < n && matrices.length < target; k++) {
+        const a = rng.range(0.0, Math.PI * 2.0);
+        const r = b.radius + rng.range(0.3, 2.2);
+        tryPlace(b.x + Math.cos(a) * r, b.z + Math.sin(a) * r, 0.30);
+      }
+    }
+
+    // Pass 2: Moist woodland floor colonies
+    for (let a = 0; a < 22000 && matrices.length < target; a++) {
+      const wx = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
+      const wz = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
+      if (tryPlace(wx, wz, 0.48)) {
+        const c = rng.int(2, 4);
+        for (let k = 0; k < c && matrices.length < target; k++) {
+          const ang = rng.range(0.0, Math.PI * 2.0);
+          const rad = rng.range(0.4, 2.8);
+          tryPlace(wx + Math.cos(ang) * rad, wz + Math.sin(ang) * rad, 0.42);
+        }
+      }
+    }
+
+    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 275.0, 0.4);
+  }
+
+  private buildParasolMushrooms(
+    terrainData: TerrainData,
+    treeAnchors: readonly TreeAnchor[],
+    rng: SeedRNG,
+    material: THREE.ShaderMaterial,
+    preset: QualityPresetConfig
+  ): void {
+    const baseGeom = buildParasolMushroomGeometry();
+    const matrices: THREE.Matrix4[] = [];
+    const target = 1350;
+    const dummy = new THREE.Object3D();
+    const sp = terrainData.spawnPoint;
+    const wt = this.worldTreeAnchor;
+
+    const tryPlace = (wx: number, wz: number, minMoist: number, scMin = 0.85, scMax = 1.48): boolean => {
+      if (Math.abs(wx) > HALF_WORLD - 26.0 || Math.abs(wz) > HALF_WORLD - 26.0) return false;
+      const dx = wx - sp.x;
+      const dz = wz - sp.z;
+      if (dx * dx + dz * dz < 36.0) return false;
+      if (this.isInsideWorldTreeTrunk(wx, wz, 0.35)) return false;
+      if (terrainData.sampleWaterDepth(wx, wz) > 0.02) return false;
+      if (terrainData.sampleSlope(wx, wz) > 0.38) return false;
+      if (terrainData.sampleMoisture(wx, wz) < minMoist) return false;
+      const h = terrainData.sampleHeight(wx, wz);
+      if (h > 64.0) return false;
+
+      const sc = rng.range(scMin, scMax);
+      dummy.position.set(wx, h - 0.03, wz);
+      dummy.rotation.set(rng.range(-0.07, 0.07), rng.range(0.0, Math.PI * 2.0), rng.range(-0.07, 0.07));
+      dummy.scale.set(sc, sc * rng.range(0.92, 1.24), sc);
+      dummy.updateMatrix();
+      matrices.push(dummy.matrix.clone());
+      return true;
+    };
+
+    if (wt) {
+      for (let a = 0; a < 1200 && matrices.length < 280; a++) {
+        const ang = rng.range(0.0, Math.PI * 2.0);
+        const r = rng.range(wt.sanctuaryInnerRadius + 1.0, wt.sanctuaryOuterRadius);
+        tryPlace(wt.x + Math.cos(ang) * r, wt.z + Math.sin(ang) * r, 0.15, 1.05, 1.72);
+      }
+    }
+
+    for (let i = 0; i < treeAnchors.length && matrices.length < target; i++) {
+      const t = treeAnchors[i];
+      if (!rng.chance(0.55)) continue;
+      const n = rng.int(1, 3);
+      for (let k = 0; k < n && matrices.length < target; k++) {
+        const a = rng.range(0.0, Math.PI * 2.0);
+        const r = t.trunkRadius + rng.range(1.2, 5.2);
+        tryPlace(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r, 0.34);
+      }
+    }
+
+    for (let a = 0; a < 20000 && matrices.length < target; a++) {
+      const wx = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
+      const wz = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
+      tryPlace(wx, wz, 0.46);
+    }
+
+    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 305.0, 0.6);
+  }
+
+  private buildMossyMushroomClusters(
+    terrainData: TerrainData,
+    treeAnchors: readonly TreeAnchor[],
+    rng: SeedRNG,
+    material: THREE.ShaderMaterial,
+    preset: QualityPresetConfig
+  ): void {
+    const baseGeom = buildMossyMushroomClusterGeometry();
+    const matrices: THREE.Matrix4[] = [];
+    const target = 1650;
+    const dummy = new THREE.Object3D();
+    const sp = terrainData.spawnPoint;
+    const wt = this.worldTreeAnchor;
+
+    const tryPlace = (wx: number, wz: number, minMoist: number, scMin = 0.85, scMax = 1.55): boolean => {
+      if (Math.abs(wx) > HALF_WORLD - 26.0 || Math.abs(wz) > HALF_WORLD - 26.0) return false;
+      const dx = wx - sp.x;
+      const dz = wz - sp.z;
+      if (dx * dx + dz * dz < 22.0) return false;
+      if (this.isInsideWorldTreeTrunk(wx, wz, 0.15)) return false;
+      if (terrainData.sampleWaterDepth(wx, wz) > 0.02) return false;
+      if (terrainData.sampleSlope(wx, wz) > 0.45) return false;
+      if (terrainData.sampleMoisture(wx, wz) < minMoist) return false;
+      const h = terrainData.sampleHeight(wx, wz);
+      if (h > 68.0) return false;
+
+      const sc = rng.range(scMin, scMax);
+      dummy.position.set(wx, h - 0.02, wz);
+      dummy.rotation.set(rng.range(-0.10, 0.10), rng.range(0.0, Math.PI * 2.0), rng.range(-0.10, 0.10));
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      matrices.push(dummy.matrix.clone());
+      return true;
+    };
+
+    if (wt) {
+      // Hug World Tree root buttress corridors densely
+      for (let i = 0; i < wt.roots.length && matrices.length < 280; i++) {
+        const rt = wt.roots[i];
+        for (let k = 0; k < 22 && matrices.length < 280; k++) {
+          const t = rng.range(0.15, 0.95);
+          const rx = rt.startX + (rt.fullEndX - rt.startX) * t + rng.range(-3.6, 3.6);
+          const rz = rt.startZ + (rt.fullEndZ - rt.startZ) * t + rng.range(-3.6, 3.6);
+          tryPlace(rx, rz, 0.10, 0.95, 1.75);
+        }
+      }
+    }
+
+    for (let i = 0; i < this.boulderAnchors.length && matrices.length < target; i++) {
+      const b = this.boulderAnchors[i];
+      const n = rng.int(1, 3);
+      for (let k = 0; k < n && matrices.length < target; k++) {
+        const a = rng.range(0.0, Math.PI * 2.0);
+        const r = b.radius + rng.range(0.2, 1.8);
+        tryPlace(b.x + Math.cos(a) * r, b.z + Math.sin(a) * r, 0.25);
+      }
+    }
+
+    for (let i = 0; i < treeAnchors.length && matrices.length < target; i++) {
+      const t = treeAnchors[i];
+      if (!rng.chance(0.60)) continue;
+      const a = rng.range(0.0, Math.PI * 2.0);
+      const r = t.trunkRadius + rng.range(0.4, 3.2);
+      tryPlace(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r, 0.30);
+    }
+
+    for (let a = 0; a < 18000 && matrices.length < target; a++) {
+      const wx = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
+      const wz = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
+      tryPlace(wx, wz, 0.45);
+    }
+
+    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 260.0, 0.4);
   }
 
   private buildLuminousReeds(
@@ -657,7 +1215,7 @@ export class SpeculativeFlora {
   ): void {
     const baseGeom = buildLuminousReedGeometry();
     const matrices: THREE.Matrix4[] = [];
-    const target = 1550;
+    const target = 1750;
     const sp = terrainData.spawnPoint;
     const dummy = new THREE.Object3D();
     const riverNodes = terrainData.riverPath;
@@ -692,7 +1250,6 @@ export class SpeculativeFlora {
       return true;
     };
 
-    // Pass 0: Organic shoreline reed colonies along mid-distance river/lake segments visible from spawn overlook
     const vistaQuota = Math.floor(target * 0.36);
     for (let c = 0; c < 420 && matrices.length < vistaQuota; c++) {
       let cx = 0.0;
@@ -723,9 +1280,7 @@ export class SpeculativeFlora {
       }
     }
 
-    // Pass 1: Strongly bias toward actual shallow water & shoreline margins along river + lake
-    const shoreAttempts = 28000;
-    for (let a = 0; a < shoreAttempts && matrices.length < target; a++) {
+    for (let a = 0; a < 28000 && matrices.length < target; a++) {
       let wx = 0.0;
       let wz = 0.0;
       if (riverNodes.length > 0 && rng.chance(0.76)) {
@@ -743,9 +1298,7 @@ export class SpeculativeFlora {
       tryPlaceReed(wx, wz, 0.85, 1.35);
     }
 
-    // Pass 2: Fill any remaining quota across shallow water or immediate wet riverbank (moisture > 0.72)
-    const fallbackAttempts = 18000;
-    for (let a = 0; a < fallbackAttempts && matrices.length < target; a++) {
+    for (let a = 0; a < 18000 && matrices.length < target; a++) {
       const wx = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
       const wz = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
       tryPlaceReed(wx, wz, 0.85, 1.35);
@@ -762,8 +1315,9 @@ export class SpeculativeFlora {
   ): void {
     const baseGeom = buildSporeBlossomGeometry();
     const matrices: THREE.Matrix4[] = [];
-    const target = 1150;
+    const target = 1450;
     const sp = terrainData.spawnPoint;
+    const wt = this.worldTreeAnchor;
     const dummy = new THREE.Object3D();
 
     const vDx = sp.lookAtX - sp.x;
@@ -786,29 +1340,30 @@ export class SpeculativeFlora {
       const dx = wx - sp.x;
       const dz = wz - sp.z;
       if (dx * dx + dz * dz < 64.0) return false;
-      const waterDepth = terrainData.sampleWaterDepth(wx, wz);
-      if (waterDepth > 0.02) return false;
-      const slope = terrainData.sampleSlope(wx, wz);
-      if (slope > 0.36) return false;
-      const moisture = terrainData.sampleMoisture(wx, wz);
-      if (moisture <= minMoisture) return false;
+      if (this.isInsideWorldTreeTrunk(wx, wz, 0.35)) return false;
+      if (terrainData.sampleWaterDepth(wx, wz) > 0.02) return false;
+      if (terrainData.sampleSlope(wx, wz) > 0.36) return false;
+      if (terrainData.sampleMoisture(wx, wz) <= minMoisture) return false;
       const h = terrainData.sampleHeight(wx, wz);
       if (h > maxHeight) return false;
 
       const sc = rng.range(scMin, scMax);
       dummy.position.set(wx, h - 0.04, wz);
-      dummy.rotation.set(
-        rng.range(-0.08, 0.08),
-        rng.range(0.0, Math.PI * 2.0),
-        rng.range(-0.08, 0.08)
-      );
+      dummy.rotation.set(rng.range(-0.08, 0.08), rng.range(0.0, Math.PI * 2.0), rng.range(-0.08, 0.08));
       dummy.scale.set(sc, sc, sc);
       dummy.updateMatrix();
       matrices.push(dummy.matrix.clone());
       return true;
     };
 
-    // Pass 0: Clustered meadow & riverbank spore-blossom colonies along mid-distance overlook vista
+    if (wt) {
+      for (let a = 0; a < 1100 && matrices.length < 240; a++) {
+        const ang = rng.range(0.0, Math.PI * 2.0);
+        const r = rng.range(wt.sanctuaryInnerRadius, wt.sanctuaryOuterRadius);
+        tryPlaceBlossom(wt.x + Math.cos(ang) * r, wt.z + Math.sin(ang) * r, 0.16, 65.0, 0.95, 1.56);
+      }
+    }
+
     const vistaBlossomQuota = Math.floor(target * 0.34);
     for (let c = 0; c < 380 && matrices.length < vistaBlossomQuota; c++) {
       const fwdDist = rng.range(30.0, 320.0);
@@ -831,9 +1386,7 @@ export class SpeculativeFlora {
       }
     }
 
-    // Pass 1: Valley-wide meadow/riverbank clusters + scattered blossoms
-    const maxAttempts = 34000;
-    for (let a = 0; a < maxAttempts && matrices.length < target; a++) {
+    for (let a = 0; a < 34000 && matrices.length < target; a++) {
       const wx = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
       const wz = rng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
       if (tryPlaceBlossom(wx, wz, 0.48, 56.0, 0.82, 1.38) && rng.chance(0.45)) {
@@ -857,8 +1410,9 @@ export class SpeculativeFlora {
   ): void {
     const baseGeom = buildWildflowerClusterGeometry();
     const matrices: THREE.Matrix4[] = [];
-    const target = 2400;
+    const target = 3600;
     const sp = terrainData.spawnPoint;
+    const wt = this.worldTreeAnchor;
     const dummy = new THREE.Object3D();
 
     const vDx = sp.lookAtX - sp.x;
@@ -869,30 +1423,37 @@ export class SpeculativeFlora {
     const vistaPerpX = -vistaDirZ;
     const vistaPerpZ = vistaDirX;
 
-    const tryPlaceFlower = (wx: number, wz: number, scMin = 0.85, scMax = 1.42): boolean => {
+    const tryPlaceFlower = (wx: number, wz: number, scMin = 0.85, scMax = 1.45): boolean => {
       if (Math.abs(wx) > HALF_WORLD - 40.0 || Math.abs(wz) > HALF_WORLD - 40.0) return false;
       const dx = wx - sp.x;
       const dz = wz - sp.z;
-      // Keep immediate spawn underfoot clear while framing foreground/midground meadows richly
       if (dx * dx + dz * dz < 28.0) return false;
+      if (this.isInsideWorldTreeTrunk(wx, wz, 0.30)) return false;
       if (terrainData.sampleWaterDepth(wx, wz) > 0.01) return false;
-      if (terrainData.sampleSlope(wx, wz) > 0.30) return false;
+      if (terrainData.sampleSlope(wx, wz) > 0.32) return false;
       const h = terrainData.sampleHeight(wx, wz);
       if (h < 0.35 || h > 64.0) return false;
 
       const sc = rng.range(scMin, scMax);
       dummy.position.set(wx, h - 0.03, wz);
       dummy.rotation.set(rng.range(-0.08, 0.08), rng.range(0.0, Math.PI * 2.0), rng.range(-0.08, 0.08));
-      dummy.scale.set(sc, sc * rng.range(0.92, 1.15), sc);
+      dummy.scale.set(sc, sc * rng.range(0.92, 1.18), sc);
       dummy.updateMatrix();
       matrices.push(dummy.matrix.clone());
       return true;
     };
 
-    // Pass 0: Rich wildflower clusters weaving across foreground-to-midground overlook meadows & banks
+    if (wt) {
+      for (let a = 0; a < 1600 && matrices.length < 440; a++) {
+        const ang = rng.range(0.0, Math.PI * 2.0);
+        const r = rng.range(wt.sanctuaryInnerRadius, wt.sanctuaryOuterRadius + 10.0);
+        tryPlaceFlower(wt.x + Math.cos(ang) * r, wt.z + Math.sin(ang) * r, 0.95, 1.56);
+      }
+    }
+
     const vistaQuota = Math.floor(target * 0.42);
-    for (let c = 0; c < 460 && matrices.length < vistaQuota; c++) {
-      const fwdDist = rng.range(7.0, 210.0);
+    for (let c = 0; c < 520 && matrices.length < vistaQuota; c++) {
+      const fwdDist = rng.range(7.0, 220.0);
       const latSpread = 12.0 + fwdDist * 0.65;
       const latOffset = rng.range(-latSpread, latSpread);
       const cx = sp.x + vistaDirX * fwdDist + vistaPerpX * latOffset;
@@ -902,17 +1463,16 @@ export class SpeculativeFlora {
       if (terrainData.sampleSlope(cx, cz) > 0.28) continue;
       if (terrainData.sampleHeight(cx, cz) > 58.0) continue;
 
-      const count = rng.int(5, 11);
+      const count = rng.int(6, 12);
       for (let k = 0; k < count && matrices.length < vistaQuota; k++) {
         const a = rng.range(0.0, Math.PI * 2.0);
-        const r = rng.range(0.4, 5.2);
-        tryPlaceFlower(cx + Math.cos(a) * r, cz + Math.sin(a) * r, 0.90, 1.48);
+        const r = rng.range(0.4, 5.4);
+        tryPlaceFlower(cx + Math.cos(a) * r, cz + Math.sin(a) * r, 0.90, 1.50);
       }
     }
 
-    // Pass 1: Valley-wide meadow and riverbank flower clusters
     const riverNodes = terrainData.riverPath;
-    for (let a = 0; a < 24000 && matrices.length < target; a++) {
+    for (let a = 0; a < 28000 && matrices.length < target; a++) {
       let wx = 0.0;
       let wz = 0.0;
       if (riverNodes.length > 0 && rng.chance(0.48)) {
@@ -925,8 +1485,8 @@ export class SpeculativeFlora {
         wx = rng.range(-740.0, 740.0);
         wz = rng.range(-740.0, 740.0);
       }
-      if (tryPlaceFlower(wx, wz) && rng.chance(0.58)) {
-        const cluster = rng.int(3, 7);
+      if (tryPlaceFlower(wx, wz) && rng.chance(0.62)) {
+        const cluster = rng.int(3, 8);
         for (let n = 0; n < cluster && matrices.length < target; n++) {
           const ang = rng.range(0.0, Math.PI * 2.0);
           const rad = rng.range(0.5, 4.4);
@@ -935,7 +1495,125 @@ export class SpeculativeFlora {
       }
     }
 
-    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 285.0, 0.8);
+    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 295.0, 0.8);
+  }
+
+  private buildBellflowerSpires(
+    terrainData: TerrainData,
+    rng: SeedRNG,
+    material: THREE.ShaderMaterial,
+    preset: QualityPresetConfig
+  ): void {
+    const baseGeom = buildBellflowerSpireGeometry();
+    const matrices: THREE.Matrix4[] = [];
+    const target = 2400;
+    const sp = terrainData.spawnPoint;
+    const wt = this.worldTreeAnchor;
+    const dummy = new THREE.Object3D();
+
+    const tryPlace = (wx: number, wz: number, scMin = 0.85, scMax = 1.42): boolean => {
+      if (Math.abs(wx) > HALF_WORLD - 36.0 || Math.abs(wz) > HALF_WORLD - 36.0) return false;
+      const dx = wx - sp.x;
+      const dz = wz - sp.z;
+      if (dx * dx + dz * dz < 36.0) return false;
+      if (this.isInsideWorldTreeTrunk(wx, wz, 0.35)) return false;
+      if (terrainData.sampleWaterDepth(wx, wz) > 0.01) return false;
+      if (terrainData.sampleSlope(wx, wz) > 0.34) return false;
+      const h = terrainData.sampleHeight(wx, wz);
+      if (h < 0.5 || h > 62.0) return false;
+
+      const sc = rng.range(scMin, scMax);
+      dummy.position.set(wx, h - 0.03, wz);
+      dummy.rotation.set(rng.range(-0.07, 0.07), rng.range(0.0, Math.PI * 2.0), rng.range(-0.07, 0.07));
+      dummy.scale.set(sc, sc * rng.range(0.90, 1.20), sc);
+      dummy.updateMatrix();
+      matrices.push(dummy.matrix.clone());
+      return true;
+    };
+
+    if (wt) {
+      for (let a = 0; a < 1400 && matrices.length < 340; a++) {
+        const ang = rng.range(0.0, Math.PI * 2.0);
+        const r = rng.range(wt.sanctuaryInnerRadius, wt.sanctuaryOuterRadius + 12.0);
+        tryPlace(wt.x + Math.cos(ang) * r, wt.z + Math.sin(ang) * r, 0.95, 1.52);
+      }
+    }
+
+    for (let a = 0; a < 24000 && matrices.length < target; a++) {
+      const wx = rng.range(-740.0, 740.0);
+      const wz = rng.range(-740.0, 740.0);
+      if (tryPlace(wx, wz) && rng.chance(0.55)) {
+        const c = rng.int(3, 7);
+        for (let k = 0; k < c && matrices.length < target; k++) {
+          const ang = rng.range(0.0, Math.PI * 2.0);
+          const rad = rng.range(0.5, 4.0);
+          tryPlace(wx + Math.cos(ang) * rad, wz + Math.sin(ang) * rad);
+        }
+      }
+    }
+
+    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 300.0, 0.8);
+  }
+
+  private buildShorelineIrises(
+    terrainData: TerrainData,
+    rng: SeedRNG,
+    material: THREE.ShaderMaterial,
+    preset: QualityPresetConfig
+  ): void {
+    const baseGeom = buildShorelineIrisGeometry();
+    const matrices: THREE.Matrix4[] = [];
+    const target = 1600;
+    const dummy = new THREE.Object3D();
+    const riverNodes = terrainData.riverPath;
+    const lake = terrainData.deepWaterZone;
+
+    const tryPlace = (wx: number, wz: number): boolean => {
+      if (Math.abs(wx) > 760.0 || Math.abs(wz) > 760.0) return false;
+      if (this.isInsideWorldTreeTrunk(wx, wz, 0.35)) return false;
+      const depth = terrainData.sampleWaterDepth(wx, wz);
+      const moisture = terrainData.sampleMoisture(wx, wz);
+      if (depth > 0.16) return false;
+      if (depth <= 0.0 && moisture < 0.66) return false;
+      if (terrainData.sampleSlope(wx, wz) > 0.36) return false;
+      const h = terrainData.sampleHeight(wx, wz);
+      if (h > 10.0) return false;
+
+      const sc = rng.range(0.88, 1.45);
+      dummy.position.set(wx, h - 0.04, wz);
+      dummy.rotation.set(rng.range(-0.06, 0.06), rng.range(0.0, Math.PI * 2.0), rng.range(-0.06, 0.06));
+      dummy.scale.set(sc, sc * rng.range(0.92, 1.18), sc);
+      dummy.updateMatrix();
+      matrices.push(dummy.matrix.clone());
+      return true;
+    };
+
+    for (let a = 0; a < 24000 && matrices.length < target; a++) {
+      let wx = 0.0;
+      let wz = 0.0;
+      if (riverNodes.length > 0 && rng.chance(0.72)) {
+        const node = rng.pick(riverNodes);
+        const ang = rng.range(0.0, Math.PI * 2.0);
+        const off = node.width * rng.range(0.42, 0.78);
+        wx = node.x + Math.cos(ang) * off;
+        wz = node.z + Math.sin(ang) * off;
+      } else {
+        const ang = rng.range(0.0, Math.PI * 2.0);
+        const rad = rng.range(0.86, 1.32);
+        wx = lake.centerX + Math.cos(ang) * lake.radiusX * rad;
+        wz = lake.centerZ + Math.sin(ang) * lake.radiusZ * rad;
+      }
+      if (tryPlace(wx, wz) && rng.chance(0.55)) {
+        const clump = rng.int(2, 5);
+        for (let k = 0; k < clump && matrices.length < target; k++) {
+          const ang = rng.range(0.0, Math.PI * 2.0);
+          const rad = rng.range(0.4, 2.8);
+          tryPlace(wx + Math.cos(ang) * rad, wz + Math.sin(ang) * rad);
+        }
+      }
+    }
+
+    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 300.0, 0.7);
   }
 
   private buildWaterLilies(
@@ -946,7 +1624,7 @@ export class SpeculativeFlora {
   ): void {
     const baseGeom = buildWaterLilyGeometry();
     const matrices: THREE.Matrix4[] = [];
-    const target = 1150;
+    const target = 1550;
     const dummy = new THREE.Object3D();
     const lake = terrainData.deepWaterZone;
     const riverNodes = terrainData.riverPath;
@@ -954,13 +1632,12 @@ export class SpeculativeFlora {
     const tryPlaceLily = (wx: number, wz: number): boolean => {
       if (Math.abs(wx) > 760.0 || Math.abs(wz) > 760.0) return false;
       const depth = terrainData.sampleWaterDepth(wx, wz);
-      // Calm shallow margins only (0.12..1.10m), strictly avoiding deep Thaumas lake center
       if (depth < 0.12 || depth > 1.10) return false;
       const ldx = (wx - lake.centerX) / Math.max(1.0, lake.radiusX);
       const ldz = (wz - lake.centerZ) / Math.max(1.0, lake.radiusZ);
       if (Math.hypot(ldx, ldz) < 0.72) return false;
 
-      const sc = rng.range(0.95, 1.65);
+      const sc = rng.range(0.95, 1.68);
       dummy.position.set(wx, WATER_LEVEL + 0.015, wz);
       dummy.rotation.set(0.0, rng.range(0.0, Math.PI * 2.0), 0.0);
       dummy.scale.set(sc, sc, sc);
@@ -969,9 +1646,8 @@ export class SpeculativeFlora {
       return true;
     };
 
-    // Pass 0: Dedicated serene lake-margin lily colonies ringing calm shallow lake edges
     const lakeQuota = Math.floor(target * 0.55);
-    for (let attempt = 0; attempt < 18000 && matrices.length < lakeQuota; attempt++) {
+    for (let attempt = 0; attempt < 22000 && matrices.length < lakeQuota; attempt++) {
       const ang = rng.range(0.0, Math.PI * 2.0);
       const rad = rng.range(0.84, 1.52);
       const wx = lake.centerX + Math.cos(ang) * lake.radiusX * rad;
@@ -986,8 +1662,7 @@ export class SpeculativeFlora {
       }
     }
 
-    // Pass 1: Calm shallow river-margin lily colonies
-    for (let attempt = 0; attempt < 22000 && matrices.length < target; attempt++) {
+    for (let attempt = 0; attempt < 24000 && matrices.length < target; attempt++) {
       let wx = 0.0;
       let wz = 0.0;
       if (riverNodes.length > 0 && rng.chance(0.75)) {
@@ -1012,7 +1687,7 @@ export class SpeculativeFlora {
       }
     }
 
-    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 320.0, 0.6);
+    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 325.0, 0.6);
   }
 
   private buildAtmosphericParticles(
@@ -1022,7 +1697,6 @@ export class SpeculativeFlora {
     shared: SharedUniformsContext,
     preset: QualityPresetConfig
   ): void {
-    // Pre-collect shoreline positions for Kind 2 (rising nocturnal luminescent spores near water)
     const shoreAnchors: Array<{ x: number; z: number }> = [];
     const riverNodes = terrainData.riverPath;
     for (let attempt = 0; attempt < 9000 && shoreAnchors.length < 900; attempt++) {
@@ -1069,7 +1743,6 @@ export class SpeculativeFlora {
     >();
     const cellSize = WORLD_SIZE / SPEC_CHUNK_GRID;
 
-    // Interleave 9 pollen (45%), 6 fireflies (30%), 5 water spores (25%) per 20-particle block
     for (let i = 0; i < TOTAL_PARTICLE_CAPACITY; i++) {
       const slotMod = i % 20;
       let kind = 0.0;
@@ -1153,7 +1826,7 @@ export class SpeculativeFlora {
         new Float32Array(pollenParams),
         new THREE.Sphere(new THREE.Vector3(sp.x, sp.y + 4.0, sp.z), 85.0)
       );
-      geom.instanceCount = Math.floor(fullCount * preset.grassDensityScale);
+      geom.instanceCount = Math.floor(fullCount * preset.floraDensityScale);
       this.particleGeometries.push(geom);
 
       const mesh = new THREE.Mesh(geom, particleMat);
@@ -1171,7 +1844,7 @@ export class SpeculativeFlora {
         new Float32Array(fireflyParams),
         new THREE.Sphere(new THREE.Vector3(sp.x, sp.y + 4.0, sp.z), 92.0)
       );
-      geom.instanceCount = Math.floor(fullCount * preset.grassDensityScale);
+      geom.instanceCount = Math.floor(fullCount * preset.floraDensityScale);
       this.particleGeometries.push(geom);
 
       const mesh = new THREE.Mesh(geom, particleMat);
@@ -1195,7 +1868,7 @@ export class SpeculativeFlora {
         worldBox.getBoundingSphere(new THREE.Sphere())
       );
       geom.boundingBox = worldBox.clone();
-      geom.instanceCount = Math.floor(fullCount * preset.grassDensityScale);
+      geom.instanceCount = Math.floor(fullCount * preset.floraDensityScale);
       this.particleGeometries.push(geom);
 
       const mesh = new THREE.Mesh(geom, particleMat);
@@ -1213,16 +1886,16 @@ export class SpeculativeFlora {
 
   public setQualityPreset(preset: QualityPresetConfig): void {
     if (this.disposed) return;
-    applySpatialChunkDensity(this.spatialChunks, preset.grassDensityScale);
+    applySpatialChunkDensity(this.spatialChunks, preset.floraDensityScale);
     if (this.pollenBatch) {
-      this.pollenBatch.geom.instanceCount = Math.floor(this.pollenBatch.fullCount * preset.grassDensityScale);
+      this.pollenBatch.geom.instanceCount = Math.floor(this.pollenBatch.fullCount * preset.floraDensityScale);
     }
     if (this.fireflyBatch) {
-      this.fireflyBatch.geom.instanceCount = Math.floor(this.fireflyBatch.fullCount * preset.grassDensityScale);
+      this.fireflyBatch.geom.instanceCount = Math.floor(this.fireflyBatch.fullCount * preset.floraDensityScale);
     }
     for (let i = 0; i < this.sporeChunks.length; i++) {
       const entry = this.sporeChunks[i];
-      entry.geom.instanceCount = Math.floor(entry.fullCount * preset.grassDensityScale);
+      entry.geom.instanceCount = Math.floor(entry.fullCount * preset.floraDensityScale);
     }
   }
 
@@ -1231,9 +1904,9 @@ export class SpeculativeFlora {
 
     let visible = updateSpatialChunkVisibility(this.spatialChunks, cameraPosition, mainFrustum);
 
-    const u = this.shared.uniforms;
-    const bio = u.uBioluminescence.value;
-    const sunY = u.uSunDir.value.y;
+    const u = this.sharedUniformsOrZero();
+    const bio = u.bio;
+    const sunY = u.sunY;
 
     if (this.pollenBatch) {
       if (this.pollenBatch.geom.boundingSphere) {
@@ -1277,6 +1950,16 @@ export class SpeculativeFlora {
     this.visibleChunkCount = visible;
   }
 
+  private sharedUniformsOrZero(): { bio: number; sunY: number } {
+    const mat = this.materials[0];
+    if (!mat) return { bio: 0, sunY: 0.5 };
+    const u = mat.uniforms as unknown as SpeculativeUniforms;
+    return {
+      bio: u.uBioluminescence.value,
+      sunY: u.uSunDir.value.y
+    };
+  }
+
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -1304,7 +1987,6 @@ export class SpeculativeFlora {
     }
     this.particleGeometries.length = 0;
 
-    // Note: Do NOT dispose borrowed Terrain heightTex / waterDepthTex
     for (let i = 0; i < this.materials.length; i++) {
       this.materials[i].dispose();
     }

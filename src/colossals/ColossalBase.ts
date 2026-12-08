@@ -56,6 +56,12 @@ export type ColossalState =
   | 'departing'
   | 'disposed';
 
+export interface WorldTreeExclusion {
+  readonly x: number;
+  readonly z: number;
+  readonly radius: number;
+}
+
 export interface ColossalSpawnContext {
   id: string;
   terrainData: TerrainData;
@@ -63,6 +69,7 @@ export interface ColossalSpawnContext {
   rng: SeedRNG;
   playerPos: THREE.Vector3;
   onRipple?: (x: number, z: number, strength: number) => void;
+  worldTreeExclusion?: WorldTreeExclusion | null;
   debugMode?: boolean;
 }
 
@@ -612,6 +619,7 @@ export abstract class ColossalBase {
   protected readonly shared: SharedUniformsContext;
   protected readonly rng: SeedRNG;
   protected readonly onRipple?: (x: number, z: number, strength: number) => void;
+  protected readonly worldTreeExclusion: WorldTreeExclusion | null;
   protected readonly debugMode: boolean;
 
   protected state: ColossalState = 'entering';
@@ -661,6 +669,7 @@ export abstract class ColossalBase {
     this.shared = context.shared;
     this.rng = context.rng;
     this.onRipple = context.onRipple;
+    this.worldTreeExclusion = context.worldTreeExclusion ?? null;
     this.debugMode = Boolean(context.debugMode);
 
     this.root = new THREE.Group();
@@ -790,6 +799,56 @@ export abstract class ColossalBase {
     this.state = 'departing';
     this.gazeReturning = true;
     this.onBeginDeparture();
+  }
+
+  protected avoidWorldTreePoint(
+    x: number,
+    z: number,
+    extraMargin = 0.0
+  ): { x: number; z: number } {
+    if (!this.worldTreeExclusion) {
+      return { x, z };
+    }
+    const minR = this.worldTreeExclusion.radius + extraMargin;
+    const dx = x - this.worldTreeExclusion.x;
+    const dz = z - this.worldTreeExclusion.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist >= minR) {
+      return { x, z };
+    }
+    const ux = dist > 1e-4 ? dx / dist : 1.0;
+    const uz = dist > 1e-4 ? dz / dist : 0.0;
+    return {
+      x: this.worldTreeExclusion.x + ux * minR,
+      z: this.worldTreeExclusion.z + uz * minR
+    };
+  }
+
+  protected applyWorldTreeSteering(pos: THREE.Vector3, extraMargin = 0.0): void {
+    if (!this.worldTreeExclusion) {
+      return;
+    }
+    const minR = this.worldTreeExclusion.radius + extraMargin;
+    const bufferR = minR + 45.0;
+    const dx = pos.x - this.worldTreeExclusion.x;
+    const dz = pos.z - this.worldTreeExclusion.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist >= bufferR) {
+      return;
+    }
+    const ux = dist > 1e-4 ? dx / dist : 1.0;
+    const uz = dist > 1e-4 ? dz / dist : 0.0;
+    if (dist < minR) {
+      pos.x = this.worldTreeExclusion.x + ux * minR;
+      pos.z = this.worldTreeExclusion.z + uz * minR;
+    } else {
+      const t = 1.0 - smoothstepNum(minR, bufferR, dist);
+      const targetDist = dist + (minR - dist + 14.0) * t * 0.55;
+      if (targetDist > dist) {
+        pos.x = this.worldTreeExclusion.x + ux * targetDist;
+        pos.z = this.worldTreeExclusion.z + uz * targetDist;
+      }
+    }
   }
 
   protected onBeginDeparture(): void {

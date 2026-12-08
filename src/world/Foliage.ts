@@ -14,6 +14,7 @@ import {
   updateSpatialChunkVisibility,
   type SpatialChunkEntry
 } from './SpatialChunking';
+import type { WorldTreeAnchor } from './WorldTree';
 
 export interface TreeVariantProfile {
   readonly treeHeight: number;
@@ -21,6 +22,7 @@ export interface TreeVariantProfile {
   readonly leanX: number;
   readonly leanZ: number;
   readonly twistSign: number;
+  readonly trunkSpanRatio: number;
 }
 
 export interface TreeAnchor {
@@ -36,6 +38,13 @@ export interface TreeAnchor {
   readonly trunkProfile: TreeVariantProfile;
 }
 
+export interface BoulderAnchor {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly radius: number;
+}
+
 interface GrassUniforms extends SharedUniformsMap {
   uGrassFadeStart: THREE.IUniform<number>;
   uGrassFadeEnd: THREE.IUniform<number>;
@@ -43,6 +52,7 @@ interface GrassUniforms extends SharedUniformsMap {
 
 interface FoliageUniforms extends SharedUniformsMap {
   uSurfaceKind: THREE.IUniform<number>;
+  uArchetype: THREE.IUniform<number>;
   uFoliageFadeStart: THREE.IUniform<number>;
   uFoliageFadeEnd: THREE.IUniform<number>;
 }
@@ -63,14 +73,16 @@ const GRASS_CHUNK_SIZE = 64.0;
 const GRASS_GRID_COUNT = Math.floor(WORLD_SIZE / GRASS_CHUNK_SIZE); // 32
 const HALF_WORLD = WORLD_SIZE * 0.5;
 const POOL_SIZE = 42;
-const MAX_GRASS_INSTANCES_PER_CHUNK = 14800;
-const MAX_GRASS_ATTEMPTS_PER_CHUNK = 19800;
+const MAX_GRASS_INSTANCES_PER_CHUNK = 16800;
+const MAX_GRASS_ATTEMPTS_PER_CHUNK = 22000;
 const CHUNKS_PER_FRAME_BUDGET = 4;
 const TREE_BOULDER_CHUNK_GRID = 4;
 const FERN_CHUNK_GRID = 6;
+const SHRUB_CHUNK_GRID = 6;
 
-const TREE_VARIANT_COUNT = 2;
-const FERN_VARIANT_COUNT = 2;
+const TREE_VARIANT_COUNT = 4;
+const FERN_VARIANT_COUNT = 3;
+const SHRUB_VARIANT_COUNT = 2;
 const BOULDER_VARIANT_COUNT = 3;
 const _tmpWorldSphere = new THREE.Sphere();
 
@@ -113,8 +125,6 @@ function deterministicNoise3D(x: number, y: number, z: number, seed: number): nu
 }
 
 function buildBladeGeometry(): THREE.BufferGeometry {
-  // 3-blade natural tuft clump (17 vertices, 11 triangles, height normalized [0..1]):
-  // Primary sweeping center blade + twin fanned companion blades (~+60 / -58 deg yaw) for thick Kappa meadows.
   const positions = new Float32Array([
     // Blade A: Primary center sweeping blade (7 verts, 3 segments)
     -0.092, 0.0,   0.0,
@@ -124,13 +134,13 @@ function buildBladeGeometry(): THREE.BufferGeometry {
     -0.044, 0.68, -0.038,
      0.044, 0.68, -0.038,
      0.0,   1.0,  -0.085,
-    // Blade B: Secondary angled companion (5 verts, 2 segments, ~+60 deg yaw)
+    // Blade B: Secondary angled companion (~+60 deg yaw)
      0.0725, 0.0,  0.135,
      0.1475, 0.0,  0.005,
      0.134,  0.42, 0.145,
      0.186,  0.42, 0.055,
      0.210,  0.84, 0.130,
-    // Blade C: Tertiary angled companion (5 verts, 2 segments, ~-58 deg yaw)
+    // Blade C: Tertiary angled companion (~-58 deg yaw)
     -0.143,  0.0, -0.001,
     -0.067,  0.0,  0.121,
     -0.175,  0.36, 0.047,
@@ -139,7 +149,6 @@ function buildBladeGeometry(): THREE.BufferGeometry {
   ]);
 
   const normals = new Float32Array([
-    // Blade A
      0.0,   0.26, 0.966,
      0.0,   0.26, 0.966,
      0.0,   0.34, 0.940,
@@ -147,13 +156,11 @@ function buildBladeGeometry(): THREE.BufferGeometry {
      0.0,   0.43, 0.903,
      0.0,   0.43, 0.903,
      0.0,   0.54, 0.842,
-    // Blade B
      0.830, 0.28, 0.480,
      0.830, 0.28, 0.480,
      0.790, 0.38, 0.476,
      0.790, 0.38, 0.476,
      0.735, 0.50, 0.458,
-    // Blade C
     -0.810, 0.28, 0.515,
     -0.810, 0.28, 0.515,
     -0.770, 0.38, 0.512,
@@ -162,37 +169,15 @@ function buildBladeGeometry(): THREE.BufferGeometry {
   ]);
 
   const uvs = new Float32Array([
-    0.0,  0.0,
-    1.0,  0.0,
-    0.1,  0.34,
-    0.9,  0.34,
-    0.25, 0.68,
-    0.75, 0.68,
-    0.5,  1.0,
-    0.0,  0.0,
-    1.0,  0.0,
-    0.18, 0.42,
-    0.82, 0.42,
-    0.5,  0.84,
-    0.0,  0.0,
-    1.0,  0.0,
-    0.18, 0.36,
-    0.82, 0.36,
-    0.5,  0.72
+    0.0,  0.0,  1.0,  0.0,  0.1,  0.34, 0.9,  0.34, 0.25, 0.68, 0.75, 0.68, 0.5,  1.0,
+    0.0,  0.0,  1.0,  0.0,  0.18, 0.42, 0.82, 0.42, 0.5,  0.84,
+    0.0,  0.0,  1.0,  0.0,  0.18, 0.36, 0.82, 0.36, 0.5,  0.72
   ]);
 
   const indices = [
-    0, 1, 2,
-    1, 3, 2,
-    2, 3, 4,
-    3, 5, 4,
-    4, 5, 6,
-    7, 8, 9,
-    8, 10, 9,
-    9, 10, 11,
-    12, 13, 14,
-    13, 15, 14,
-    14, 15, 16
+    0, 1, 2,  1, 3, 2,  2, 3, 4,  3, 5, 4,  4, 5, 6,
+    7, 8, 9,  8, 10, 9, 9, 10, 11,
+    12, 13, 14, 13, 15, 14, 14, 15, 16
   ];
 
   const geom = new THREE.BufferGeometry();
@@ -218,11 +203,11 @@ export function sampleTreeTrunkSpine(
 } {
   const flare = Math.exp(-t * 5.2) * 0.72;
   let radius = profile.baseRadius * (1.0 - t * 0.72 + flare);
-  let y = t * profile.treeHeight * 0.78;
+  let y = t * profile.treeHeight * profile.trunkSpanRatio;
   if (t > 0.65) {
     const tipT = clamp((t - 0.65) / 0.35, 0, 1);
     radius *= 1.0 - 0.80 * tipT * tipT;
-    y = profile.treeHeight * (t * 0.78 - 0.05 * tipT * tipT);
+    y = profile.treeHeight * (t * profile.trunkSpanRatio - 0.05 * tipT * tipT);
   }
   const twist = t * 2.4 * profile.twistSign;
   const bend = Math.sin(t * Math.PI) * 0.42;
@@ -392,175 +377,35 @@ function computeWeldedSmoothNormals(
   }
 }
 
-function buildTreeGeometries(
-  variant: number,
-  rng: SeedRNG
-): {
-  trunkGeom: THREE.BufferGeometry;
-  canopyGeom: THREE.BufferGeometry;
-  baseRadius: number;
-  height: number;
-  trunkProfile: TreeVariantProfile;
-} {
-  const trunkPos: number[] = [];
-  const trunkNorm: number[] = [];
-  const trunkIdx: number[] = [];
-  const trunkClusters: number[] = [];
-  const trunkWind: number[] = [];
-  const trunkAO: number[] = [];
-  const trunkEdge: number[] = [];
-  const seamPairs: Array<[number, number]> = [];
+interface CanopyBlobAnchor {
+  x: number;
+  y: number;
+  z: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  isTuft: boolean;
+  edgeVal?: number;
+}
 
-  const treeHeight = variant === 0 ? 10.6 : 12.2;
-  const baseRadius = variant === 0 ? 0.54 : 0.62;
-  const leanX = rng.range(-0.85, 0.85);
-  const leanZ = rng.range(-0.85, 0.85);
-  const twistSign = variant === 0 ? 1.0 : -1.0;
-  const trunkProfile: TreeVariantProfile = {
-    treeHeight,
-    baseRadius,
-    leanX,
-    leanZ,
-    twistSign
-  };
-
-  // Main twisted trunk with 5-lobe flared roots (15 radialSegs = multiple of 5 for symmetry)
-  appendTubeSegment(
-    trunkPos,
-    trunkNorm,
-    trunkIdx,
-    trunkClusters,
-    trunkWind,
-    trunkAO,
-    trunkEdge,
-    seamPairs,
-    13,
-    15,
-    (t) => sampleTreeTrunkSpine(trunkProfile, t)
-  );
-
-  // 3 gnarled main limbs branching outward to hold canopy clusters
-  const branchTips: Array<{ x: number; y: number; z: number }> = [];
-  const limbAngles = [0.25, 2.35, 4.45];
-  for (let b = 0; b < limbAngles.length; b++) {
-    const startT = 0.56 + b * 0.11;
-    const baseAngle = limbAngles[b] + variant * 0.85 + rng.range(-0.25, 0.25);
-    const limbLen = rng.range(2.15, 3.05);
-    const spStart = sampleTreeTrunkSpine(trunkProfile, startT);
-    const startX = spStart.x;
-    const startY = spStart.y;
-    const startZ = spStart.z;
-    const dirX = Math.cos(baseAngle);
-    const dirZ = Math.sin(baseAngle);
-
-    appendTubeSegment(
-      trunkPos,
-      trunkNorm,
-      trunkIdx,
-      trunkClusters,
-      trunkWind,
-      trunkAO,
-      trunkEdge,
-      seamPairs,
-      7,
-      8,
-      (t) => ({
-        x: startX + dirX * limbLen * t,
-        y: startY + t * (1.85 + b * 0.25) + Math.sin(t * Math.PI) * 0.35,
-        z: startZ + dirZ * limbLen * t,
-        radius: baseRadius * 0.34 * (1.0 - t * 0.65),
-        twist: t * 1.2,
-        ao: 0.72 + 0.24 * t,
-        wind: 0.08 + t * 0.18,
-        fluteAmp: 0.05
-      })
-    );
-
-    branchTips.push({
-      x: startX + dirX * limbLen,
-      y: startY + 1.85 + b * 0.25,
-      z: startZ + dirZ * limbLen
-    });
-  }
-
-  const trunkGeom = new THREE.BufferGeometry();
-  trunkGeom.setAttribute('position', new THREE.Float32BufferAttribute(trunkPos, 3));
-  trunkGeom.setAttribute('normal', new THREE.Float32BufferAttribute(trunkNorm, 3));
-  trunkGeom.setAttribute('aClusterCenter', new THREE.Float32BufferAttribute(trunkClusters, 3));
-  trunkGeom.setAttribute('aWindWeight', new THREE.Float32BufferAttribute(trunkWind, 1));
-  trunkGeom.setAttribute('aAO', new THREE.Float32BufferAttribute(trunkAO, 1));
-  trunkGeom.setAttribute('aEdgeMask', new THREE.Float32BufferAttribute(trunkEdge, 1));
-  trunkGeom.setIndex(trunkIdx);
-  trunkGeom.computeVertexNormals();
-  weldTubeSeamNormals(trunkGeom, seamPairs);
-
-  // Multi-cluster organic canopy: 5 broad crown lobes (detail 2) + 8 peripheral leaf tufts (detail 1)
-  const canopyPos: number[] = [];
-  const canopyNorm: number[] = [];
-  const canopyClusters: number[] = [];
-  const canopyWind: number[] = [];
-  const canopyAO: number[] = [];
-  const canopyEdge: number[] = [];
-
-  const clusterAnchors: Array<{
-    x: number;
-    y: number;
-    z: number;
-    rx: number;
-    ry: number;
-    rz: number;
-    isTuft: boolean;
-  }> = [
-    { x: leanX * 0.9, y: treeHeight * 0.77, z: leanZ * 0.9, rx: 2.75, ry: 1.72, rz: 2.65, isTuft: false },
-    { x: leanX * 0.8 + 0.85, y: treeHeight * 0.87, z: leanZ * 0.8 - 0.65, rx: 2.25, ry: 1.38, rz: 2.2, isTuft: false }
-  ];
-
-  for (let b = 0; b < branchTips.length; b++) {
-    const tip = branchTips[b];
-    clusterAnchors.push({
-      x: tip.x,
-      y: tip.y + 0.42,
-      z: tip.z,
-      rx: rng.range(2.05, 2.55),
-      ry: rng.range(1.18, 1.48),
-      rz: rng.range(2.05, 2.55),
-      isTuft: false
-    });
-    clusterAnchors.push({
-      x: tip.x * 0.78 + rng.range(-0.7, 0.7),
-      y: tip.y + rng.range(0.92, 1.35),
-      z: tip.z * 0.78 + rng.range(-0.7, 0.7),
-      rx: rng.range(1.45, 1.90),
-      ry: rng.range(0.95, 1.25),
-      rz: rng.range(1.45, 1.90),
-      isTuft: true
-    });
-    clusterAnchors.push({
-      x: tip.x * 1.12 + rng.range(-0.55, 0.55),
-      y: tip.y + rng.range(0.15, 0.65),
-      z: tip.z * 1.12 + rng.range(-0.55, 0.55),
-      rx: rng.range(1.25, 1.65),
-      ry: rng.range(0.85, 1.12),
-      rz: rng.range(1.25, 1.65),
-      isTuft: true
-    });
-  }
-  // 2 extra high crown sub-tufts for asymmetrical organic canopy breakup
-  clusterAnchors.push(
-    { x: leanX * 0.75 - 1.05, y: treeHeight * 0.93, z: leanZ * 0.75 + 0.75, rx: 1.55, ry: 1.02, rz: 1.55, isTuft: true },
-    { x: leanX * 0.85 + 0.2, y: treeHeight * 0.97, z: leanZ * 0.85 + 0.15, rx: 1.40, ry: 0.96, rz: 1.40, isTuft: true }
-  );
-
-  const rawPrimary = new THREE.IcosahedronGeometry(1.0, 2);
-  const rawTuft = new THREE.IcosahedronGeometry(1.0, 1);
-  const primaryIco = rawPrimary.index ? rawPrimary.toNonIndexed() : rawPrimary;
-  const tuftIco = rawTuft.index ? rawTuft.toNonIndexed() : rawTuft;
-
-  for (let c = 0; c < clusterAnchors.length; c++) {
-    const cl = clusterAnchors[c];
-    const srcGeom = cl.isTuft ? tuftIco : primaryIco;
+function appendCanopyBlobs(
+  anchors: readonly CanopyBlobAnchor[],
+  seedBase: number,
+  treeHeight: number,
+  canopyPos: number[],
+  canopyNorm: number[],
+  canopyClusters: number[],
+  canopyWind: number[],
+  canopyAO: number[],
+  canopyEdge: number[],
+  detailPrimary: THREE.BufferGeometry,
+  detailTuft: THREE.BufferGeometry
+): void {
+  for (let c = 0; c < anchors.length; c++) {
+    const cl = anchors[c];
+    const srcGeom = cl.isTuft ? detailTuft : detailPrimary;
     const icoPosAttr = srcGeom.getAttribute('position');
-    const seed = variant * 17.3 + c * 5.7;
+    const seed = seedBase + c * 5.7;
     const clusterStartVert = canopyPos.length / 3;
 
     for (let i = 0; i < icoPosAttr.count; i++) {
@@ -578,14 +423,278 @@ function buildTreeGeometries(
       canopyNorm.push(vx, vy, vz);
       canopyClusters.push(cl.x, cl.y, cl.z);
 
-      const heightRatio = clamp((py - treeHeight * 0.45) / (treeHeight * 0.55), 0, 1);
-      canopyWind.push(0.28 + 0.56 * heightRatio);
+      const heightRatio = clamp((py - treeHeight * 0.38) / Math.max(1.0, treeHeight * 0.62), 0, 1);
+      canopyWind.push(0.24 + 0.54 * heightRatio);
       const vertAO = clamp(0.48 + 0.32 * (vy * 0.5 + 0.5) + 0.20 * heightRatio, 0.44, 1.0);
       canopyAO.push(vertAO);
-      canopyEdge.push(clamp((disp - 0.78) / 0.46, 0, 1));
+      canopyEdge.push(cl.edgeVal !== undefined ? cl.edgeVal : clamp((disp - 0.78) / 0.46, 0, 1));
     }
 
     computeWeldedSmoothNormals(canopyPos, clusterStartVert, icoPosAttr.count, canopyNorm, clusterStartVert * 3);
+  }
+}
+
+function buildTreeGeometries(
+  archetype: number,
+  rng: SeedRNG
+): {
+  trunkGeom: THREE.BufferGeometry;
+  canopyGeom: THREE.BufferGeometry;
+  baseRadius: number;
+  height: number;
+  trunkProfile: TreeVariantProfile;
+} {
+  const trunkPos: number[] = [];
+  const trunkNorm: number[] = [];
+  const trunkIdx: number[] = [];
+  const trunkClusters: number[] = [];
+  const trunkWind: number[] = [];
+  const trunkAO: number[] = [];
+  const trunkEdge: number[] = [];
+  const seamPairs: Array<[number, number]> = [];
+
+  // Archetype dimensions:
+  // 0: Broad Hearthwood Oak | 1: Graceful Weeping Willow | 2: Tall Alpine Spire | 3: Blossom Grove
+  const treeHeight =
+    archetype === 0 ? 12.0 : archetype === 1 ? 10.8 : archetype === 2 ? 19.2 : 10.6;
+  const baseRadius =
+    archetype === 0 ? 0.64 : archetype === 1 ? 0.54 : archetype === 2 ? 0.52 : 0.46;
+  const trunkSpanRatio =
+    archetype === 2 ? 0.90 : archetype === 1 ? 0.68 : 0.76;
+  const leanX =
+    archetype === 1 ? rng.range(-1.45, 1.45) : archetype === 2 ? rng.range(-0.35, 0.35) : rng.range(-0.9, 0.9);
+  const leanZ =
+    archetype === 1 ? rng.range(-1.45, 1.45) : archetype === 2 ? rng.range(-0.35, 0.35) : rng.range(-0.9, 0.9);
+  const twistSign = archetype % 2 === 0 ? 1.0 : -1.0;
+
+  const trunkProfile: TreeVariantProfile = {
+    treeHeight,
+    baseRadius,
+    leanX,
+    leanZ,
+    twistSign,
+    trunkSpanRatio
+  };
+
+  appendTubeSegment(
+    trunkPos,
+    trunkNorm,
+    trunkIdx,
+    trunkClusters,
+    trunkWind,
+    trunkAO,
+    trunkEdge,
+    seamPairs,
+    14,
+    15,
+    (t) => sampleTreeTrunkSpine(trunkProfile, t)
+  );
+
+  const branchTips: Array<{ x: number; y: number; z: number; angle: number }> = [];
+  if (archetype !== 2) {
+    const limbCount = archetype === 0 ? 4 : archetype === 1 ? 4 : 3;
+    for (let b = 0; b < limbCount; b++) {
+      const startT = 0.54 + (b / limbCount) * 0.24;
+      const baseAngle = (b / limbCount) * Math.PI * 2.0 + archetype * 0.7 + rng.range(-0.22, 0.22);
+      const limbLen =
+        archetype === 1 ? rng.range(3.0, 4.1) : archetype === 3 ? rng.range(2.4, 3.2) : rng.range(2.2, 3.2);
+      const spStart = sampleTreeTrunkSpine(trunkProfile, startT);
+      const dirX = Math.cos(baseAngle);
+      const dirZ = Math.sin(baseAngle);
+      const limbLift = archetype === 1 ? 1.45 : 2.15;
+
+      appendTubeSegment(
+        trunkPos,
+        trunkNorm,
+        trunkIdx,
+        trunkClusters,
+        trunkWind,
+        trunkAO,
+        trunkEdge,
+        seamPairs,
+        7,
+        8,
+        (t) => ({
+          x: spStart.x + dirX * limbLen * t,
+          y: spStart.y + Math.sin(t * Math.PI * (archetype === 1 ? 0.72 : 0.85)) * limbLift + t * 0.85,
+          z: spStart.z + dirZ * limbLen * t,
+          radius: baseRadius * 0.34 * (1.0 - t * 0.66),
+          twist: t * 1.1,
+          ao: 0.72 + 0.24 * t,
+          wind: 0.08 + t * 0.18,
+          fluteAmp: 0.05
+        })
+      );
+
+      branchTips.push({
+        x: spStart.x + dirX * limbLen,
+        y: spStart.y + limbLift * 0.85 + 0.85,
+        z: spStart.z + dirZ * limbLen,
+        angle: baseAngle
+      });
+    }
+  }
+
+  const trunkGeom = new THREE.BufferGeometry();
+  trunkGeom.setAttribute('position', new THREE.Float32BufferAttribute(trunkPos, 3));
+  trunkGeom.setAttribute('normal', new THREE.Float32BufferAttribute(trunkNorm, 3));
+  trunkGeom.setAttribute('aClusterCenter', new THREE.Float32BufferAttribute(trunkClusters, 3));
+  trunkGeom.setAttribute('aWindWeight', new THREE.Float32BufferAttribute(trunkWind, 1));
+  trunkGeom.setAttribute('aAO', new THREE.Float32BufferAttribute(trunkAO, 1));
+  trunkGeom.setAttribute('aEdgeMask', new THREE.Float32BufferAttribute(trunkEdge, 1));
+  trunkGeom.setIndex(trunkIdx);
+  trunkGeom.computeVertexNormals();
+  weldTubeSeamNormals(trunkGeom, seamPairs);
+
+  const canopyPos: number[] = [];
+  const canopyNorm: number[] = [];
+  const canopyClusters: number[] = [];
+  const canopyWind: number[] = [];
+  const canopyAO: number[] = [];
+  const canopyEdge: number[] = [];
+
+  const rawPrimary = new THREE.IcosahedronGeometry(1.0, 2);
+  const rawTuft = new THREE.IcosahedronGeometry(1.0, 1);
+  const primaryIco = rawPrimary.index ? rawPrimary.toNonIndexed() : rawPrimary;
+  const tuftIco = rawTuft.index ? rawTuft.toNonIndexed() : rawTuft;
+
+  const clusterAnchors: CanopyBlobAnchor[] = [];
+
+  if (archetype === 0) {
+    // Broad Ancient Hearthwood / Oak
+    clusterAnchors.push(
+      { x: leanX * 0.9, y: treeHeight * 0.78, z: leanZ * 0.9, rx: 3.1, ry: 1.85, rz: 3.0, isTuft: false },
+      { x: leanX * 0.8 + 0.9, y: treeHeight * 0.89, z: leanZ * 0.8 - 0.7, rx: 2.5, ry: 1.48, rz: 2.4, isTuft: false }
+    );
+    for (let b = 0; b < branchTips.length; b++) {
+      const tip = branchTips[b];
+      clusterAnchors.push(
+        { x: tip.x, y: tip.y + 0.45, z: tip.z, rx: 2.35, ry: 1.35, rz: 2.35, isTuft: false },
+        { x: tip.x * 0.78 + rng.range(-0.6, 0.6), y: tip.y + 1.15, z: tip.z * 0.78 + rng.range(-0.6, 0.6), rx: 1.75, ry: 1.08, rz: 1.75, isTuft: true },
+        { x: tip.x * 1.15 + rng.range(-0.5, 0.5), y: tip.y + 0.25, z: tip.z * 1.15 + rng.range(-0.5, 0.5), rx: 1.55, ry: 0.96, rz: 1.55, isTuft: true }
+      );
+    }
+    clusterAnchors.push({ x: leanX * 0.85, y: treeHeight * 0.98, z: leanZ * 0.85, rx: 1.6, ry: 1.05, rz: 1.6, isTuft: true });
+  } else if (archetype === 1) {
+    // Graceful Weeping Willow: broad airy crown + swaying hanging curtain triangles appended directly
+    clusterAnchors.push(
+      { x: leanX * 0.85, y: treeHeight * 0.78, z: leanZ * 0.85, rx: 3.3, ry: 1.55, rz: 3.3, isTuft: false },
+      { x: leanX * 0.85, y: treeHeight * 0.88, z: leanZ * 0.85, rx: 2.45, ry: 1.25, rz: 2.45, isTuft: false }
+    );
+    for (let b = 0; b < branchTips.length; b++) {
+      const tip = branchTips[b];
+      clusterAnchors.push(
+        { x: tip.x, y: tip.y + 0.55, z: tip.z, rx: 2.4, ry: 1.15, rz: 2.4, isTuft: false },
+        { x: tip.x * 1.1, y: tip.y + 0.15, z: tip.z * 1.1, rx: 1.85, ry: 0.95, rz: 1.85, isTuft: true }
+      );
+    }
+  } else if (archetype === 2) {
+    // Tall Alpine Spire / Cypress-Pine: 7 stacked conical bough tiers tapering cleanly toward summit
+    const tierCount = 7;
+    for (let tIdx = 0; tIdx < tierCount; tIdx++) {
+      const f = tIdx / (tierCount - 1);
+      const yBase = treeHeight * (0.34 + f * 0.58);
+      const tierRad = (1.0 - f * 0.72) * 3.15;
+      const tierH = (1.0 - f * 0.52) * 1.65;
+      const lobeCount = f > 0.78 ? 1 : 4;
+      if (lobeCount === 1) {
+        clusterAnchors.push({ x: leanX * 0.8, y: yBase + 0.8, z: leanZ * 0.8, rx: 1.15, ry: 1.75, rz: 1.15, isTuft: false });
+      } else {
+        clusterAnchors.push({ x: leanX * f, y: yBase + 0.45, z: leanZ * f, rx: tierRad * 0.72, ry: tierH * 0.95, rz: tierRad * 0.72, isTuft: false });
+        for (let k = 0; k < lobeCount; k++) {
+          const ang = (k / lobeCount) * Math.PI * 2.0 + tIdx * 0.85;
+          clusterAnchors.push({
+            x: leanX * f + Math.cos(ang) * tierRad * 0.62,
+            y: yBase,
+            z: leanZ * f + Math.sin(ang) * tierRad * 0.62,
+            rx: tierRad * 0.58,
+            ry: tierH * 0.72,
+            rz: tierRad * 0.58,
+            isTuft: true
+          });
+        }
+      }
+    }
+  } else {
+    // Flowering Blossom Grove Tree: wide horizontal sculptural blossom clouds
+    clusterAnchors.push(
+      { x: leanX * 0.9, y: treeHeight * 0.80, z: leanZ * 0.9, rx: 3.15, ry: 1.38, rz: 3.15, isTuft: false },
+      { x: leanX * 0.8 - 0.65, y: treeHeight * 0.90, z: leanZ * 0.8 + 0.55, rx: 2.35, ry: 1.08, rz: 2.35, isTuft: false }
+    );
+    for (let b = 0; b < branchTips.length; b++) {
+      const tip = branchTips[b];
+      clusterAnchors.push(
+        { x: tip.x, y: tip.y + 0.55, z: tip.z, rx: 2.45, ry: 1.02, rz: 2.45, isTuft: false },
+        { x: tip.x * 1.18, y: tip.y + 0.22, z: tip.z * 1.18, rx: 1.85, ry: 0.82, rz: 1.85, isTuft: true }
+      );
+    }
+  }
+
+  appendCanopyBlobs(
+    clusterAnchors,
+    archetype * 23.7,
+    treeHeight,
+    canopyPos,
+    canopyNorm,
+    canopyClusters,
+    canopyWind,
+    canopyAO,
+    canopyEdge,
+    primaryIco,
+    tuftIco
+  );
+
+  // Append swaying hanging leaf curtains for Archetype 1 (Weeping Willow)
+  if (archetype === 1) {
+    const curtainCount = 30;
+    const curtainSegs = 6;
+    for (let c = 0; c < curtainCount; c++) {
+      const ring = c < 18 ? 0 : 1;
+      const ang = (c / (ring === 0 ? 18 : 12)) * Math.PI * 2.0 + ring * 0.35;
+      const rad = ring === 0 ? rng.range(3.1, 4.4) : rng.range(1.9, 3.0);
+      const ax = leanX * 0.85 + Math.cos(ang) * rad;
+      const az = leanZ * 0.85 + Math.sin(ang) * rad;
+      const topY = treeHeight * (ring === 0 ? 0.72 : 0.83) + rng.range(-0.35, 0.35);
+      const dropLen = rng.range(3.8, 6.2);
+      const halfWBase = rng.range(0.24, 0.38);
+      const sx = -Math.sin(ang);
+      const sz = Math.cos(ang);
+      const nx = Math.cos(ang);
+      const nz = Math.sin(ang);
+
+      const vertsX: number[] = [];
+      const vertsY: number[] = [];
+      const vertsZ: number[] = [];
+      const vertsT: number[] = [];
+
+      for (let s = 0; s <= curtainSegs; s++) {
+        const t = s / curtainSegs;
+        const hw = halfWBase * (1.0 - t * 0.72) * (0.78 + 0.22 * Math.sin(t * Math.PI * 3.0));
+        const cy = topY - t * dropLen;
+        const cx = ax + nx * Math.sin(t * Math.PI * 0.8) * 0.22;
+        const cz = az + nz * Math.sin(t * Math.PI * 0.8) * 0.22;
+        vertsX.push(cx - sx * hw, cx + sx * hw);
+        vertsY.push(cy, cy);
+        vertsZ.push(cz - sz * hw, cz + sz * hw);
+        vertsT.push(t, t);
+      }
+
+      for (let s = 0; s < curtainSegs; s++) {
+        const r0 = s * 2;
+        const r1 = r0 + 2;
+        const triVerts = [r0, r0 + 1, r1, r0 + 1, r1 + 1, r1];
+        for (let k = 0; k < triVerts.length; k++) {
+          const vi = triVerts[k];
+          const tVal = vertsT[vi];
+          canopyPos.push(vertsX[vi], vertsY[vi], vertsZ[vi]);
+          canopyNorm.push(nx, 0.25, nz);
+          canopyClusters.push(ax, topY, az);
+          canopyWind.push(0.25 + tVal * 0.75);
+          canopyAO.push(0.62 + 0.28 * (1.0 - tVal));
+          canopyEdge.push(0.88);
+        }
+      }
+    }
   }
 
   rawPrimary.dispose();
@@ -613,8 +722,9 @@ function buildFernGeometry(variant: number): THREE.BufferGeometry {
   const aos: number[] = [];
   const edgeMasks: number[] = [];
 
-  const frondCount = variant === 0 ? 10 : 12;
-  const segs = 11;
+  const isRosette = variant === 2;
+  const frondCount = variant === 0 ? 10 : variant === 1 ? 12 : 14;
+  const segs = isRosette ? 8 : 11;
 
   for (let f = 0; f < frondCount; f++) {
     const isInner = f % 2 === 1;
@@ -622,9 +732,9 @@ function buildFernGeometry(variant: number): THREE.BufferGeometry {
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
     const tierScale = isInner ? 0.84 : 1.0;
-    const frondLen = (variant === 0 ? 2.15 : 2.45) * tierScale;
-    const archHeight = (variant === 0 ? 1.52 : 1.78) * (isInner ? 1.06 : 0.92);
-    const baseWidth = 0.36 * tierScale;
+    const frondLen = (isRosette ? 1.55 : variant === 0 ? 2.15 : 2.45) * tierScale;
+    const archHeight = (isRosette ? 0.72 : variant === 0 ? 1.52 : 1.78) * (isInner ? 1.06 : 0.92);
+    const baseWidth = (isRosette ? 0.44 : 0.36) * tierScale;
 
     const baseVertex = positions.length / 3;
     for (let s = 0; s <= segs; s++) {
@@ -638,16 +748,14 @@ function buildFernGeometry(variant: number): THREE.BufferGeometry {
       const px = -sinY;
       const pz = cosY;
 
-      // Left edge (-1), midrib (0), right edge (+1) forming V-trough frond
       const vEdges = [-1.0, 0.0, 1.0];
       for (let e = 0; e < 3; e++) {
         const u = vEdges[e];
         const lift = Math.abs(u) * 0.055;
         positions.push(cx + px * halfW * u, y + lift, cz + pz * halfW * u);
         normals.push(px * u * 0.28, 0.92, pz * u * 0.28);
-        // Pass normalized frond progression t in aClusterCenter.x for smooth organic pinna shaping
         clusterCenters.push(t, 0.4, 0.0);
-        windWeights.push(t * t * 0.60);
+        windWeights.push(t * t * (isRosette ? 0.35 : 0.60));
         aos.push(0.46 + 0.54 * t);
         edgeMasks.push(Math.abs(u));
       }
@@ -672,6 +780,77 @@ function buildFernGeometry(variant: number): THREE.BufferGeometry {
   geom.setAttribute('aEdgeMask', new THREE.Float32BufferAttribute(edgeMasks, 1));
   geom.setIndex(indices);
   geom.computeVertexNormals();
+  return geom;
+}
+
+function buildShrubGeometry(variant: number): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const norm: number[] = [];
+  const clusters: number[] = [];
+  const wind: number[] = [];
+  const aos: number[] = [];
+  const edge: number[] = [];
+
+  const rawPrimary = new THREE.IcosahedronGeometry(1.0, 1);
+  const rawTuft = new THREE.IcosahedronGeometry(1.0, 1);
+  const primaryIco = rawPrimary.index ? rawPrimary.toNonIndexed() : rawPrimary;
+  const tuftIco = rawTuft.index ? rawTuft.toNonIndexed() : rawTuft;
+
+  const anchors: CanopyBlobAnchor[] = [
+    { x: 0.0, y: 0.52, z: 0.0, rx: 0.92, ry: 0.68, rz: 0.92, isTuft: false, edgeVal: 0.25 },
+    { x: 0.56, y: 0.42, z: 0.28, rx: 0.65, ry: 0.52, rz: 0.65, isTuft: false, edgeVal: 0.22 },
+    { x: -0.52, y: 0.44, z: 0.34, rx: 0.68, ry: 0.54, rz: 0.64, isTuft: false, edgeVal: 0.22 },
+    { x: 0.12, y: 0.40, z: -0.56, rx: 0.66, ry: 0.50, rz: 0.66, isTuft: false, edgeVal: 0.22 },
+    { x: -0.18, y: 0.84, z: -0.08, rx: 0.58, ry: 0.46, rz: 0.58, isTuft: false, edgeVal: 0.30 }
+  ];
+
+  if (variant === 1) {
+    // Flowering woodland shrub with colorful petal puffs on top/sides (edgeVal > 0.8)
+    for (let f = 0; f < 7; f++) {
+      const ang = (f / 7) * Math.PI * 2.0 + 0.4;
+      const r = f === 0 ? 0.15 : 0.62;
+      const fy = f === 0 ? 1.12 : 0.68 + (f % 2) * 0.18;
+      anchors.push({
+        x: Math.cos(ang) * r,
+        y: fy,
+        z: Math.sin(ang) * r,
+        rx: 0.24,
+        ry: 0.20,
+        rz: 0.24,
+        isTuft: true,
+        edgeVal: 0.92
+      });
+    }
+  }
+
+  appendCanopyBlobs(
+    anchors,
+    41.3 + variant * 11.1,
+    1.5,
+    pos,
+    norm,
+    clusters,
+    wind,
+    aos,
+    edge,
+    primaryIco,
+    tuftIco
+  );
+
+  rawPrimary.dispose();
+  if (primaryIco !== rawPrimary) primaryIco.dispose();
+  rawTuft.dispose();
+  if (tuftIco !== rawTuft) tuftIco.dispose();
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+  geom.setAttribute('aClusterCenter', new THREE.Float32BufferAttribute(clusters, 3));
+  geom.setAttribute('aWindWeight', new THREE.Float32BufferAttribute(wind, 1));
+  geom.setAttribute('aAO', new THREE.Float32BufferAttribute(aos, 1));
+  geom.setAttribute('aEdgeMask', new THREE.Float32BufferAttribute(edge, 1));
+  geom.computeBoundingBox();
+  geom.computeBoundingSphere();
   return geom;
 }
 
@@ -705,7 +884,6 @@ function buildBoulderGeometry(variant: number): THREE.BufferGeometry {
     const ridge = 1.0 - Math.abs(n1 * 2.0 - 1.0);
     const strataCoord = vx * strataTiltX + vy * 1.0 + vz * strataTiltZ + (n2 - 0.5) * 0.45;
     const strataLedge = Math.sin(strataCoord * 7.5) * 0.055;
-    // Angular cleavage flattening on 2 planes for sculptural primordial stone silhouettes
     const planeA = Math.abs(vx * 0.72 + vy * 0.58 + vz * 0.38);
     const planeB = Math.abs(-vx * 0.44 + vy * 0.68 + vz * 0.58);
     const bevelCut = Math.max(0.0, Math.max(planeA, planeB) - 0.72) * 0.42;
@@ -735,6 +913,7 @@ export class Foliage {
 
   private readonly terrainData: TerrainData;
   private readonly grassRng: SeedRNG;
+  private readonly worldTreeAnchor: WorldTreeAnchor | null;
   private preset: QualityPresetConfig;
 
   private readonly bladeGeometry: THREE.BufferGeometry;
@@ -744,11 +923,13 @@ export class Foliage {
   private readonly trunkMaterials: THREE.ShaderMaterial[] = [];
   private readonly canopyMaterials: THREE.ShaderMaterial[] = [];
   private readonly fernMaterial: THREE.ShaderMaterial;
+  private readonly shrubMaterial: THREE.ShaderMaterial;
   private readonly boulderMaterial: THREE.ShaderMaterial;
 
   private readonly staticGeometries: THREE.BufferGeometry[] = [];
   private readonly spatialChunks: SpatialChunkEntry[] = [];
   private readonly treeAnchors: TreeAnchor[] = [];
+  private readonly boulderAnchors: BoulderAnchor[] = [];
   private readonly boulderFootprintsByChunk = new Map<number, Array<{ x: number; z: number; radiusSq: number }>>();
   private visibleChunkCount = 0;
 
@@ -758,16 +939,18 @@ export class Foliage {
     terrainData: TerrainData,
     seedRng: SeedRNG,
     shared: SharedUniformsContext,
-    preset: QualityPresetConfig
+    preset: QualityPresetConfig,
+    worldTreeAnchor?: WorldTreeAnchor | null
   ) {
     this.terrainData = terrainData;
     this.grassRng = seedRng.fork('grass');
+    this.worldTreeAnchor = worldTreeAnchor ?? null;
     this.preset = preset;
 
     this.group = new THREE.Group();
     this.group.name = 'LumynsFoliage';
 
-    // 1. Mass Instanced Grass & Riverbank Reeds (Chunk Slot Pool)
+    // 1. Mass Instanced Grass, Clover, Moss Tufts & Feather-Reeds (Chunk Slot Pool)
     this.bladeGeometry = buildBladeGeometry();
     const fadeStart = Math.max(24.0, preset.grassChunkRadius * 0.62);
     const fadeEnd = Math.max(fadeStart + 16.0, preset.grassChunkRadius * 0.96);
@@ -813,17 +996,19 @@ export class Foliage {
       });
     }
 
-    // 2. Shared Foliage ShaderMaterials (Bark=0, Canopy=1, Fern=2, Boulder=3)
+    // 2. Shared Foliage ShaderMaterials (Bark=0, Canopy=1, Fern=2, Boulder=3, Shrub=4)
     const makeFoliageMaterial = (
       surfaceKind: number,
       fadeS: number,
       fadeE: number,
       side: THREE.Side,
-      alphaCutout = false
+      alphaCutout = false,
+      archetype = 0.0
     ): THREE.ShaderMaterial => {
       const uniforms: FoliageUniforms = {
         ...shared.uniforms,
         uSurfaceKind: { value: surfaceKind },
+        uArchetype: { value: archetype },
         uFoliageFadeStart: { value: fadeS },
         uFoliageFadeEnd: { value: fadeE }
       };
@@ -838,21 +1023,27 @@ export class Foliage {
       });
     };
 
-    const trunkMat = makeFoliageMaterial(0.0, 9000.0, 10000.0, THREE.FrontSide);
-    const canopyMat = makeFoliageMaterial(1.0, 9000.0, 10000.0, THREE.DoubleSide);
-    this.trunkMaterials.push(trunkMat);
-    this.canopyMaterials.push(canopyMat);
-    this.fernMaterial = makeFoliageMaterial(2.0, 175.0, 240.0, THREE.DoubleSide, true);
-    this.boulderMaterial = makeFoliageMaterial(3.0, 9000.0, 10000.0, THREE.FrontSide);
+    for (let a = 0; a < TREE_VARIANT_COUNT; a++) {
+      this.trunkMaterials.push(makeFoliageMaterial(0.0, 9000.0, 10000.0, THREE.FrontSide, false, a));
+      this.canopyMaterials.push(makeFoliageMaterial(1.0, 9000.0, 10000.0, THREE.DoubleSide, false, a));
+    }
+    this.fernMaterial = makeFoliageMaterial(2.0, 175.0, 245.0, THREE.DoubleSide, true, 0.0);
+    this.shrubMaterial = makeFoliageMaterial(4.0, 170.0, 240.0, THREE.DoubleSide, false, 0.0);
+    this.boulderMaterial = makeFoliageMaterial(3.0, 9000.0, 10000.0, THREE.FrontSide, false, 0.0);
 
-    // 3. Populate Trees, Giant Ferns & Mossy Boulders deterministically
-    this.buildTrees(seedRng.fork('trees'), trunkMat, canopyMat);
-    this.buildFerns(seedRng.fork('ferns'));
+    // 3. Populate 4 Tree Archetypes, Mossy Boulders, Ferns & Flowering Shrubs deterministically
+    this.buildTrees(seedRng.fork('trees'));
     this.buildBoulders(seedRng.fork('boulders'));
+    this.buildFerns(seedRng.fork('ferns'));
+    this.buildShrubs(seedRng.fork('shrubs'));
   }
 
   public getTreeAnchors(): readonly TreeAnchor[] {
     return this.treeAnchors;
+  }
+
+  public getBoulderAnchors(): readonly BoulderAnchor[] {
+    return this.boulderAnchors;
   }
 
   public getVisibleGrassInstanceCount(): number {
@@ -888,7 +1079,7 @@ export class Foliage {
       }
     }
 
-    applySpatialChunkDensity(this.spatialChunks, preset.grassDensityScale);
+    applySpatialChunkDensity(this.spatialChunks, preset.foliageDensityScale);
   }
 
   public update(
@@ -908,7 +1099,6 @@ export class Foliage {
 
     const activeKeys = new Set<string>();
 
-    // Evict out-of-range slots first & update spatial LOD instance count for active chunks
     for (let i = 0; i < this.grassSlots.length; i++) {
       const slot = this.grassSlots[i];
       if (slot.chunkKey === null) continue;
@@ -980,6 +1170,13 @@ export class Foliage {
     this.visibleChunkCount = visibleGrass + visibleSpatial;
   }
 
+  private isInsideWorldTreeRadius(wx: number, wz: number, radius: number): boolean {
+    if (!this.worldTreeAnchor) return false;
+    const dx = wx - this.worldTreeAnchor.x;
+    const dz = wz - this.worldTreeAnchor.z;
+    return dx * dx + dz * dz < radius * radius;
+  }
+
   private populateGrassSlot(
     slot: GrassChunkSlot,
     cx: number,
@@ -1002,6 +1199,8 @@ export class Foliage {
     const spFwdZ = spLookLen > 1e-4 ? spLookDz / spLookLen : -1.0;
     const vistaTaperLength = 14.5;
     const maxVistaCheckSq = 21.0 * 21.0;
+    const wt = this.worldTreeAnchor;
+    const wtExcludeR = wt ? wt.trunkCollisionRadius - 0.8 : 0.0;
 
     let count = 0;
     let minY = Number.POSITIVE_INFINITY;
@@ -1013,6 +1212,9 @@ export class Foliage {
       const wx = centerX + lx;
       const wz = centerZ + lz;
       if (Math.abs(wx) > HALF_WORLD - 2.0 || Math.abs(wz) > HALF_WORLD - 2.0) {
+        continue;
+      }
+      if (wt && this.isInsideWorldTreeRadius(wx, wz, wtExcludeR)) {
         continue;
       }
 
@@ -1068,11 +1270,11 @@ export class Foliage {
 
       if (waterDepth >= 0.05 && waterDepth <= 0.65 && slope <= 0.45) {
         const clump = Math.sin(wx * 0.17 + wz * 0.13) * Math.cos(wx * 0.09 - wz * 0.19);
-        if (clump <= -0.25 || !chunkRng.chance(0.75)) {
+        if (clump <= -0.25 || !chunkRng.chance(0.78)) {
           continue;
         }
-        bladeType = 1.0;
-        heightMeters = chunkRng.range(1.25, 2.35) * (0.35 + 0.65 * spawnSmooth);
+        bladeType = 1.0; // Tall riverbank feather-reed
+        heightMeters = chunkRng.range(1.35, 2.50) * (0.35 + 0.65 * spawnSmooth);
         widthScale = chunkRng.range(1.20, 1.80);
       } else if (waterDepth <= 0.25 && slope <= 0.55) {
         const hCheck = this.terrainData.sampleHeight(wx, wz);
@@ -1083,11 +1285,26 @@ export class Foliage {
           }
         }
         const moisture = this.terrainData.sampleMoisture(wx, wz);
-        const isTallTuft = spawnSmooth >= 0.98 && moisture > 0.50 && chunkRng.chance(0.45);
-        bladeType = isTallTuft ? 0.4 : 0.0;
-        const rawHeight = isTallTuft ? chunkRng.range(1.05, 1.45) : chunkRng.range(0.68, 1.15);
-        heightMeters = rawHeight * (0.28 + 0.72 * spawnSmooth);
-        widthScale = isTallTuft ? chunkRng.range(0.95, 1.35) : chunkRng.range(0.80, 1.25);
+        const nearSanctuary = wt ? Math.hypot(wx - wt.x, wz - wt.z) < wt.sanctuaryOuterRadius : false;
+        const roll = chunkRng.next();
+
+        if ((nearSanctuary || moisture > 0.62) && roll < 0.20 && spawnSmooth >= 0.72) {
+          bladeType = 0.75; // Low velvety mossy forest tuft
+          heightMeters = chunkRng.range(0.38, 0.62) * (0.40 + 0.60 * spawnSmooth);
+          widthScale = chunkRng.range(1.15, 1.55);
+        } else if (roll < 0.42 && moisture > 0.36 && slope < 0.34) {
+          bladeType = 0.25; // Broadleaf clover / herb rosette
+          heightMeters = chunkRng.range(0.32, 0.55) * (0.35 + 0.65 * spawnSmooth);
+          widthScale = chunkRng.range(1.10, 1.55);
+        } else if (spawnSmooth >= 0.96 && moisture > 0.48 && roll > 0.72) {
+          bladeType = 0.50; // Tall meadow plume grass
+          heightMeters = chunkRng.range(1.08, 1.52) * (0.28 + 0.72 * spawnSmooth);
+          widthScale = chunkRng.range(0.95, 1.35);
+        } else {
+          bladeType = 0.0; // Standard meadow blade tuft
+          heightMeters = chunkRng.range(0.68, 1.18) * (0.28 + 0.72 * spawnSmooth);
+          widthScale = chunkRng.range(0.80, 1.25);
+        }
       } else {
         continue;
       }
@@ -1163,11 +1380,7 @@ export class Foliage {
     return along >= 0.0 && along <= corridorLen && perp < corridorHalfWidth;
   }
 
-  private buildTrees(
-    treeRng: SeedRNG,
-    trunkMat: THREE.ShaderMaterial,
-    canopyMat: THREE.ShaderMaterial
-  ): void {
+  private buildTrees(treeRng: SeedRNG): void {
     const variants: Array<{
       trunkGeom: THREE.BufferGeometry;
       canopyGeom: THREE.BufferGeometry;
@@ -1193,37 +1406,18 @@ export class Foliage {
     const cellSize = 12.0;
     const gridCount = Math.ceil(WORLD_SIZE / cellSize);
     const occupied = new Map<number, Array<{ x: number; z: number }>>();
-    const minSpacingSq = 10.5 * 10.5;
-    const targetTrees = 340;
-    const maxAttempts = 15000;
     const dummy = new THREE.Object3D();
+    const clearingRadius = this.worldTreeAnchor ? this.worldTreeAnchor.clearingRadius : 0.0;
 
-    for (let a = 0; a < maxAttempts && this.treeAnchors.length < targetTrees; a++) {
-      const wx = treeRng.range(-HALF_WORLD + 36.0, HALF_WORLD - 36.0);
-      const wz = treeRng.range(-HALF_WORLD + 36.0, HALF_WORLD - 36.0);
-      if (this.isInsideSpawnOrVista(wx, wz, 14.0, 88.0, 12.0)) continue;
-
-      const waterDepth = this.terrainData.sampleWaterDepth(wx, wz);
-      if (waterDepth > 0.0) continue;
-
-      const slope = this.terrainData.sampleSlope(wx, wz);
-      if (slope > 0.38) continue;
-
-      const h = this.terrainData.sampleHeight(wx, wz);
-      if (h < 1.2 || h > 72.0) continue;
-
-      const moisture = this.terrainData.sampleMoisture(wx, wz);
-      if (moisture < 0.34) continue;
-
-      const groveScore =
-        moisture * 0.78 +
-        0.18 * (Math.sin(wx * 0.018 + wz * 0.013) * Math.cos(wx * 0.025 - wz * 0.019));
-      if (groveScore < 0.34 && !treeRng.chance(0.18)) continue;
+    const tryRegisterTree = (wx: number, wz: number, vIdx: number, minSpacing: number, scaleMin: number, scaleMax: number): boolean => {
+      if (Math.abs(wx) > HALF_WORLD - 36.0 || Math.abs(wz) > HALF_WORLD - 36.0) return false;
+      if (this.isInsideSpawnOrVista(wx, wz, 14.0, 88.0, 12.0)) return false;
+      if (clearingRadius > 0.0 && this.isInsideWorldTreeRadius(wx, wz, clearingRadius)) return false;
 
       const gx = clamp(Math.floor((wx + HALF_WORLD) / cellSize), 0, gridCount - 1);
       const gz = clamp(Math.floor((wz + HALF_WORLD) / cellSize), 0, gridCount - 1);
-      let tooClose = false;
-      for (let dz = -1; dz <= 1 && !tooClose; dz++) {
+      const minSpacingSq = minSpacing * minSpacing;
+      for (let dz = -1; dz <= 1; dz++) {
         const nz = gz + dz;
         if (nz < 0 || nz >= gridCount) continue;
         for (let dx = -1; dx <= 1; dx++) {
@@ -1235,14 +1429,10 @@ export class Foliage {
             const p = bucket[k];
             const ddx = wx - p.x;
             const ddz = wz - p.z;
-            if (ddx * ddx + ddz * ddz < minSpacingSq) {
-              tooClose = true;
-              break;
-            }
+            if (ddx * ddx + ddz * ddz < minSpacingSq) return false;
           }
         }
       }
-      if (tooClose) continue;
 
       const cellKey = gz * gridCount + gx;
       let cellList = occupied.get(cellKey);
@@ -1252,11 +1442,11 @@ export class Foliage {
       }
       cellList.push({ x: wx, z: wz });
 
-      const vIdx = treeRng.int(0, TREE_VARIANT_COUNT - 1);
-      const scaleXZ = treeRng.range(0.88, 1.15);
-      const scaleY = treeRng.range(0.88, 1.16);
+      const scaleXZ = treeRng.range(scaleMin, scaleMax);
+      const scaleY = treeRng.range(scaleMin, scaleMax);
       const leanX = treeRng.range(-0.04, 0.04);
       const leanZ = treeRng.range(-0.04, 0.04);
+      const h = this.terrainData.sampleHeight(wx, wz);
 
       dummy.position.set(wx, h - 0.45, wz);
       dummy.rotation.set(leanX, treeRng.range(0.0, Math.PI * 2.0), leanZ);
@@ -1277,6 +1467,87 @@ export class Foliage {
         matrix: instanceMatrix,
         trunkProfile: variants[vIdx].trunkProfile
       });
+      return true;
+    };
+
+    // Pass 1: Archetype 1 — Graceful Weeping Willows along riverbanks & lakeshores
+    const riverNodes = this.terrainData.riverPath;
+    const lake = this.terrainData.deepWaterZone;
+    const willowTarget = 115;
+    for (let a = 0; a < 9000 && variants[1].matrices.length < willowTarget; a++) {
+      let wx = 0.0;
+      let wz = 0.0;
+      if (riverNodes.length > 0 && treeRng.chance(0.72)) {
+        const node = treeRng.pick(riverNodes);
+        const ang = treeRng.range(0.0, Math.PI * 2.0);
+        const off = node.width * treeRng.range(0.56, 0.92);
+        wx = node.x + Math.cos(ang) * off;
+        wz = node.z + Math.sin(ang) * off;
+      } else {
+        const ang = treeRng.range(0.0, Math.PI * 2.0);
+        const rad = treeRng.range(1.06, 1.38);
+        wx = lake.centerX + Math.cos(ang) * lake.radiusX * rad;
+        wz = lake.centerZ + Math.sin(ang) * lake.radiusZ * rad;
+      }
+      if (this.terrainData.sampleWaterDepth(wx, wz) > 0.02) continue;
+      if (this.terrainData.sampleSlope(wx, wz) > 0.34) continue;
+      const h = this.terrainData.sampleHeight(wx, wz);
+      if (h < 0.25 || h > 14.0) continue;
+      tryRegisterTree(wx, wz, 1, 12.0, 0.90, 1.20);
+    }
+
+    // Pass 2: Archetype 2 — Tall Alpine Spires / Cypress-Pines on hillsides & ridges
+    const alpineTarget = 160;
+    for (let a = 0; a < 11000 && variants[2].matrices.length < alpineTarget; a++) {
+      const wx = treeRng.range(-HALF_WORLD + 42.0, HALF_WORLD - 42.0);
+      const wz = treeRng.range(-HALF_WORLD + 42.0, HALF_WORLD - 42.0);
+      if (this.terrainData.sampleWaterDepth(wx, wz) > 0.0) continue;
+      const h = this.terrainData.sampleHeight(wx, wz);
+      if (h < 18.0 || h > 118.0) continue;
+      const slope = this.terrainData.sampleSlope(wx, wz);
+      if (slope > 0.48) continue;
+      if (this.terrainData.sampleMoisture(wx, wz) < 0.24) continue;
+      tryRegisterTree(wx, wz, 2, 9.5, 0.88, 1.24);
+    }
+
+    // Pass 3: Archetypes 0 (Hearthwood Oak) & 3 (Flowering Blossom Grove) across valleys & sanctuary ring
+    const oakTarget = 165;
+    const blossomTarget = 120;
+    for (
+      let a = 0;
+      a < 15000 && (variants[0].matrices.length < oakTarget || variants[3].matrices.length < blossomTarget);
+      a++
+    ) {
+      let wx = 0.0;
+      let wz = 0.0;
+      const isBlossomBias = variants[3].matrices.length < blossomTarget && treeRng.chance(0.42);
+      if (isBlossomBias && this.worldTreeAnchor && treeRng.chance(0.28)) {
+        const ang = treeRng.range(0.0, Math.PI * 2.0);
+        const r = treeRng.range(this.worldTreeAnchor.clearingRadius + 4.0, this.worldTreeAnchor.sanctuaryOuterRadius + 28.0);
+        wx = this.worldTreeAnchor.x + Math.cos(ang) * r;
+        wz = this.worldTreeAnchor.z + Math.sin(ang) * r;
+      } else {
+        wx = treeRng.range(-HALF_WORLD + 36.0, HALF_WORLD - 36.0);
+        wz = treeRng.range(-HALF_WORLD + 36.0, HALF_WORLD - 36.0);
+      }
+
+      if (this.terrainData.sampleWaterDepth(wx, wz) > 0.0) continue;
+      const slope = this.terrainData.sampleSlope(wx, wz);
+      if (slope > 0.36) continue;
+      const h = this.terrainData.sampleHeight(wx, wz);
+      if (h < 1.2 || h > 64.0) continue;
+      const moisture = this.terrainData.sampleMoisture(wx, wz);
+      if (moisture < 0.34) continue;
+
+      if (isBlossomBias && h < 48.0 && slope <= 0.30) {
+        tryRegisterTree(wx, wz, 3, 10.5, 0.88, 1.15);
+      } else if (variants[0].matrices.length < oakTarget) {
+        const groveScore =
+          moisture * 0.78 +
+          0.18 * (Math.sin(wx * 0.018 + wz * 0.013) * Math.cos(wx * 0.025 - wz * 0.019));
+        if (groveScore < 0.34 && !treeRng.chance(0.20)) continue;
+        tryRegisterTree(wx, wz, 0, 10.5, 0.88, 1.18);
+      }
     }
 
     for (let v = 0; v < variants.length; v++) {
@@ -1284,7 +1555,7 @@ export class Foliage {
       if (entry.matrices.length === 0) continue;
 
       this.spatialChunks.push(
-        ...buildSpatialInstancedChunks(entry.trunkGeom, trunkMat, entry.matrices, {
+        ...buildSpatialInstancedChunks(entry.trunkGeom, this.trunkMaterials[v], entry.matrices, {
           gridCount: TREE_BOULDER_CHUNK_GRID,
           maxDistance: 465.0,
           layer: 0,
@@ -1293,13 +1564,13 @@ export class Foliage {
           windPadding: 2.5,
           group: this.group
         }),
-        ...buildSpatialInstancedChunks(entry.canopyGeom, canopyMat, entry.matrices, {
+        ...buildSpatialInstancedChunks(entry.canopyGeom, this.canopyMaterials[v], entry.matrices, {
           gridCount: TREE_BOULDER_CHUNK_GRID,
           maxDistance: 465.0,
           layer: 0,
           densityScale: 1.0,
           scaleByDensity: false,
-          windPadding: 2.5,
+          windPadding: 2.8,
           group: this.group
         })
       );
@@ -1316,38 +1587,48 @@ export class Foliage {
       matricesPerVariant.push([]);
     }
 
-    const totalTarget = 4200;
-    const maxAttempts = 42000;
+    const totalTarget = 5400;
+    const maxAttempts = 46000;
     let totalPlaced = 0;
     const dummy = new THREE.Object3D();
+    const wt = this.worldTreeAnchor;
+    const trunkMinR = wt ? wt.trunkCollisionRadius + 0.6 : 0.0;
+
+    const tryPlaceFern = (wx: number, wz: number, minMoisture: number): boolean => {
+      if (Math.abs(wx) > HALF_WORLD - 24.0 || Math.abs(wz) > HALF_WORLD - 24.0) return false;
+      if (this.isInsideSpawnOrVista(wx, wz, 10.0, 32.0, 6.0)) return false;
+      if (wt && this.isInsideWorldTreeRadius(wx, wz, trunkMinR)) return false;
+      if (this.terrainData.sampleMoisture(wx, wz) <= minMoisture) return false;
+      if (this.terrainData.sampleWaterDepth(wx, wz) > 0.05) return false;
+      if (this.terrainData.sampleSlope(wx, wz) > 0.52) return false;
+      const h = this.terrainData.sampleHeight(wx, wz);
+      if (h > 65.0) return false;
+
+      const vIdx = fernRng.int(0, FERN_VARIANT_COUNT - 1);
+      const sc = fernRng.range(1.02, 1.48);
+      dummy.position.set(wx, h - 0.12, wz);
+      dummy.rotation.set(fernRng.range(-0.08, 0.08), fernRng.range(0.0, Math.PI * 2.0), fernRng.range(-0.08, 0.08));
+      dummy.scale.set(sc, sc * fernRng.range(0.9, 1.12), sc);
+      dummy.updateMatrix();
+      matricesPerVariant[vIdx].push(dummy.matrix.clone());
+      totalPlaced++;
+      return true;
+    };
+
+    // Sanctuary ring ferns around World Tree roots
+    if (wt) {
+      const wtTarget = 420;
+      for (let a = 0; a < 2200 && totalPlaced < wtTarget; a++) {
+        const ang = fernRng.range(0.0, Math.PI * 2.0);
+        const r = fernRng.range(trunkMinR, wt.sanctuaryOuterRadius);
+        tryPlaceFern(wt.x + Math.cos(ang) * r, wt.z + Math.sin(ang) * r, 0.22);
+      }
+    }
 
     for (let a = 0; a < maxAttempts && totalPlaced < totalTarget; a++) {
       const wx = fernRng.range(-HALF_WORLD + 24.0, HALF_WORLD - 24.0);
       const wz = fernRng.range(-HALF_WORLD + 24.0, HALF_WORLD - 24.0);
-      if (this.isInsideSpawnOrVista(wx, wz, 10.0, 32.0, 6.0)) continue;
-
-      const moisture = this.terrainData.sampleMoisture(wx, wz);
-      if (moisture <= 0.50) continue;
-
-      const waterDepth = this.terrainData.sampleWaterDepth(wx, wz);
-      if (waterDepth > 0.05) continue;
-
-      const slope = this.terrainData.sampleSlope(wx, wz);
-      if (slope > 0.52) continue;
-
-      const h = this.terrainData.sampleHeight(wx, wz);
-      if (h > 65.0) continue;
-
-      const vIdx = fernRng.int(0, FERN_VARIANT_COUNT - 1);
-      const sc = fernRng.range(1.05, 1.48);
-
-      dummy.position.set(wx, h - 0.12, wz);
-      dummy.rotation.set(fernRng.range(-0.08, 0.08), fernRng.range(0.0, Math.PI * 2.0), fernRng.range(-0.08, 0.08));
-      dummy.scale.set(sc, sc * fernRng.range(0.9, 1.1), sc);
-      dummy.updateMatrix();
-
-      matricesPerVariant[vIdx].push(dummy.matrix.clone());
-      totalPlaced++;
+      tryPlaceFern(wx, wz, 0.46);
     }
 
     for (let v = 0; v < FERN_VARIANT_COUNT; v++) {
@@ -1356,9 +1637,87 @@ export class Foliage {
       this.spatialChunks.push(
         ...buildSpatialInstancedChunks(geoms[v], this.fernMaterial, mats, {
           gridCount: FERN_CHUNK_GRID,
-          maxDistance: 250.0,
+          maxDistance: 255.0,
           layer: 1,
-          densityScale: this.preset.grassDensityScale,
+          densityScale: this.preset.foliageDensityScale,
+          scaleByDensity: true,
+          windPadding: 1.0,
+          group: this.group
+        })
+      );
+    }
+  }
+
+  private buildShrubs(shrubRng: SeedRNG): void {
+    const matricesPerVariant: THREE.Matrix4[][] = [];
+    const geoms: THREE.BufferGeometry[] = [];
+    for (let v = 0; v < SHRUB_VARIANT_COUNT; v++) {
+      const geom = buildShrubGeometry(v);
+      this.staticGeometries.push(geom);
+      geoms.push(geom);
+      matricesPerVariant.push([]);
+    }
+
+    const totalTarget = 2200;
+    let placed = 0;
+    const dummy = new THREE.Object3D();
+    const wt = this.worldTreeAnchor;
+    const trunkMinR = wt ? wt.trunkCollisionRadius + 1.5 : 0.0;
+
+    const tryPlaceShrub = (wx: number, wz: number): boolean => {
+      if (Math.abs(wx) > HALF_WORLD - 26.0 || Math.abs(wz) > HALF_WORLD - 26.0) return false;
+      if (this.isInsideSpawnOrVista(wx, wz, 11.0, 42.0, 8.0)) return false;
+      if (wt && this.isInsideWorldTreeRadius(wx, wz, trunkMinR)) return false;
+      if (this.terrainData.sampleWaterDepth(wx, wz) > 0.02) return false;
+      if (this.terrainData.sampleSlope(wx, wz) > 0.42) return false;
+      const h = this.terrainData.sampleHeight(wx, wz);
+      if (h < 0.8 || h > 68.0) return false;
+      if (this.terrainData.sampleMoisture(wx, wz) < 0.36) return false;
+
+      const vIdx = shrubRng.chance(0.54) ? 1 : 0;
+      const sc = shrubRng.range(0.75, 1.38);
+      dummy.position.set(wx, h - 0.14, wz);
+      dummy.rotation.set(shrubRng.range(-0.07, 0.07), shrubRng.range(0.0, Math.PI * 2.0), shrubRng.range(-0.07, 0.07));
+      dummy.scale.set(sc, sc * shrubRng.range(0.85, 1.15), sc);
+      dummy.updateMatrix();
+      matricesPerVariant[vIdx].push(dummy.matrix.clone());
+      placed++;
+      return true;
+    };
+
+    if (wt) {
+      for (let a = 0; a < 1400 && placed < 260; a++) {
+        const ang = shrubRng.range(0.0, Math.PI * 2.0);
+        const r = shrubRng.range(trunkMinR, wt.sanctuaryOuterRadius + 12.0);
+        tryPlaceShrub(wt.x + Math.cos(ang) * r, wt.z + Math.sin(ang) * r);
+      }
+    }
+
+    for (let a = 0; a < 28000 && placed < totalTarget; a++) {
+      let wx = 0.0;
+      let wz = 0.0;
+      if (this.treeAnchors.length > 0 && shrubRng.chance(0.38)) {
+        const tree = shrubRng.pick(this.treeAnchors);
+        const ang = shrubRng.range(0.0, Math.PI * 2.0);
+        const r = shrubRng.range(2.6, 8.5);
+        wx = tree.x + Math.cos(ang) * r;
+        wz = tree.z + Math.sin(ang) * r;
+      } else {
+        wx = shrubRng.range(-HALF_WORLD + 26.0, HALF_WORLD - 26.0);
+        wz = shrubRng.range(-HALF_WORLD + 26.0, HALF_WORLD - 26.0);
+      }
+      tryPlaceShrub(wx, wz);
+    }
+
+    for (let v = 0; v < SHRUB_VARIANT_COUNT; v++) {
+      const mats = matricesPerVariant[v];
+      if (mats.length === 0) continue;
+      this.spatialChunks.push(
+        ...buildSpatialInstancedChunks(geoms[v], this.shrubMaterial, mats, {
+          gridCount: SHRUB_CHUNK_GRID,
+          maxDistance: 245.0,
+          layer: 1,
+          densityScale: this.preset.foliageDensityScale,
           scaleByDensity: true,
           windPadding: 1.0,
           group: this.group
@@ -1383,11 +1742,13 @@ export class Foliage {
     let ridgeCount = 0;
     const maxAttempts = 28000;
     const dummy = new THREE.Object3D();
+    const wtMinR = this.worldTreeAnchor ? this.worldTreeAnchor.trunkCollisionRadius + 4.0 : 0.0;
 
     for (let a = 0; a < maxAttempts && (riverbankCount < riverbankTarget || ridgeCount < ridgeTarget); a++) {
       const wx = boulderRng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
       const wz = boulderRng.range(-HALF_WORLD + 28.0, HALF_WORLD - 28.0);
       if (this.isInsideSpawnOrVista(wx, wz, 14.0, 88.0, 12.0)) continue;
+      if (wtMinR > 0.0 && this.isInsideWorldTreeRadius(wx, wz, wtMinR)) continue;
 
       const waterDepth = this.terrainData.sampleWaterDepth(wx, wz);
       const slope = this.terrainData.sampleSlope(wx, wz);
@@ -1425,6 +1786,7 @@ export class Foliage {
       dummy.updateMatrix();
 
       matricesPerVariant[vIdx].push(dummy.matrix.clone());
+      this.boulderAnchors.push({ x: wx, y: h, z: wz, radius });
 
       const excludeRadius = radius * 0.88;
       const radiusSq = excludeRadius * excludeRadius;
@@ -1505,8 +1867,10 @@ export class Foliage {
     }
     this.canopyMaterials.length = 0;
     this.fernMaterial.dispose();
+    this.shrubMaterial.dispose();
     this.boulderMaterial.dispose();
     this.treeAnchors.length = 0;
+    this.boulderAnchors.length = 0;
     this.boulderFootprintsByChunk.clear();
   }
 }

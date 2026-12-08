@@ -42,11 +42,21 @@ void main() {
   float midPatch = noise2D(instOriginWorld.xz * 0.048 + vec2(7.1, 3.9));
   vPatchBlend = smoothstep(0.24, 0.76, macroMeadow * 0.56 + midPatch * 0.44);
 
+  float bladeType = aBladeMeta.w;
+  float isClover = step(0.18, bladeType) * (1.0 - step(0.36, bladeType));
+  float isMossTuft = step(0.65, bladeType) * (1.0 - step(0.88, bladeType));
+  float isReed = step(0.88, bladeType);
+
   float nearFullness = 1.0 + 0.22 * (1.0 - smoothstep(2.0, 24.0, camDistXZ));
   float scaleCurve = smoothstep(0.05, 1.0, distFade);
   float hScale = aBladeMeta.y * scaleCurve;
-  float wScale = aBladeMeta.z * mix(0.28, 1.15, scaleCurve) * nearFullness;
-  vec3 localPos = vec3(position.x * wScale, position.y * hScale, position.z * wScale);
+  float reedPlumeFlare = 1.0 + isReed * smoothstep(0.70, 1.0, saturate(position.y)) * 1.15;
+  float rosetteFlare = mix(1.0, 1.75 + 0.85 * saturate(position.y), max(isClover, isMossTuft * 0.65));
+  float wScale = aBladeMeta.z * mix(0.28, 1.15, scaleCurve) * nearFullness * rosetteFlare * reedPlumeFlare;
+
+  // Flare clover & moss rosettes slightly outward horizontally for lush broadleaf groundcover
+  vec3 spreadOffset = vec3(position.x * (rosetteFlare - 1.0) * 0.55, 0.0, position.z * (rosetteFlare - 1.0) * 0.55);
+  vec3 localPos = vec3(position.x * wScale, position.y * hScale, position.z * wScale) + spreadOffset;
 
   vec4 worldPos = modelMatrix * instanceMatrix * vec4(localPos, 1.0);
 
@@ -57,8 +67,8 @@ void main() {
   vec2 windUV = instOriginWorld.xz * 0.042 - uWindDir * (uTime * (0.45 + uWindStrength * 0.55));
   float gustWave = fbm2DGrassFast(windUV);
   float flutter = sin(uTime * (2.6 + aBladeMeta.x * 1.4) + instOriginWorld.x * 0.9 + instOriginWorld.z * 0.7) * 0.14;
-  float reedStiff = mix(1.0, 0.65, step(0.75, aBladeMeta.w));
-  float windPush = ((gustWave * 0.85 + 0.15) * reedStiff + flutter) * uWindStrength;
+  float stiffFactor = mix(1.0, 0.65, isReed) * mix(1.0, 0.42, max(isClover, isMossTuft));
+  float windPush = ((gustWave * 0.85 + 0.15) * stiffFactor + flutter) * uWindStrength;
 
   // Radial player bending around uPlayerPos (bendRadius = 1.65m)
   vec2 toBlade = instOriginWorld.xz - uPlayerPos.xz;
@@ -76,7 +86,7 @@ void main() {
   float nLen = length(instNormal);
   vec3 baseWorldN = nLen > 1e-4 ? instNormal / nLen : vec3(0.0, 1.0, 0.0);
   vec3 bentN = baseWorldN + vec3(totalDispXZ.x * 0.22, 0.0, totalDispXZ.y * 0.22);
-  vNormal = normalize(mix(bentN, vec3(0.0, 1.0, 0.0), 0.56));
+  vNormal = normalize(mix(bentN, vec3(0.0, 1.0, 0.0), mix(0.56, 0.78, max(isClover, isMossTuft))));
 
   vWorldPos = worldPos.xyz;
   vHeightNorm = hNorm;

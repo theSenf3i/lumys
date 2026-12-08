@@ -9,6 +9,7 @@ import { Engine } from './core/Engine';
 import type { QualityPresetName } from './core/QualityPresets';
 import { generateReadableSeed, normalizeSeed } from './core/SeedRNG';
 import type { DeepWaterZone, RiverPathNode, TerrainSpawnPoint } from './core/TerrainData';
+import type { WorldTreeDiagnostics } from './world/WorldTree';
 import type { FocusStateSnapshot } from './player/ColossalFocus';
 import type { PlayerInputState, PlayerStateSnapshot } from './player/FirstPersonController';
 import { FocusHint } from './ui/FocusHint';
@@ -61,6 +62,7 @@ export interface LumynsDebugState {
   spawnPoint: TerrainSpawnPoint | null;
   deepWaterZone: DeepWaterZone | null;
   riverMidpoint: RiverPathNode | null;
+  worldTree: WorldTreeDiagnostics | null;
   visibleGrassInstances: number;
   rendererBackend: string;
   fps: number;
@@ -582,6 +584,7 @@ function bootstrap(): void {
         spawnPoint: data ? data.spawnPoint : null,
         deepWaterZone: data ? data.deepWaterZone : null,
         riverMidpoint: riverMid,
+        worldTree: engine.getWorldTree()?.getDiagnostics() ?? null,
         visibleGrassInstances: engine.getFoliage()?.getVisibleGrassInstanceCount() ?? 0,
         rendererBackend: engine.getRendererBackend(),
         fps: Number(engine.getFps().toFixed(1)),

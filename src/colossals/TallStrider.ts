@@ -934,7 +934,8 @@ export class TallStrider extends ColossalBase {
       if (bestScore > -30.0) break;
     }
 
-    return new THREE.Vector3(bestX, this.terrainData.sampleHeight(bestX, bestZ), bestZ);
+    const safePt = this.avoidWorldTreePoint(bestX, bestZ, 52.0);
+    return new THREE.Vector3(safePt.x, this.terrainData.sampleHeight(safePt.x, safePt.z), safePt.z);
   }
 
   private computeStrideLead(speed: number): number {
@@ -973,6 +974,8 @@ export class TallStrider extends ColossalBase {
     const uAhead = clampNum((dist + 12.0) / this.routeLength, 0.0, 1.0);
     this.routeCurve.getPointAt(u, this.tmpPos);
     this.routeCurve.getPointAt(uAhead, this.tmpAhead);
+    this.applyWorldTreeSteering(this.tmpPos, 52.0);
+    this.applyWorldTreeSteering(this.tmpAhead, 52.0);
     this.tmpDir.subVectors(this.tmpAhead, this.tmpPos);
     this.currentYaw = Math.atan2(this.tmpDir.x, this.tmpDir.z);
     this.currentSpeed = STRIDER_SPEED;
@@ -1022,6 +1025,8 @@ export class TallStrider extends ColossalBase {
     const uAhead = clampNum((this.routeDistance + 16.0) / this.routeLength, 0.0, 1.0);
     this.routeCurve.getPointAt(u, this.tmpPos);
     this.routeCurve.getPointAt(uAhead, this.tmpAhead);
+    this.applyWorldTreeSteering(this.tmpPos, 52.0);
+    this.applyWorldTreeSteering(this.tmpAhead, 52.0);
     this.tmpDir.subVectors(this.tmpAhead, this.tmpPos);
 
     if (Math.hypot(this.tmpDir.x, this.tmpDir.z) > 1e-4) {

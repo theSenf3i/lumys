@@ -8,7 +8,8 @@ import {
   type ColossalBase,
   type ColossalMetadata,
   type ColossalSpawnContext,
-  type ColossalSpecies
+  type ColossalSpecies,
+  type WorldTreeExclusion
 } from './ColossalBase';
 import { DeepLeviathan } from './DeepLeviathan';
 import { IslandTurtle } from './IslandTurtle';
@@ -21,6 +22,7 @@ export interface ColossalDirectorOptions {
   shared: SharedUniformsContext;
   seedRng: SeedRNG;
   onRipple?: (x: number, z: number, strength: number) => void;
+  worldTreeExclusion?: WorldTreeExclusion | null;
   debugColossals?: boolean;
 }
 
@@ -44,6 +46,7 @@ export class ColossalDirector {
   private readonly terrainData: TerrainData;
   private readonly shared: SharedUniformsContext;
   private readonly onRipple?: (x: number, z: number, strength: number) => void;
+  private readonly worldTreeExclusion: WorldTreeExclusion | null;
   private readonly debugMode: boolean;
   private readonly directorRng: SeedRNG;
 
@@ -61,6 +64,7 @@ export class ColossalDirector {
     this.terrainData = options.terrainData;
     this.shared = options.shared;
     this.onRipple = options.onRipple;
+    this.worldTreeExclusion = options.worldTreeExclusion ?? null;
     this.debugMode = Boolean(options.debugColossals);
 
     this.directorRng = options.seedRng.fork('director');
@@ -200,6 +204,7 @@ export class ColossalDirector {
       rng: slot.rng.fork(`inst_${instanceIndex}`),
       playerPos: refPos.clone(),
       onRipple: this.onRipple,
+      worldTreeExclusion: this.worldTreeExclusion,
       debugMode: this.debugMode
     };
 
