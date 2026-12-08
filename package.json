@@ -1,6 +1,6 @@
 {
   "name": "lumyns-another-world",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "Contemplative first-person procedural walking simulator in WebGL2 and Web Audio API",
