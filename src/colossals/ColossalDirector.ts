@@ -4,7 +4,9 @@ import type { SharedUniformsContext } from '../core/SharedUniforms';
 import type { TerrainData } from '../core/TerrainData';
 import {
   ALL_COLOSSAL_SPECIES,
+  COLOSSAL_METADATA,
   type ColossalBase,
+  type ColossalMetadata,
   type ColossalSpawnContext,
   type ColossalSpecies
 } from './ColossalBase';
@@ -95,6 +97,24 @@ export class ColossalDirector {
 
   public getColossalBySpecies(species: ColossalSpecies): ColossalBase | null {
     return this.slots.get(species)?.active ?? null;
+  }
+
+  public getSpeciesMetadata(species: ColossalSpecies): ColossalMetadata {
+    return COLOSSAL_METADATA[species];
+  }
+
+  public getSpeciesDisplayName(species: ColossalSpecies): string {
+    return COLOSSAL_METADATA[species].displayName;
+  }
+
+  public getColossalByDisplayName(displayName: string): ColossalBase | null {
+    const needle = displayName.trim().toLowerCase();
+    for (let i = 0; i < this.activeList.length; i++) {
+      if (this.activeList[i].displayName.toLowerCase() === needle) {
+        return this.activeList[i];
+      }
+    }
+    return null;
   }
 
   public getColossalById(id: string): ColossalBase | null {

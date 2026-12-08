@@ -20,6 +20,35 @@ export const ALL_COLOSSAL_SPECIES: readonly ColossalSpecies[] = [
   'deep_leviathan'
 ] as const;
 
+export interface ColossalMetadata {
+  readonly displayName: string;
+  readonly emotionPtBr: string;
+  readonly emotionEn: string;
+}
+
+export const COLOSSAL_METADATA: Record<ColossalSpecies, ColossalMetadata> = {
+  island_turtle: {
+    displayName: 'Galene',
+    emotionPtBr: 'Calma',
+    emotionEn: 'Calm'
+  },
+  sky_ray: {
+    displayName: 'Nephele',
+    emotionPtBr: 'Leveza',
+    emotionEn: 'Lightness'
+  },
+  deep_leviathan: {
+    displayName: 'Thaumas',
+    emotionPtBr: 'Espanto',
+    emotionEn: 'Awe'
+  },
+  tall_strider: {
+    displayName: 'Penthos',
+    emotionPtBr: 'Tristeza, luto',
+    emotionEn: 'Serene sorrow and mourning'
+  }
+};
+
 export type ColossalState =
   | 'entering'
   | 'roaming'
@@ -422,6 +451,47 @@ export class ColossalMeshBuilder {
 const _ikDelta = new THREE.Vector3();
 const _ikDir = new THREE.Vector3();
 const _ikBend = new THREE.Vector3();
+const _orthoX = new THREE.Vector3();
+const _orthoY = new THREE.Vector3();
+const _orthoZ = new THREE.Vector3();
+const _orthoMat = new THREE.Matrix4();
+
+/**
+ * Builds a twist-free orthonormal quaternion in parent-local space whose local -Y axis
+ * aligns with boneDirLocal and whose local +Z axis tracks forwardHintLocal cleanly.
+ */
+export function alignBoneDownOrthonormal(
+  boneDirLocal: THREE.Vector3,
+  forwardHintLocal: THREE.Vector3,
+  outQuat: THREE.Quaternion
+): THREE.Quaternion {
+  const dirLen = boneDirLocal.length();
+  if (dirLen < 1e-6) {
+    return outQuat.identity();
+  }
+  _orthoY.copy(boneDirLocal).divideScalar(-dirLen);
+
+  // Project forwardHintLocal orthogonal to _orthoY
+  const proj = forwardHintLocal.dot(_orthoY);
+  _orthoZ.copy(forwardHintLocal).addScaledVector(_orthoY, -proj);
+  const zLen = _orthoZ.length();
+  if (zLen > 1e-5) {
+    _orthoZ.divideScalar(zLen);
+  } else {
+    // Fallback perpendicular axis
+    if (Math.abs(_orthoY.z) < 0.9) {
+      _orthoZ.set(0, 0, 1);
+    } else {
+      _orthoZ.set(1, 0, 0);
+    }
+    _orthoZ.addScaledVector(_orthoY, -_orthoZ.dot(_orthoY)).normalize();
+  }
+
+  _orthoX.crossVectors(_orthoY, _orthoZ).normalize();
+  _orthoZ.crossVectors(_orthoX, _orthoY).normalize();
+  _orthoMat.makeBasis(_orthoX, _orthoY, _orthoZ);
+  return outQuat.setFromRotationMatrix(_orthoMat);
+}
 
 /**
  * Closed-form two-bone IK solver computing world-space knee joint position
@@ -530,6 +600,8 @@ export function createColossalMistMaterial(
 export abstract class ColossalBase {
   public readonly id: string;
   public readonly species: ColossalSpecies;
+  public readonly displayName: string;
+  public readonly metadata: ColossalMetadata;
   public readonly root: THREE.Group;
   public readonly boundingRadius: number;
 
@@ -574,6 +646,8 @@ export abstract class ColossalBase {
   ) {
     this.id = context.id;
     this.species = species;
+    this.metadata = COLOSSAL_METADATA[species];
+    this.displayName = this.metadata.displayName;
     this.boundingRadius = boundingRadius;
     this.terrainData = context.terrainData;
     this.shared = context.shared;

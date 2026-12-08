@@ -39,6 +39,8 @@ export interface UiStateSnapshot {
 export interface LumynsDebugColossalSummary {
   id: string;
   species: ColossalSpecies;
+  displayName: string;
+  emotionPtBr: string;
   state: ColossalState;
   position: { x: number; y: number; z: number };
   headPosition: { x: number; y: number; z: number };
@@ -556,6 +558,8 @@ function bootstrap(): void {
         return {
           id: colossal.id,
           species: colossal.species,
+          displayName: colossal.displayName,
+          emotionPtBr: colossal.metadata.emotionPtBr,
           state: colossal.getState(),
           position: { x: tmpPos.x, y: tmpPos.y, z: tmpPos.z },
           headPosition: { x: tmpHead.x, y: tmpHead.y, z: tmpHead.z },

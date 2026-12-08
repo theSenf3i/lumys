@@ -25,8 +25,9 @@ float skyRayWingWave(float span, float chordZ, float phase) {
 
 float leviathanFinWave(float finT, float posZ, float phase) {
   float safeT = clamp(finT, 0.0, 1.0);
-  float wave = sin(phase * 1.65 - safeT * 3.8 - posZ * 0.22) * 0.68 * safeT * safeT;
-  return wave;
+  float primary = sin(phase * 1.45 - safeT * 3.4 - posZ * 0.24) * 1.05;
+  float ripple = cos(phase * 2.25 - safeT * 5.2 - posZ * 0.34) * 0.28;
+  return (primary + ripple) * safeT * safeT;
 }
 
 vec3 quatRotate(vec4 q, vec3 v) {
@@ -114,10 +115,13 @@ void main() {
       nrm = tLen > 1e-4 ? tilted / tLen : nrm;
     }
   } else if (uSpecies > 2.5) {
-    // DeepLeviathan: continuous 8-node spine skinning + delicate fin/ridge waves
+    // DeepLeviathan (Thaumas): continuous 8-node spine skinning + expressive sail/fin/barbel waves
     if (uUseSpineSkin > 0.5) {
       if (matZone > 1.5 && matZone < 2.5 && waveCoord > 0.001) {
-        pos.x += sin(uAnimPhase * 1.55 - pos.z * 0.24) * 0.24 * waveCoord;
+        float sailT = clamp(waveCoord, 0.0, 1.0);
+        float sailWave = sin(uAnimPhase * 1.55 - pos.z * 0.24) * 0.52 * sailT * sailT;
+        pos.x += sailWave;
+        pos.y += cos(uAnimPhase * 1.15 - pos.z * 0.18) * 0.14 * sailT;
       }
 
       float spineT = clamp((7.5 - pos.z) / 45.0, 0.0, 1.0);
@@ -143,6 +147,12 @@ void main() {
         float snLen = length(skinNrm);
         nrm = snLen > 1e-4 ? skinNrm / snLen : nrm;
       }
+    } else if (uv.y > 1.5 && waveCoord > 0.001) {
+      // Flowing sensory barbels & whisker ribbons streaming cleanly in current
+      float bT = clamp(waveCoord, 0.0, 1.0);
+      float bW = bT * bT;
+      pos.x += sin(uAnimPhase * 1.65 - bT * 4.4 + pos.x * 0.45) * 1.15 * bW;
+      pos.y += cos(uAnimPhase * 1.35 - bT * 3.8) * 0.68 * bW;
     } else if (matZone > 1.5 && matZone < 2.5 && waveCoord > 0.001) {
       float finT = clamp(waveCoord, 0.0, 1.0);
       float fy = leviathanFinWave(finT, pos.z, uAnimPhase);
@@ -151,17 +161,28 @@ void main() {
       float fyZ = leviathanFinWave(finT, pos.z + 0.35, uAnimPhase) - fy;
       float dYdZ = safeDiv(fyZ, 0.35);
       float surfSign = nrm.y >= 0.0 ? 1.0 : -1.0;
-      vec3 tilted = nrm + vec3(0.0, 0.0, -dYdZ) * (0.75 * surfSign);
+      vec3 tilted = nrm + vec3(0.0, 0.0, -dYdZ) * (0.72 * surfSign);
       float tLen = length(tilted);
       nrm = tLen > 1e-4 ? tilted / tLen : nrm;
     }
   } else if (uSpecies > 1.5 && uSpecies < 2.5) {
-    // TallStrider: continuous GPU neck bend or auricular crest plume flutter
+    // TallStrider (Penthos): continuous GPU neck bend + graceful weeping-willow mourning ribbons
     if (matZone > 1.5 && matZone < 2.5 && waveCoord > 0.001) {
       float plumeT = clamp(waveCoord, 0.0, 1.0);
-      float flutter = sin(uAnimPhase * 1.45 - plumeT * 3.4) * 0.35 * plumeT * plumeT;
-      pos.y += flutter;
-      pos.x += cos(uAnimPhase * 1.10 - plumeT * 2.8) * 0.22 * plumeT * plumeT;
+      float bendW = plumeT * plumeT;
+      if (matZone > 2.12) {
+        // Long weeping-willow tendrils draping softly in wind
+        float phase = uTime * 1.15 + pos.x * 0.42 + pos.z * 0.36;
+        float gust = 0.65 + 0.35 * sin(uTime * 0.48 + pos.y * 0.14);
+        pos.x += sin(phase - plumeT * 3.2) * 0.68 * bendW * gust;
+        pos.z += (cos(phase * 0.82 - plumeT * 2.6) * 0.58 - 0.35 * uWindStrength) * bendW * gust;
+        pos.y += sin(phase * 0.65 - plumeT * 2.2) * 0.18 * bendW;
+      } else {
+        // Ceremonial crown crest plumes & cheek ribbons
+        float flutter = sin(uAnimPhase * 1.25 - plumeT * 3.2) * 0.36 * bendW;
+        pos.y += flutter;
+        pos.x += cos(uAnimPhase * 0.95 - plumeT * 2.6) * 0.24 * bendW;
+      }
     } else if (matZone < 1.5 && waveCoord > 0.001) {
       float w = clamp(waveCoord, 0.0, 1.0);
       vec3 neckBase = vec3(0.0, 2.6, 4.6);

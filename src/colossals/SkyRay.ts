@@ -141,17 +141,24 @@ export class SkyRay extends ColossalBase {
         const yDorsal = halfThick + dorsalCrest * Math.sin(chordNorm * Math.PI);
         const yVentral = -halfThick * 0.65;
 
-        // Translucent outer & trailing membrane
+        // Smooth continuous translucent outer & trailing membrane gradient (Kappa material harmony)
         const membraneMask =
-          smoothstepNum(0.32, 0.92, chordNorm) * smoothstepNum(0.14, 0.82, s);
-        const matZone = membraneMask > 0.38 ? 2.0 : 0.0;
+          smoothstepNum(0.24, 0.90, chordNorm) * smoothstepNum(0.10, 0.78, s) +
+          smoothstepNum(0.72, 0.98, chordNorm) * 0.45;
+        const matZone = clampNum(smoothstepNum(0.14, 0.88, membraneMask) * 2.0, 0.0, 2.0);
 
         // Smooth low-frequency wing bio envelope (delicate branching veins evaluated per-fragment in colossal.frag.glsl)
         const spanEnv =
           smoothstepNum(0.08, 0.35, s) * (1.0 - smoothstepNum(0.84, 0.99, s));
         const edgeRibbon =
-          smoothstepNum(0.74, 0.98, chordNorm) * smoothstepNum(0.18, 0.94, s);
-        const bioMask = clampNum(Math.max(spanEnv * 0.85, edgeRibbon * 0.58), 0.0, 1.0);
+          smoothstepNum(0.70, 0.98, chordNorm) * smoothstepNum(0.14, 0.96, s);
+        const dorsalSpineGlow =
+          Math.exp(-s * s * 55.0) * smoothstepNum(0.12, 0.85, chordNorm) * 0.48;
+        const bioMask = clampNum(
+          Math.max(Math.max(spanEnv * 0.88, edgeRibbon * 0.68), dorsalSpineGlow),
+          0.0,
+          1.0
+        );
 
         const aoTop = clampNum(0.76 + 0.22 * (1.0 - chordNorm * 0.4), 0.55, 1.0);
         const aoBot = clampNum(0.56 + 0.24 * (1.0 - s * 0.4), 0.44, 0.92);
@@ -211,19 +218,55 @@ export class SkyRay extends ColossalBase {
       builder.addTriangle(vTrail0, dTrail1, vTrail1);
     }
 
+    // Subtle sculpted dorsal spine crest accents preserving sleek manta silhouette
+    const crestSegs = 22;
+    const crestBase = builder.positions.length / 3;
+    for (let i = 0; i <= crestSegs; i++) {
+      const t = i / crestSegs;
+      const z = 13.8 - t * 29.8;
+      const arch = Math.sin(t * Math.PI);
+      const scalloped = 0.82 + 0.18 * Math.sin(t * Math.PI * 7.0);
+      const yBase = 2.6 * arch + 0.42;
+      const yTop = yBase + (1.35 * arch * scalloped);
+      const halfW = 0.38 * (1.0 - t * 0.52);
+      const zoneTop = 1.75;
+      const bio = clampNum(0.28 + 0.58 * arch, 0.0, 1.0);
+      builder.addVertex(-halfW, yBase, z, 0.0, t, 0.5, bio * 0.35, 0.78, 0.0);
+      builder.addVertex(0.0, yTop, z, 0.5, t, zoneTop, bio, 0.96, 0.0);
+      builder.addVertex(halfW, yBase, z, 1.0, t, 0.5, bio * 0.35, 0.78, 0.0);
+    }
+    for (let i = 0; i < crestSegs; i++) {
+      const a0 = crestBase + i * 3;
+      const a1 = a0 + 3;
+      builder.addTriangle(a0, a0 + 1, a1);
+      builder.addTriangle(a1, a0 + 1, a1 + 1);
+      builder.addTriangle(a0 + 1, a0 + 2, a1 + 1);
+      builder.addTriangle(a1 + 1, a0 + 2, a1 + 2);
+    }
+
     return builder.toBufferGeometry();
   }
 
   private buildTrailingFilamentsGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    const filaments: Array<{ x0: number; y0: number; z0: number; len: number; r0: number; spreadX: number }> = [
-      { x0: 0.0, y0: 0.0, z0: -16.8, len: 64.0, r0: 1.05, spreadX: 0.0 },
-      { x0: -16.5, y0: -0.1, z0: -16.2, len: 38.0, r0: 0.55, spreadX: -3.2 },
-      { x0: 16.5, y0: -0.1, z0: -16.2, len: 38.0, r0: 0.55, spreadX: 3.2 }
+    const filaments: Array<{
+      x0: number;
+      y0: number;
+      z0: number;
+      len: number;
+      r0: number;
+      spreadX: number;
+      flatness: number;
+    }> = [
+      { x0: 0.0, y0: 0.0, z0: -16.8, len: 66.0, r0: 1.08, spreadX: 0.0, flatness: 0.58 },
+      { x0: -15.5, y0: -0.08, z0: -16.2, len: 42.0, r0: 0.62, spreadX: -3.6, flatness: 0.32 },
+      { x0: 15.5, y0: -0.08, z0: -16.2, len: 42.0, r0: 0.62, spreadX: 3.6, flatness: 0.32 },
+      { x0: -30.5, y0: -0.05, z0: -14.2, len: 27.0, r0: 0.44, spreadX: -4.2, flatness: 0.24 },
+      { x0: 30.5, y0: -0.05, z0: -14.2, len: 27.0, r0: 0.44, spreadX: 4.2, flatness: 0.24 }
     ];
 
     for (const f of filaments) {
-      const rings = 24;
+      const rings = 26;
       const radialSegs = 6;
       const baseVert = builder.positions.length / 3;
       const ringStride = radialSegs + 1;
@@ -231,18 +274,19 @@ export class SkyRay extends ColossalBase {
       for (let r = 0; r <= rings; r++) {
         const along = r / rings;
         const cx = f.x0 + f.spreadX * along * along;
-        const cy = f.y0 - Math.sin(along * Math.PI) * 1.4;
+        const cy = f.y0 - Math.sin(along * Math.PI) * 1.45;
         const cz = f.z0 - along * f.len;
-        const rad = Math.max(0.06, f.r0 * (1.0 - along * 0.88));
-        const bio = clampNum(0.35 + 0.65 * along, 0.0, 1.0);
-        const zone = along > 0.35 ? 2.0 : 0.0;
+        const ribbonFlare = 1.0 + 0.24 * Math.sin(along * Math.PI * 2.0);
+        const rad = Math.max(0.05, f.r0 * (1.0 - along * 0.88) * ribbonFlare);
+        const bio = clampNum(0.32 + 0.68 * along, 0.0, 1.0);
+        const zone = clampNum(smoothstepNum(0.12, 0.58, along) * 2.0, 0.0, 2.0);
 
         for (let s = 0; s <= radialSegs; s++) {
           const theta = (s / radialSegs) * Math.PI * 2.0;
-          const vx = cx + Math.cos(theta) * rad;
-          const vy = cy + Math.sin(theta) * rad * 0.65;
+          const vx = cx + Math.cos(theta) * rad * 1.25;
+          const vy = cy + Math.sin(theta) * rad * f.flatness;
           // uv.y = 2.0 + along triggers tail/streamer wave in colossal.vert.glsl
-          builder.addVertex(vx, vy, cz, s / radialSegs, 2.0 + along, zone, bio, 0.82, along);
+          builder.addVertex(vx, vy, cz, s / radialSegs, 2.0 + along, zone, bio, 0.84, along);
         }
       }
 
@@ -269,24 +313,45 @@ export class SkyRay extends ColossalBase {
       y: py,
       z: pz,
       zone: 0.0,
-      bio: ny < 0.0 ? 0.35 : 0.12,
+      bio: ny < 0.0 ? 0.35 : 0.14,
       ao: clampNum(0.66 + 0.28 * (ny * 0.5 + 0.5), 0.5, 0.98),
       wave: 0.0
     }));
 
-    // Twin forward-curling 8.5m cephalic lobes
+    // Twin forward-curling 8.5m cephalic lobes with smooth translucent inner edges
     for (const side of [-1, 1]) {
-      builder.appendLoftedTube(10, 8, (t) => ({
+      builder.appendLoftedTube(12, 8, (t) => ({
         x: side * (3.8 + Math.sin(t * Math.PI * 0.85) * 1.4 - t * 0.9),
         y: -0.35 - Math.sin(t * Math.PI) * 0.65,
         z: 1.5 + t * 8.2,
         rx: 1.15 * (1.0 - t * 0.72),
         rz: 0.62 * (1.0 - t * 0.68),
-        zone: t > 0.55 ? 2.0 : 0.0,
-        bio: 0.45 * t,
-        ao: 0.74,
+        zone: clampNum(smoothstepNum(0.28, 0.82, t) * 2.0, 0.0, 2.0),
+        bio: 0.52 * t,
+        ao: 0.76,
         wave: 0.0
       }));
+
+      // Serene luminous lateral eyes nestled at the outer base of each cephalic lobe
+      builder.appendSculptedEllipsoid(
+        side * 4.55,
+        0.18,
+        1.85,
+        0.42,
+        0.34,
+        0.56,
+        6,
+        8,
+        (_nx, _ny, _nz, px, py, pz) => ({
+          x: px,
+          y: py,
+          z: pz,
+          zone: 3.0,
+          bio: 0.90,
+          ao: 0.95,
+          wave: 0.0
+        })
+      );
     }
 
     return builder.toBufferGeometry();

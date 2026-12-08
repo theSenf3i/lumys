@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   ColossalBase,
   ColossalMeshBuilder,
+  alignBoneDownOrthonormal,
   clampNum,
   createColossalMaterial,
   lerpAngleRad,
@@ -21,6 +22,9 @@ interface StriderLeg {
   readonly anklePivot: THREE.Group;
   readonly plantWorld: THREE.Vector3;
   readonly nextWorld: THREE.Vector3;
+  readonly catchupStart: THREE.Vector3;
+  catchupActive: boolean;
+  catchupT: number;
   wasSwinging: boolean;
 }
 
@@ -29,7 +33,7 @@ const STRIDER_L1 = 18.0;
 const STRIDER_L2 = 22.0;
 const STRIDER_L3 = 7.4;
 const STRIDER_STRIDE_PERIOD = 10.5;
-const STRIDER_STRIDE_LEN = 22.0;
+const STRIDER_SWING_FRAC = 0.28;
 const STRIDER_SPEED = 2.15;
 
 const STRIDER_NECK_BASE = new THREE.Vector3(0, 2.6, 4.6);
@@ -37,6 +41,7 @@ const STRIDER_NECK_TIP_REL = new THREE.Vector3(0, 28.5, 1.4);
 
 export class TallStrider extends ColossalBase {
   private readonly uniforms: ColossalUniforms;
+  private readonly veilUniforms: ColossalUniforms;
   private readonly torsoPivot: THREE.Group;
   private readonly headPivot: THREE.Group;
   private readonly legs: StriderLeg[] = [];
@@ -50,6 +55,7 @@ export class TallStrider extends ColossalBase {
   private strideClock = 0;
   private currentYaw = 0;
   private currentTorsoY = 0;
+  private currentSpeed = STRIDER_SPEED;
 
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpAhead = new THREE.Vector3();
@@ -62,9 +68,10 @@ export class TallStrider extends ColossalBase {
   private readonly tmpKneeWorld = new THREE.Vector3();
   private readonly tmpBendDir = new THREE.Vector3();
   private readonly tmpTargetDir = new THREE.Vector3();
+  private readonly tmpForwardHint = new THREE.Vector3();
+  private readonly tmpTorsoWorldQuat = new THREE.Quaternion();
   private readonly tmpParentInvQuat = new THREE.Quaternion();
   private readonly tmpRotQuat = new THREE.Quaternion();
-  private readonly downVec = new THREE.Vector3(0, -1, 0);
 
   constructor(context: ColossalSpawnContext) {
     super(context, 'tall_strider', 44.0);
@@ -76,7 +83,7 @@ export class TallStrider extends ColossalBase {
 
     const matBundle = createColossalMaterial(context.shared, {
       speciesIndex: 2.0,
-      glowHueMix: 0.25,
+      glowHueMix: 0.10,
       side: THREE.FrontSide,
       transparent: false,
       depthWrite: true
@@ -84,9 +91,21 @@ export class TallStrider extends ColossalBase {
     const material = this.trackMaterial(matBundle.material);
     this.uniforms = matBundle.uniforms;
 
+    // DoubleSide weeping-willow veil & ribbon material catching Kappa backlit glow
+    const veilBundle = createColossalMaterial(context.shared, {
+      speciesIndex: 2.0,
+      glowHueMix: 0.08,
+      side: THREE.DoubleSide,
+      transparent: false,
+      depthWrite: true
+    });
+    const veilMaterial = this.trackMaterial(veilBundle.material);
+    this.veilUniforms = veilBundle.uniforms;
+
     this.torsoPivot = new THREE.Group();
     this.root.add(this.torsoPivot);
 
+    // Sculpted ribbed torso, layered mossy shoulder mantle & graceful sinuous neck
     const torsoAndNeckMesh = new THREE.Mesh(
       this.trackGeometry(this.buildTorsoAndNeckGeometry()),
       material
@@ -94,6 +113,15 @@ export class TallStrider extends ColossalBase {
     torsoAndNeckMesh.frustumCulled = false;
     this.torsoPivot.add(torsoAndNeckMesh);
 
+    // Delicate weeping-willow mourning ribbons draping softly from the bowed shoulder mantle
+    const shoulderVeilsMesh = new THREE.Mesh(
+      this.trackGeometry(this.buildShoulderVeilsGeometry()),
+      veilMaterial
+    );
+    shoulderVeilsMesh.frustumCulled = false;
+    this.torsoPivot.add(shoulderVeilsMesh);
+
+    // Bowed serene crowned head + weeping jaw/crown tendrils
     this.headPivot = new THREE.Group();
     this.headPivot.position.copy(STRIDER_NECK_BASE).add(STRIDER_NECK_TIP_REL);
     this.torsoPivot.add(this.headPivot);
@@ -105,7 +133,14 @@ export class TallStrider extends ColossalBase {
     headMesh.frustumCulled = false;
     this.headPivot.add(headMesh);
 
-    // 4 elongated 3-segment legs nestled organically into hip/shoulder flanks
+    const headVeilsMesh = new THREE.Mesh(
+      this.trackGeometry(this.buildHeadVeilsGeometry()),
+      veilMaterial
+    );
+    headVeilsMesh.frustumCulled = false;
+    this.headPivot.add(headVeilsMesh);
+
+    // 4 refined articulated stilt legs with sculpted ridges, ornamental knee collars, willow knee drapes & bell hooves
     const legSpecs: Array<{
       sideSign: number;
       foreSign: number;
@@ -113,15 +148,16 @@ export class TallStrider extends ColossalBase {
       x: number;
       z: number;
     }> = [
-      { sideSign: -1, foreSign: 1, phaseOffset: 0.0, x: -1.95, z: 3.8 },
-      { sideSign: 1, foreSign: 1, phaseOffset: 0.5, x: 1.95, z: 3.8 },
-      { sideSign: -1, foreSign: -1, phaseOffset: 0.75, x: -1.85, z: -3.8 },
-      { sideSign: 1, foreSign: -1, phaseOffset: 0.25, x: 1.85, z: -3.8 }
+      { sideSign: -1, foreSign: 1, phaseOffset: 0.0, x: -2.15, z: 3.9 },
+      { sideSign: 1, foreSign: 1, phaseOffset: 0.5, x: 2.15, z: 3.9 },
+      { sideSign: -1, foreSign: -1, phaseOffset: 0.75, x: -2.05, z: -3.9 },
+      { sideSign: 1, foreSign: -1, phaseOffset: 0.25, x: 2.05, z: -3.9 }
     ];
 
-    const thighGeom = this.trackGeometry(this.buildLegSegmentGeometry(STRIDER_L1, 1.18, 0.78));
-    const shinGeom = this.trackGeometry(this.buildLegSegmentGeometry(STRIDER_L2, 0.76, 0.40));
-    const ankleGeom = this.trackGeometry(this.buildAnkleHoofGeometry());
+    const thighGeom = this.trackGeometry(this.buildThighGeometry());
+    const shinGeom = this.trackGeometry(this.buildShinAndKneeCollarGeometry());
+    const kneeVeilGeom = this.trackGeometry(this.buildKneeVeilsGeometry());
+    const ankleGeom = this.trackGeometry(this.buildAnkleBellHoofGeometry());
 
     for (const spec of legSpecs) {
       const hipPivot = new THREE.Group();
@@ -129,6 +165,7 @@ export class TallStrider extends ColossalBase {
       this.torsoPivot.add(hipPivot);
 
       const thighMesh = new THREE.Mesh(thighGeom, material);
+      thighMesh.frustumCulled = false;
       hipPivot.add(thighMesh);
 
       const kneePivot = new THREE.Group();
@@ -136,13 +173,19 @@ export class TallStrider extends ColossalBase {
       hipPivot.add(kneePivot);
 
       const shinMesh = new THREE.Mesh(shinGeom, material);
+      shinMesh.frustumCulled = false;
       kneePivot.add(shinMesh);
+
+      const kneeVeilMesh = new THREE.Mesh(kneeVeilGeom, veilMaterial);
+      kneeVeilMesh.frustumCulled = false;
+      kneePivot.add(kneeVeilMesh);
 
       const anklePivot = new THREE.Group();
       anklePivot.position.set(0, -STRIDER_L2, 0);
       kneePivot.add(anklePivot);
 
       const ankleMesh = new THREE.Mesh(ankleGeom, material);
+      ankleMesh.frustumCulled = false;
       anklePivot.add(ankleMesh);
 
       this.legs.push({
@@ -155,6 +198,9 @@ export class TallStrider extends ColossalBase {
         anklePivot,
         plantWorld: new THREE.Vector3(),
         nextWorld: new THREE.Vector3(),
+        catchupStart: new THREE.Vector3(),
+        catchupActive: false,
+        catchupT: 0,
         wasSwinging: false
       });
     }
@@ -178,16 +224,16 @@ export class TallStrider extends ColossalBase {
 
   private buildTorsoAndNeckGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    // Continuous C2-smooth spine from pelvis/tail tip through broad shoulders up to head socket
+    // 1. Continuous C2-smooth sculpted spine from graceful arched tail through ribbed torso up sinuous neck
     const spineCurve = new THREE.CatmullRomCurve3(
       [
-        new THREE.Vector3(0, 0.1, -6.2),
-        new THREE.Vector3(0, 0.35, -3.2),
-        new THREE.Vector3(0, 0.85, 0.8),
-        new THREE.Vector3(0, 1.65, 3.6),
+        new THREE.Vector3(0, -0.35, -7.2),
+        new THREE.Vector3(0, 0.25, -3.6),
+        new THREE.Vector3(0, 0.95, 0.8),
+        new THREE.Vector3(0, 1.85, 3.6),
         STRIDER_NECK_BASE.clone(),
-        new THREE.Vector3(0, 11.4, 6.2),
-        new THREE.Vector3(0, 21.4, 5.4),
+        new THREE.Vector3(0, 11.8, 6.6),
+        new THREE.Vector3(0, 22.2, 5.2),
         STRIDER_NECK_BASE.clone().add(STRIDER_NECK_TIP_REL)
       ],
       false,
@@ -196,7 +242,7 @@ export class TallStrider extends ColossalBase {
     );
 
     const ptTmp = new THREE.Vector3();
-    builder.appendLoftedTube(48, 18, (t) => {
+    builder.appendLoftedTube(56, 20, (t) => {
       spineCurve.getPointAt(t, ptTmp);
       const isNeck = ptTmp.y > STRIDER_NECK_BASE.y;
       const w = isNeck
@@ -208,24 +254,31 @@ export class TallStrider extends ColossalBase {
       let bio: number;
       let matZone: number;
       let ridgeAmp: number;
+      let ridgeFreq = 6.0;
+
       if (!isNeck) {
-        const zNorm = clampNum((ptTmp.z + 6.2) / 10.8, 0.0, 1.0);
-        const bodyArch = Math.sin(Math.pow(zNorm, 0.72) * Math.PI * 0.88);
-        const pelvisFlare = 0.52 * Math.exp(-Math.pow((zNorm - 0.22) / 0.16, 2.0));
-        const shoulderFlare = 0.75 * Math.exp(-Math.pow((zNorm - 0.82) / 0.17, 2.0));
-        rx = 0.30 + 2.15 * bodyArch + pelvisFlare + shoulderFlare;
-        rz = rx * (1.16 - 0.06 * smoothstepNum(0.75, 1.0, zNorm));
-        matZone = zNorm > 0.25 && zNorm < 0.85 ? 0.45 : 0.0;
-        bio = 0.28 * smoothstepNum(0.20, 0.85, zNorm);
-        ridgeAmp = 0.06 * Math.sin(zNorm * Math.PI);
+        const zNorm = clampNum((ptTmp.z + 7.2) / 11.8, 0.0, 1.0);
+        const bodyArch = Math.sin(Math.pow(zNorm, 0.74) * Math.PI * 0.88);
+        const pelvisFlare = 0.58 * Math.exp(-Math.pow((zNorm - 0.28) / 0.15, 2.0));
+        const shoulderFlare = 1.05 * Math.exp(-Math.pow((zNorm - 0.82) / 0.16, 2.0));
+        // Subtle segmented rib cadence along torso flanks
+        const ribRipple = 0.14 * Math.sin(zNorm * Math.PI * 12.0) * smoothstepNum(0.22, 0.85, zNorm);
+        rx = 0.28 + 2.25 * bodyArch + pelvisFlare + shoulderFlare + ribRipple;
+        rz = rx * (1.20 - 0.08 * smoothstepNum(0.75, 1.0, zNorm));
+        matZone = zNorm > 0.22 && zNorm < 0.88 ? 0.35 : 0.0;
+        bio = 0.32 * smoothstepNum(0.20, 0.88, zNorm);
+        ridgeAmp = 0.08 * Math.sin(zNorm * Math.PI);
       } else {
-        // Seamlessly continue from zNorm = 1.0 radius (~1.42) up to head socket (~0.62)
-        const baseR = 1.42;
-        rx = baseR * (1.0 - 0.56 * w);
-        rz = rx * 1.10;
+        // Sinuous fluted neck with delicate cervical ridges (100% synced with GPU uNeckGaze)
+        const baseR = 1.48;
+        const neckTaper = 1.0 - 0.55 * Math.pow(w, 0.92);
+        const collarSwell = 0.22 * Math.exp(-w * 7.5);
+        rx = baseR * neckTaper + collarSwell;
+        rz = rx * 1.14;
         matZone = 0.0;
-        bio = 0.68 * smoothstepNum(0.12, 0.88, w);
-        ridgeAmp = 0.04;
+        bio = 0.78 * smoothstepNum(0.08, 0.90, w);
+        ridgeAmp = 0.055;
+        ridgeFreq = 5.0;
       }
 
       return {
@@ -236,114 +289,461 @@ export class TallStrider extends ColossalBase {
         rz,
         zone: matZone,
         bio,
-        ao: clampNum(0.66 + 0.26 * (0.5 + 0.5 * w), 0.55, 0.96),
+        ao: clampNum(0.62 + 0.30 * (0.5 + 0.5 * w), 0.50, 0.96),
         wave: w,
         ridgeAmp,
-        ridgeFreq: 4.0
+        ridgeFreq
       };
     });
+
+    // 2. Seven sculpted overlapping arched dorsal carapace plates catching Kappa chiaroscuro
+    for (let p = 0; p < 7; p++) {
+      const pf = p / 6;
+      const pz = -4.2 + pf * 8.4;
+      const archEnv = Math.sin((0.15 + pf * 0.75) * Math.PI);
+      const py = 2.05 + archEnv * 1.95 + (pf > 0.65 ? (pf - 0.65) * 2.2 : 0.0);
+      const pxRad = 2.45 + archEnv * 1.35;
+      const pyRad = 1.25 + archEnv * 0.45;
+      const pzRad = 1.35;
+
+      builder.appendSculptedEllipsoid(0, py, pz, pxRad, pyRad, pzRad, 7, 12, (nx, ny, nz, px, pyVert, pzVert) => {
+        // Sculpted curved carapace lip tucking gently over flanks with carved dorsal keel
+        const keel = Math.exp(-nx * nx * 14.0) * smoothstepNum(0.20, 0.92, ny) * 0.55;
+        const drape = -Math.pow(Math.abs(nx), 1.6) * 0.95;
+        const rakeBack = -Math.max(0.0, ny) * 0.55;
+        const grooveAO = smoothstepNum(-0.15, 0.45, ny) * 0.25 + (1.0 - Math.abs(nz)) * 0.14;
+        return {
+          x: px,
+          y: pyVert + keel + drape,
+          z: pzVert + rakeBack,
+          zone: 1.0,
+          bio: ny > 0.4 ? 0.28 : 0.0,
+          ao: clampNum(0.38 + 0.56 * (ny * 0.5 + 0.5) - grooveAO * 0.18, 0.28, 0.98),
+          wave: 0.0
+        };
+      });
+    }
+
+    // 3. Layered bowed ceremonial shoulder & collar mantle (twin sculpted mossy pauldrons)
+    for (const side of [-1, 1]) {
+      // Upper broad mantle cape plate
+      builder.appendSculptedEllipsoid(
+        side * 2.55,
+        2.35,
+        3.55,
+        2.15,
+        1.95,
+        3.10,
+        8,
+        12,
+        (nx, ny, nz, px, py, pz) => {
+          const outward = side * nx > 0 ? 1.18 : 0.82;
+          const droop = ny < 0.0 ? -Math.abs(ny) * 0.75 : 0.0;
+          const flute = 1.0 + 0.08 * Math.cos(nz * 6.0);
+          return {
+            x: side * 2.55 + (px - side * 2.55) * outward * flute,
+            y: py + droop,
+            z: pz - Math.max(0.0, ny) * 0.45,
+            zone: 1.0,
+            bio: ny > 0.2 ? 0.24 : 0.0,
+            ao: clampNum(0.36 + 0.58 * (ny * 0.5 + 0.5), 0.28, 0.96),
+            wave: 0.0
+          };
+        }
+      );
+
+      // Lower secondary tiered shoulder shield
+      builder.appendSculptedEllipsoid(
+        side * 2.95,
+        0.95,
+        2.95,
+        1.55,
+        1.55,
+        2.35,
+        6,
+        10,
+        (_nx, ny, _nz, px, py, pz) => ({
+          x: px,
+          y: py,
+          z: pz,
+          zone: 1.0,
+          bio: 0.18,
+          ao: clampNum(0.34 + 0.52 * (ny * 0.5 + 0.5), 0.28, 0.92),
+          wave: 0.0
+        })
+      );
+    }
+
+    // Sculpted elegiac tail sweeping gently downward behind pelvis
+    builder.appendLoftedTube(10, 8, (t) => ({
+      x: 0,
+      y: -0.35 - Math.pow(t, 1.35) * 4.8,
+      z: -7.0 - t * 5.2,
+      rx: 0.45 * (1.0 - t * 0.78),
+      rz: 0.48 * (1.0 - t * 0.78),
+      zone: t > 0.45 ? 1.0 : 0.0,
+      bio: 0.25 * t,
+      ao: 0.56 + 0.28 * (1.0 - t),
+      wave: 0.0
+    }));
+
+    return builder.toBufferGeometry();
+  }
+
+  private buildShoulderVeilsGeometry(): THREE.BufferGeometry {
+    const builder = new ColossalMeshBuilder();
+    // 14 graceful weeping-willow mourning ribbons draping softly from the bowed shoulder mantle & collar
+    const veilAnchors: Array<{ x: number; y: number; z: number; len: number; width: number; outX: number; outZ: number }> = [
+      { x: -3.55, y: 1.35, z: 4.5, len: 12.2, width: 0.54, outX: -0.9, outZ: 0.3 },
+      { x: 3.55, y: 1.35, z: 4.5, len: 12.2, width: 0.54, outX: 0.9, outZ: 0.3 },
+      { x: -3.95, y: 1.15, z: 2.9, len: 13.4, width: 0.58, outX: -1.1, outZ: -0.1 },
+      { x: 3.95, y: 1.15, z: 2.9, len: 13.4, width: 0.58, outX: 1.1, outZ: -0.1 },
+      { x: -3.65, y: 1.05, z: 1.2, len: 10.8, width: 0.48, outX: -0.9, outZ: -0.4 },
+      { x: 3.65, y: 1.05, z: 1.2, len: 10.8, width: 0.48, outX: 0.9, outZ: -0.4 },
+      { x: -2.95, y: 0.85, z: -0.6, len: 9.2, width: 0.44, outX: -0.7, outZ: -0.5 },
+      { x: 2.95, y: 0.85, z: -0.6, len: 9.2, width: 0.44, outX: 0.7, outZ: -0.5 },
+      { x: -2.45, y: 0.75, z: -2.6, len: 8.4, width: 0.40, outX: -0.6, outZ: -0.6 },
+      { x: 2.45, y: 0.75, z: -2.6, len: 8.4, width: 0.40, outX: 0.6, outZ: -0.6 },
+      { x: -1.45, y: 0.95, z: 5.5, len: 10.2, width: 0.46, outX: -0.4, outZ: 0.6 },
+      { x: 1.45, y: 0.95, z: 5.5, len: 10.2, width: 0.46, outX: 0.4, outZ: 0.6 },
+      { x: 0.0, y: 0.72, z: 5.9, len: 11.2, width: 0.52, outX: 0.0, outZ: 0.8 },
+      { x: 0.0, y: 0.40, z: -5.8, len: 8.8, width: 0.42, outX: 0.0, outZ: -0.8 }
+    ];
+
+    for (let idx = 0; idx < veilAnchors.length; idx++) {
+      const a = veilAnchors[idx];
+      const segs = 10;
+      const baseV = builder.positions.length / 3;
+      const angle = idx * 0.65;
+      const sx = Math.cos(angle);
+      const sz = Math.sin(angle);
+
+      for (let s = 0; s <= segs; s++) {
+        const t = s / segs;
+        const cx = a.x + a.outX * Math.sin(t * Math.PI * 0.75);
+        const cy = a.y - t * a.len;
+        const cz = a.z + a.outZ * Math.sin(t * Math.PI * 0.75) - t * t * 0.85;
+        const petalWave = 0.72 + 0.28 * Math.sin(t * Math.PI * 3.5);
+        const halfW = a.width * (1.0 - smoothstepNum(0.55, 1.0, t) * 0.86) * petalWave;
+        const bio = clampNum(0.32 + 0.68 * t, 0.0, 1.0);
+        const ao = clampNum(0.76 - 0.16 * (1.0 - t), 0.55, 0.94);
+        // matZone = 2.24 triggers graceful weeping-willow wind sway in colossal.vert.glsl
+        builder.addVertex(cx - sx * halfW, cy, cz - sz * halfW, 0, t, 2.24, bio, ao, t);
+        builder.addVertex(cx + sx * halfW, cy, cz + sz * halfW, 1, t, 2.24, bio, ao, t);
+      }
+
+      for (let s = 0; s < segs; s++) {
+        const i0 = baseV + s * 2;
+        builder.addTriangle(i0, i0 + 1, i0 + 2);
+        builder.addTriangle(i0 + 1, i0 + 3, i0 + 2);
+      }
+    }
 
     return builder.toBufferGeometry();
   }
 
   private buildHeadGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    // Serene elongated crested head with rounded base fairing overlapping neck tip
-    builder.appendSculptedEllipsoid(0, 0.45, 1.15, 1.02, 1.12, 2.85, 12, 14, (_nx, ny, nz, px, py, pz) => {
-      const snoutTaper = nz > 0.2 ? 1.0 - 0.38 * (nz - 0.2) : 1.0;
-      const crownLift = nz < -0.15 && ny > 0.15 ? 0.82 : 0.0;
+    // 1. Serene elongated sculpted head with calm sloped nasal bridge & dignified brow (zero horror)
+    builder.appendSculptedEllipsoid(0, 0.45, 1.35, 1.12, 1.18, 3.25, 14, 16, (nx, ny, nz, px, py, pz) => {
+      const snoutTaper = nz > 0.15 ? 1.0 - 0.42 * (nz - 0.15) : 1.0;
+      const gracefulDip = nz > 0.30 ? -0.42 * Math.pow(nz - 0.30, 1.35) : 0.0;
+      const crownRise = nz < -0.10 && ny > 0.12 ? 0.92 * smoothstepNum(-0.10, -0.65, nz) : 0.0;
+      const cheekPlate =
+        Math.abs(nx) > 0.55 && ny < 0.10 && ny > -0.55 && nz > -0.35 && nz < 0.45
+          ? 0.22 * Math.sin(((nz + 0.35) / 0.80) * Math.PI)
+          : 0.0;
       return {
-        x: px * snoutTaper,
-        y: py + crownLift,
+        x: px * snoutTaper + Math.sign(nx) * cheekPlate,
+        y: py + crownRise + gracefulDip,
         z: pz,
-        zone: ny > 0.35 ? 1.0 : 0.0,
-        bio: nz > 0.35 && ny > 0.15 ? 0.32 : 0.0,
-        ao: clampNum(0.60 + 0.35 * (ny * 0.5 + 0.5), 0.46, 0.98),
+        zone: ny > 0.38 || nz < -0.35 ? 1.0 : 0.0,
+        bio: nz > 0.25 && ny > 0.10 ? 0.45 : 0.18,
+        ao: clampNum(0.56 + 0.38 * (ny * 0.5 + 0.5), 0.44, 0.98),
         wave: 0.0
       };
     });
 
-    // Twin swept-back 6.5m luminous auricular crest plumes
+    // 2. Sweeping downward-arched central ceremonial crown crest (dignified willow-bow silhouette)
+    builder.appendLoftedTube(14, 10, (t) => {
+      const archY = 1.55 + Math.sin(t * Math.PI * 0.72) * 2.15 - t * t * 3.85;
+      const z = 0.25 - t * 6.8;
+      const r = 0.48 * (1.0 - t * 0.80);
+      return {
+        x: 0,
+        y: archY,
+        z,
+        rx: r * 0.65,
+        rz: r * 1.25,
+        zone: t > 0.35 ? 2.0 : 1.0,
+        bio: 0.28 + 0.72 * t,
+        ao: 0.86,
+        wave: t * 0.75
+      };
+    });
+
+    // 3. Twin downward-sweeping ceremonial diadem arcs flanking the crown
     for (const side of [-1, 1]) {
-      builder.appendLoftedTube(10, 8, (t) => ({
-        x: side * (0.65 + t * 1.45),
-        y: 1.10 + Math.sin(t * Math.PI * 0.7) * 1.25 - t * 0.6,
-        z: -0.5 - t * 6.2,
-        rx: 0.32 * (1.0 - t * 0.85),
-        rz: 0.22 * (1.0 - t * 0.82),
-        zone: 2.0,
-        bio: 0.22 + 0.68 * t,
+      builder.appendLoftedTube(14, 8, (t) => ({
+        x: side * (0.72 + Math.sin(t * Math.PI * 0.85) * 2.05 + t * 0.45),
+        y: 1.25 + Math.sin(t * Math.PI * 0.68) * 1.65 - t * t * 3.65,
+        z: -0.35 - t * 7.4,
+        rx: 0.34 * (1.0 - t * 0.84),
+        rz: 0.24 * (1.0 - t * 0.80),
+        zone: t > 0.25 ? 2.0 : 1.0,
+        bio: 0.26 + 0.74 * t,
         ao: 0.88,
         wave: t
       }));
     }
 
-    // Serene calm eyes
+    // 4. Gentle recessed glowing eyes (pale cyan-lavender, calm and benevolent)
     for (const side of [-1, 1]) {
-      builder.appendSculptedEllipsoid(side * 0.76, 0.55, 1.85, 0.23, 0.21, 0.27, 6, 8, (_nx, _ny, _nz, px, py, pz) => ({
-        x: px,
-        y: py,
-        z: pz,
-        zone: 3.0,
-        bio: 0.92,
-        ao: 0.95,
-        wave: 0.0
-      }));
+      builder.appendSculptedEllipsoid(
+        side * 0.82,
+        0.52,
+        2.05,
+        0.24,
+        0.21,
+        0.30,
+        6,
+        8,
+        (_nx, _ny, _nz, px, py, pz) => ({
+          x: px,
+          y: py,
+          z: pz,
+          zone: 3.0,
+          bio: 0.94,
+          ao: 0.96,
+          wave: 0.0
+        })
+      );
     }
 
     return builder.toBufferGeometry();
   }
 
-  private buildLegSegmentGeometry(length: number, r0: number, r1: number): THREE.BufferGeometry {
+  private buildHeadVeilsGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    builder.appendSculptedEllipsoid(0, 0, 0, r0 * 1.03, r0 * 1.02, r0 * 1.03, 8, 10);
-    builder.appendLoftedTube(10, 10, (t) => ({
-      x: 0,
-      y: -t * length,
-      z: 0,
-      rx: r0 + (r1 - r0) * t,
-      rz: (r0 + (r1 - r0) * t) * 1.06,
-      zone: t > 0.65 ? 1.0 : 0.0,
-      bio: 0.0,
-      ao: 0.64 + 0.24 * (1.0 - t),
-      ridgeAmp: 0.05,
-      ridgeFreq: 4.0
-    }));
+    // Delicate weeping-willow mourning tendrils draping from lower jaw, cheeks & crown arches
+    const strands: Array<{ x: number; y: number; z: number; len: number; halfW: number; outX: number; outZ: number }> = [
+      { x: 0.0, y: -0.45, z: 2.2, len: 6.4, halfW: 0.28, outX: 0.0, outZ: 0.35 },
+      { x: -0.68, y: -0.35, z: 1.4, len: 7.4, halfW: 0.30, outX: -0.45, outZ: 0.15 },
+      { x: 0.68, y: -0.35, z: 1.4, len: 7.4, halfW: 0.30, outX: 0.45, outZ: 0.15 },
+      { x: -1.35, y: 0.85, z: -1.6, len: 9.8, halfW: 0.36, outX: -0.85, outZ: -0.45 },
+      { x: 1.35, y: 0.85, z: -1.6, len: 9.8, halfW: 0.36, outX: 0.85, outZ: -0.45 },
+      { x: -2.05, y: 0.55, z: -4.2, len: 10.6, halfW: 0.38, outX: -0.75, outZ: -0.65 },
+      { x: 2.05, y: 0.55, z: -4.2, len: 10.6, halfW: 0.38, outX: 0.75, outZ: -0.65 },
+      { x: 0.0, y: 0.35, z: -5.4, len: 9.2, halfW: 0.34, outX: 0.0, outZ: -0.70 }
+    ];
+
+    for (let idx = 0; idx < strands.length; idx++) {
+      const st = strands[idx];
+      const segs = 9;
+      const baseV = builder.positions.length / 3;
+      const yaw = idx * 0.72;
+      const sx = Math.cos(yaw);
+      const sz = Math.sin(yaw);
+
+      for (let s = 0; s <= segs; s++) {
+        const t = s / segs;
+        const cx = st.x + st.outX * Math.sin(t * Math.PI * 0.75);
+        const cy = st.y - t * st.len;
+        const cz = st.z + st.outZ * Math.sin(t * Math.PI * 0.75) - t * t * 0.65;
+        const hw = st.halfW * (1.0 - smoothstepNum(0.50, 1.0, t) * 0.88);
+        const bio = clampNum(0.38 + 0.62 * t, 0.0, 1.0);
+        builder.addVertex(cx - sx * hw, cy, cz - sz * hw, 0, t, 2.24, bio, 0.86, t);
+        builder.addVertex(cx + sx * hw, cy, cz + sz * hw, 1, t, 2.24, bio, 0.86, t);
+      }
+
+      for (let s = 0; s < segs; s++) {
+        const i0 = baseV + s * 2;
+        builder.addTriangle(i0, i0 + 1, i0 + 2);
+        builder.addTriangle(i0 + 1, i0 + 3, i0 + 2);
+      }
+    }
+
     return builder.toBufferGeometry();
   }
 
-  private buildAnkleHoofGeometry(): THREE.BufferGeometry {
+  private buildThighGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    builder.appendSculptedEllipsoid(0, 0, 0, 0.44, 0.44, 0.44, 8, 10);
-    builder.appendLoftedTube(10, 10, (t) => {
-      // Slender cannon bone tapering gently into a compact cushioned hoof pad
-      const flare = smoothstepNum(0.80, 1.0, t) * 0.42;
-      const r = 0.40 - 0.11 * t + flare;
+    // Sculpted hip socket fairing + fluted femoral musculature ridge
+    builder.appendSculptedEllipsoid(0, 0, 0, 1.32, 1.28, 1.42, 8, 12, (_nx, ny, _nz, px, py, pz) => ({
+      x: px,
+      y: py,
+      z: pz,
+      zone: 1.0,
+      bio: 0.0,
+      ao: clampNum(0.54 + 0.36 * (ny * 0.5 + 0.5), 0.42, 0.94),
+      wave: 0.0
+    }));
+    builder.appendLoftedTube(14, 12, (t) => {
+      const muscleSwell = Math.sin(t * Math.PI) * 0.22;
+      const r = 1.22 + (0.76 - 1.22) * t + muscleSwell;
+      return {
+        x: 0,
+        y: -t * STRIDER_L1,
+        z: Math.sin(t * Math.PI) * 0.22,
+        rx: r * 0.96,
+        rz: r * 1.14,
+        zone: t < 0.25 || t > 0.78 ? 1.0 : 0.0,
+        bio: 0.0,
+        ao: 0.60 + 0.26 * (1.0 - t),
+        ridgeAmp: 0.09,
+        ridgeFreq: 5.0
+      };
+    });
+    return builder.toBufferGeometry();
+  }
+
+  private buildShinAndKneeCollarGeometry(): THREE.BufferGeometry {
+    const builder = new ColossalMeshBuilder();
+    // Sculpted knee joint sphere
+    builder.appendSculptedEllipsoid(0, 0, 0, 0.86, 0.88, 0.94, 8, 12);
+
+    // Ornamental plated knee collar & ceremonial backward-swept spur (catches chiaroscuro cleanly)
+    builder.appendLoftedTube(10, 12, (t) => {
+      const flare = 1.0 + 0.55 * Math.sin(t * Math.PI * 0.75);
+      return {
+        x: 0,
+        y: 1.15 - t * 3.8,
+        z: 0.15 - t * 0.35,
+        rx: 0.74 * flare * (1.0 - t * 0.25),
+        rz: 0.88 * flare * (1.0 - t * 0.20),
+        zone: 1.0,
+        bio: 0.22 * (1.0 - t),
+        ao: clampNum(0.52 + 0.34 * (1.0 - t), 0.38, 0.94),
+        ridgeAmp: 0.14,
+        ridgeFreq: 6.0
+      };
+    });
+
+    // Swept dorsal knee spur crest (-Z back of knee)
+    builder.appendLoftedTube(8, 8, (t) => ({
+      x: 0,
+      y: 0.55 - t * 2.8,
+      z: -0.65 - Math.sin(t * Math.PI * 0.78) * 1.45 - t * 0.65,
+      rx: 0.34 * (1.0 - t * 0.82),
+      rz: 0.42 * (1.0 - t * 0.80),
+      zone: 1.0,
+      bio: 0.30 * t,
+      ao: 0.74,
+      wave: 0.0
+    }));
+
+    // Slender sculpted tibial stilt shaft tapering cleanly to ankle
+    builder.appendLoftedTube(14, 12, (t) => {
+      const r = 0.78 + (0.40 - 0.78) * Math.pow(t, 0.82);
+      return {
+        x: 0,
+        y: -t * STRIDER_L2,
+        z: 0,
+        rx: r,
+        rz: r * 1.10,
+        zone: t > 0.70 ? 1.0 : 0.0,
+        bio: 0.0,
+        ao: 0.62 + 0.24 * (1.0 - t),
+        ridgeAmp: 0.08,
+        ridgeFreq: 4.0
+      };
+    });
+    return builder.toBufferGeometry();
+  }
+
+  private buildKneeVeilsGeometry(): THREE.BufferGeometry {
+    const builder = new ColossalMeshBuilder();
+    // 3 delicate mourning willow tendrils trailing softly behind each ornamental knee collar
+    const offsets: Array<{ x: number; z: number; len: number; halfW: number }> = [
+      { x: 0.0, z: -1.15, len: 6.6, halfW: 0.28 },
+      { x: -0.55, z: -0.85, len: 5.2, halfW: 0.22 },
+      { x: 0.55, z: -0.85, len: 5.2, halfW: 0.22 }
+    ];
+
+    for (let idx = 0; idx < offsets.length; idx++) {
+      const o = offsets[idx];
+      const segs = 7;
+      const baseV = builder.positions.length / 3;
+      const yaw = idx * 0.8;
+      const sx = Math.cos(yaw);
+      const sz = Math.sin(yaw);
+
+      for (let s = 0; s <= segs; s++) {
+        const t = s / segs;
+        const cx = o.x * (1.0 + t * 0.35);
+        const cy = -0.6 - t * o.len;
+        const cz = o.z - t * 0.9;
+        const hw = o.halfW * (1.0 - smoothstepNum(0.45, 1.0, t) * 0.88);
+        const bio = clampNum(0.32 + 0.68 * t, 0.0, 1.0);
+        builder.addVertex(cx - sx * hw, cy, cz - sz * hw, 0, t, 2.24, bio, 0.84, t);
+        builder.addVertex(cx + sx * hw, cy, cz + sz * hw, 1, t, 2.24, bio, 0.84, t);
+      }
+
+      for (let s = 0; s < segs; s++) {
+        const i0 = baseV + s * 2;
+        builder.addTriangle(i0, i0 + 1, i0 + 2);
+        builder.addTriangle(i0 + 1, i0 + 3, i0 + 2);
+      }
+    }
+
+    return builder.toBufferGeometry();
+  }
+
+  private buildAnkleBellHoofGeometry(): THREE.BufferGeometry {
+    const builder = new ColossalMeshBuilder();
+    // Ornamental ankle ring
+    builder.appendSculptedEllipsoid(0, 0, 0, 0.54, 0.50, 0.56, 8, 10, (_nx, ny, _nz, px, py, pz) => ({
+      x: px,
+      y: py,
+      z: pz,
+      zone: 1.0,
+      bio: 0.16,
+      ao: clampNum(0.56 + 0.32 * (ny * 0.5 + 0.5), 0.44, 0.92),
+      wave: 0.0
+    }));
+
+    // Slender cannon bone flaring gracefully into a sculpted bell-like ceremonial hoof
+    builder.appendLoftedTube(14, 14, (t) => {
+      const bellCurve = Math.pow(smoothstepNum(0.42, 1.0, t), 1.55);
+      const lipRim = Math.exp(-Math.pow((t - 0.94) / 0.06, 2.0)) * 0.14;
+      const r = 0.40 - 0.08 * t + bellCurve * 0.78 + lipRim;
       return {
         x: 0,
         y: -t * STRIDER_L3,
-        z: 0,
+        z: bellCurve * 0.18,
         rx: r,
-        rz: r * 1.08,
-        zone: t > 0.75 ? 0.0 : 1.0,
-        bio: 0.0,
-        ao: 0.58 + 0.25 * (1.0 - t)
+        rz: r * 1.12,
+        zone: t > 0.58 ? 0.0 : 1.0,
+        bio: t > 0.80 ? 0.22 : 0.0,
+        ao: clampNum(0.54 + 0.30 * (1.0 - t * 0.65), 0.40, 0.92),
+        ridgeAmp: 0.07 * bellCurve,
+        ridgeFreq: 6.0
       };
     });
-    // 3 compact sculpted toes flush with cushioned hoof pad
-    for (let toe = 0; toe < 3; toe++) {
-      const a = (toe - 1) * 0.62;
+
+    // Subtle cloven front hoof guard plates (+Z forward)
+    for (const side of [-1, 1]) {
       builder.appendSculptedEllipsoid(
-        Math.sin(a) * 0.62,
-        -STRIDER_L3 + 0.26,
-        Math.cos(a) * 0.72,
-        0.28,
-        0.26,
+        side * 0.44,
+        -STRIDER_L3 + 0.48,
+        0.72,
+        0.34,
         0.48,
+        0.52,
         6,
-        8
+        8,
+        (_nx, ny, _nz, px, py, pz) => ({
+          x: px,
+          y: py,
+          z: pz,
+          zone: 0.0,
+          bio: 0.0,
+          ao: clampNum(0.50 + 0.34 * (ny * 0.5 + 0.5), 0.40, 0.88),
+          wave: 0.0
+        })
       );
     }
+
     return builder.toBufferGeometry();
   }
 
@@ -447,7 +847,6 @@ export class TallStrider extends ColossalBase {
       };
     }
 
-    // Randomized misty foothill route staying on continuous dry terrain inside r <= 780m
     const baseAngle = this.rng.range(0, Math.PI * 2.0);
     const sweepSign = this.rng.chance(0.5) ? 1.0 : -1.0;
     const sweep = this.rng.range(0.85, 1.25) * sweepSign;
@@ -522,15 +921,21 @@ export class TallStrider extends ColossalBase {
     return new THREE.Vector3(bestX, this.terrainData.sampleHeight(bestX, bestZ), bestZ);
   }
 
+  private computeStrideLead(speed: number): number {
+    const stanceFrac = 1.0 - STRIDER_SWING_FRAC;
+    const maxSafeReach = (STRIDER_L1 + STRIDER_L2) * 0.94;
+    const rawLead = speed * STRIDER_STRIDE_PERIOD * stanceFrac * 0.5;
+    return clampNum(rawLead, 0.0, maxSafeReach * 0.40);
+  }
+
   private computeDryFootTarget(leg: StriderLeg, lead: number): THREE.Vector3 {
     const cosY = Math.cos(this.currentYaw);
     const sinY = Math.sin(this.currentYaw);
-    const lx = leg.hipLocal.x + leg.sideSign * 0.65;
+    const lx = leg.hipLocal.x + leg.sideSign * 0.85;
     const lz = leg.hipLocal.z + lead;
     let wx = this.root.position.x + lx * cosY + lz * sinY;
     let wz = this.root.position.z - lx * sinY + lz * cosY;
 
-    // Nudge laterally onto dry ground if a step lands in water
     if (this.terrainData.sampleWaterDepth(wx, wz) > 0.15) {
       for (let step = 1; step <= 6; step++) {
         const offset = step * 8.0 * leg.sideSign;
@@ -554,6 +959,7 @@ export class TallStrider extends ColossalBase {
     this.routeCurve.getPointAt(uAhead, this.tmpAhead);
     this.tmpDir.subVectors(this.tmpAhead, this.tmpPos);
     this.currentYaw = Math.atan2(this.tmpDir.x, this.tmpDir.z);
+    this.currentSpeed = STRIDER_SPEED;
 
     const groundY = this.terrainData.sampleHeight(this.tmpPos.x, this.tmpPos.z);
     this.currentTorsoY = groundY + STRIDER_HIP_HEIGHT;
@@ -561,12 +967,16 @@ export class TallStrider extends ColossalBase {
     this.root.rotation.set(0, this.currentYaw, 0);
     this.root.updateMatrixWorld(true);
 
+    const initialLead = this.computeStrideLead(this.currentSpeed) * 0.72;
     for (const leg of this.legs) {
-      const target = this.computeDryFootTarget(leg, STRIDER_STRIDE_LEN * 0.35);
+      const target = this.computeDryFootTarget(leg, initialLead);
       leg.plantWorld.copy(target);
       leg.nextWorld.copy(target);
+      leg.catchupStart.copy(target);
+      leg.catchupActive = false;
+      leg.catchupT = 0;
     }
-    this.solveAllLegsIK();
+    this.solveAllLegsIK(0);
   }
 
   protected onUpdateSpecies(
@@ -576,9 +986,12 @@ export class TallStrider extends ColossalBase {
   ): void {
     this.strideClock += dt;
     this.uniforms.uAnimPhase.value = this.strideClock;
+    this.veilUniforms.uAnimPhase.value = this.strideClock;
 
     const speedFactor = this.state === 'gazing' ? 0.32 : 1.0;
-    this.routeDistance += STRIDER_SPEED * speedFactor * dt;
+    const targetSpeed = STRIDER_SPEED * speedFactor;
+    this.currentSpeed += (targetSpeed - this.currentSpeed) * (1.0 - Math.exp(-dt * 2.4));
+    this.routeDistance += this.currentSpeed * dt;
 
     if (this.state === 'entering' && this.routeDistance >= this.enterEndDistance) {
       this.state = 'roaming';
@@ -605,19 +1018,20 @@ export class TallStrider extends ColossalBase {
     }
 
     const groundY = this.terrainData.sampleHeight(this.tmpPos.x, this.tmpPos.z);
-    const walkBob = Math.sin(this.strideClock * (Math.PI * 4.0 / STRIDER_STRIDE_PERIOD)) * 0.55;
+    const walkBob = Math.sin(this.strideClock * ((Math.PI * 4.0) / STRIDER_STRIDE_PERIOD)) * 0.50;
     const targetY = groundY + STRIDER_HIP_HEIGHT + walkBob;
     this.currentTorsoY += (targetY - this.currentTorsoY) * (1.0 - Math.exp(-dt * 2.2));
 
     this.root.position.set(this.tmpPos.x, this.currentTorsoY, this.tmpPos.z);
     this.root.rotation.set(0, this.currentYaw, 0);
-    this.torsoPivot.rotation.z = Math.sin(this.strideClock * (Math.PI * 2.0 / STRIDER_STRIDE_PERIOD)) * 0.025;
+    this.torsoPivot.rotation.z = Math.sin(this.strideClock * ((Math.PI * 2.0) / STRIDER_STRIDE_PERIOD)) * 0.022;
 
-    // Update continuous GPU neck bend uniform & mirror exact tip position onto headPivot
+    // Continuous GPU neck bend + graceful pensive bow (elegiac posture)
     const neckYaw = this.gazeYawOffset * this.gazeWeight * 0.82;
-    const neckPitch = -this.gazePitchOffset * this.gazeWeight * 0.72;
+    const neckPitch = 0.09 - this.gazePitchOffset * this.gazeWeight * 0.72;
     const swayAmp = 1.0 - this.gazeWeight * 0.55;
     this.uniforms.uNeckGaze.value.set(neckYaw, neckPitch, this.strideClock, swayAmp);
+    this.veilUniforms.uNeckGaze.value.set(neckYaw, neckPitch, this.strideClock, swayAmp);
 
     const swayX = Math.cos(this.strideClock * 0.42 - 2.2) * 0.72 * swayAmp;
     const swayZ = Math.sin(this.strideClock * 0.68 - 2.8) * 1.15 * swayAmp;
@@ -639,15 +1053,16 @@ export class TallStrider extends ColossalBase {
       STRIDER_NECK_BASE.y + ry1,
       STRIDER_NECK_BASE.z + rz2
     );
+    // Gentle serene downward head tilt (poetic reverence)
     this.headPivot.rotation.set(
-      neckPitch - this.gazePitchOffset * this.gazeWeight * 0.25 + 0.05,
+      neckPitch - this.gazePitchOffset * this.gazeWeight * 0.25 + 0.14,
       neckYaw + this.gazeYawOffset * this.gazeWeight * 0.20,
       0,
       'YXZ'
     );
 
     this.root.updateMatrixWorld(true);
-    this.solveAllLegsIK();
+    this.solveAllLegsIK(dt);
 
     if (this.state === 'departing') {
       const rFromCenter = Math.hypot(this.root.position.x, this.root.position.z);
@@ -657,35 +1072,71 @@ export class TallStrider extends ColossalBase {
     }
   }
 
-  private solveAllLegsIK(): void {
-    const swingFrac = 0.28;
+  private solveAllLegsIK(dt: number): void {
+    const swingFrac = STRIDER_SWING_FRAC;
     const cycle = this.strideClock / STRIDER_STRIDE_PERIOD;
+    const strideLead = this.computeStrideLead(this.currentSpeed);
+    const maxSafeReach = (STRIDER_L1 + STRIDER_L2) * 0.94;
+    const swingLiftHeight = STRIDER_L3 * 0.54;
+    const catchupDuration = 1.65;
     const forwardX = Math.sin(this.currentYaw);
     const forwardZ = Math.cos(this.currentYaw);
+
+    this.torsoPivot.getWorldQuaternion(this.tmpTorsoWorldQuat);
 
     for (const leg of this.legs) {
       const phase = (cycle + leg.phaseOffset) % 1.0;
       const isSwing = phase < swingFrac;
 
       if (isSwing && !leg.wasSwinging) {
-        const target = this.computeDryFootTarget(leg, STRIDER_STRIDE_LEN * 0.56);
+        leg.catchupActive = false;
+        leg.catchupT = 0;
+        const target = this.computeDryFootTarget(leg, strideLead);
         leg.nextWorld.copy(target);
       } else if (!isSwing && leg.wasSwinging) {
         leg.plantWorld.copy(leg.nextWorld);
       }
       leg.wasSwinging = isSwing;
 
+      // Smooth step-catchup if a stance hoof falls behind during speed transitions
+      if (!isSwing && dt > 0) {
+        if (leg.catchupActive) {
+          leg.catchupT = Math.min(1.0, leg.catchupT + dt / catchupDuration);
+          if (leg.catchupT >= 1.0) {
+            leg.plantWorld.copy(leg.nextWorld);
+            leg.catchupActive = false;
+          }
+        } else {
+          leg.hipPivot.getWorldPosition(this.tmpHipWorld);
+          const horizDist = Math.hypot(
+            leg.plantWorld.x - this.tmpHipWorld.x,
+            leg.plantWorld.z - this.tmpHipWorld.z
+          );
+          if (horizDist > maxSafeReach * 0.62) {
+            const target = this.computeDryFootTarget(leg, strideLead);
+            leg.catchupStart.copy(leg.plantWorld);
+            leg.nextWorld.copy(target);
+            leg.catchupActive = true;
+            leg.catchupT = 0;
+          }
+        }
+      }
+
       if (isSwing) {
         const s = smoothstepNum(0.0, 1.0, phase / swingFrac);
-        const lift = Math.pow(Math.sin(s * Math.PI), 1.15) * 3.8;
+        const lift = Math.pow(Math.sin(s * Math.PI), 1.15) * swingLiftHeight;
         this.tmpFootWorld.lerpVectors(leg.plantWorld, leg.nextWorld, s);
         this.tmpFootWorld.y += lift;
+      } else if (leg.catchupActive) {
+        const s = smoothstepNum(0.0, 1.0, leg.catchupT);
+        const lift = Math.pow(Math.sin(s * Math.PI), 1.15) * swingLiftHeight * 0.78;
+        this.tmpFootWorld.lerpVectors(leg.catchupStart, leg.nextWorld, s);
+        this.tmpFootWorld.y += lift;
       } else {
-        // Locked world-space stance (zero ground sliding)
         this.tmpFootWorld.copy(leg.plantWorld);
       }
 
-      // Ankle target above hoof with gentle ~22 deg digitigrade sweep along sagittal plane
+      // Ankle target above bell hoof with gentle ~22 deg digitigrade sweep along sagittal plane
       this.tmpAnkleWorld.set(
         this.tmpFootWorld.x - forwardX * (STRIDER_L3 * 0.37),
         this.tmpFootWorld.y + STRIDER_L3 * 0.93,
@@ -693,10 +1144,9 @@ export class TallStrider extends ColossalBase {
       );
 
       leg.hipPivot.getWorldPosition(this.tmpHipWorld);
-      // Forward knee bend hint
       this.tmpBendDir
-        .set(leg.sideSign * 0.14, 0.12, 0.98)
-        .applyQuaternion(this.root.quaternion)
+        .set(leg.sideSign * 0.16, 0.10, 0.98)
+        .applyQuaternion(this.tmpTorsoWorldQuat)
         .normalize();
 
       solveTwoBoneIK(
@@ -708,33 +1158,44 @@ export class TallStrider extends ColossalBase {
         this.tmpKneeWorld
       );
 
-      // Aim hipPivot -> kneeWorld
-      this.torsoPivot.getWorldQuaternion(this.tmpParentInvQuat).invert();
+      // Twist-free orthonormal upper-leg alignment (hipPivot -> kneeWorld)
+      this.tmpParentInvQuat.copy(this.tmpTorsoWorldQuat).invert();
       this.tmpTargetDir
         .subVectors(this.tmpKneeWorld, this.tmpHipWorld)
         .normalize()
         .applyQuaternion(this.tmpParentInvQuat);
-      this.tmpRotQuat.setFromUnitVectors(this.downVec, this.tmpTargetDir);
+      this.tmpForwardHint.set(leg.sideSign * 0.14, 0.0, 1.0).normalize();
+      alignBoneDownOrthonormal(this.tmpTargetDir, this.tmpForwardHint, this.tmpRotQuat);
       leg.hipPivot.quaternion.copy(this.tmpRotQuat);
       leg.hipPivot.updateMatrixWorld(true);
 
-      // Aim kneePivot -> ankleWorld
+      // Twist-free orthonormal shin & ornamental knee collar alignment (kneePivot -> ankleWorld)
       leg.hipPivot.getWorldQuaternion(this.tmpParentInvQuat).invert();
       this.tmpTargetDir
         .subVectors(this.tmpAnkleWorld, this.tmpKneeWorld)
         .normalize()
         .applyQuaternion(this.tmpParentInvQuat);
-      this.tmpRotQuat.setFromUnitVectors(this.downVec, this.tmpTargetDir);
+      this.tmpForwardHint
+        .set(leg.sideSign * 0.12, 0.0, 1.0)
+        .applyQuaternion(this.tmpTorsoWorldQuat)
+        .applyQuaternion(this.tmpParentInvQuat)
+        .normalize();
+      alignBoneDownOrthonormal(this.tmpTargetDir, this.tmpForwardHint, this.tmpRotQuat);
       leg.kneePivot.quaternion.copy(this.tmpRotQuat);
       leg.kneePivot.updateMatrixWorld(true);
 
-      // Aim anklePivot -> footWorld
+      // Twist-free orthonormal bell-hoof alignment (anklePivot -> footWorld, hooves always face forward)
       leg.kneePivot.getWorldQuaternion(this.tmpParentInvQuat).invert();
       this.tmpTargetDir
         .subVectors(this.tmpFootWorld, this.tmpAnkleWorld)
         .normalize()
         .applyQuaternion(this.tmpParentInvQuat);
-      this.tmpRotQuat.setFromUnitVectors(this.downVec, this.tmpTargetDir);
+      this.tmpForwardHint
+        .set(leg.sideSign * 0.08, 0.0, 1.0)
+        .applyQuaternion(this.tmpTorsoWorldQuat)
+        .applyQuaternion(this.tmpParentInvQuat)
+        .normalize();
+      alignBoneDownOrthonormal(this.tmpTargetDir, this.tmpForwardHint, this.tmpRotQuat);
       leg.anklePivot.quaternion.copy(this.tmpRotQuat);
     }
   }
@@ -745,7 +1206,6 @@ export class TallStrider extends ColossalBase {
   }
 
   public getFocusTargetPosition(out = new THREE.Vector3()): THREE.Vector3 {
-    // Target mid-neck / shoulder vista for grand framing
     this.tmpFocusLocal
       .copy(STRIDER_NECK_BASE)
       .addScaledVector(STRIDER_NECK_TIP_REL, 0.42);
