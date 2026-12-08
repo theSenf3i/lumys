@@ -11,9 +11,9 @@ import {
 } from './ColossalBase';
 
 const SKYRAY_HALF_SPAN = 52.0;
-const SKYRAY_SCALE = 2.15;
-const SKYRAY_SPEED = 8.6;
-const SKYRAY_WAVE_RATE = 0.98;
+const SKYRAY_SCALE = 4.30;
+const SKYRAY_SPEED = 11.2;
+const SKYRAY_WAVE_RATE = 0.85;
 
 export class SkyRay extends ColossalBase {
   private readonly uniforms: ColossalUniforms;
@@ -41,7 +41,7 @@ export class SkyRay extends ColossalBase {
   private readonly tmpHeadWorld = new THREE.Vector3();
 
   constructor(context: ColossalSpawnContext) {
-    super(context, 'sky_ray', 120.0);
+    super(context, 'sky_ray', 240.0);
     this.canGaze = false;
     this.maxGazeYaw = 0.0;
     this.maxGazePitch = 0.0;
@@ -389,15 +389,15 @@ export class SkyRay extends ColossalBase {
       const p3x = midX + rx * 330.0 + fx * 135.0;
       const p3z = midZ + rz * 330.0 + fz * 135.0;
 
-      const y1 = Math.max(225.0, this.terrainData.sampleHeight(p1x, p1z) + 110.0);
-      const y2 = Math.max(210.0, this.terrainData.sampleHeight(p2x, p2z) + 105.0);
-      const y3 = Math.max(230.0, this.terrainData.sampleHeight(p3x, p3z) + 112.0);
+      const y1 = Math.max(295.0, this.terrainData.sampleHeight(p1x, p1z) + 165.0);
+      const y2 = Math.max(280.0, this.terrainData.sampleHeight(p2x, p2z) + 160.0);
+      const y3 = Math.max(300.0, this.terrainData.sampleHeight(p3x, p3z) + 168.0);
 
-      const p0 = new THREE.Vector3(midX - rx * 620.0 - fx * 180.0, 340.0, midZ - rz * 620.0 - fz * 180.0);
+      const p0 = new THREE.Vector3(midX - rx * 620.0 - fx * 180.0, 410.0, midZ - rz * 620.0 - fz * 180.0);
       const p1 = new THREE.Vector3(p1x, y1, p1z);
       const p2 = new THREE.Vector3(p2x, y2, p2z);
       const p3 = new THREE.Vector3(p3x, y3, p3z);
-      const p4 = new THREE.Vector3(midX + rx * 680.0 + fx * 280.0, 370.0, midZ + rz * 680.0 + fz * 280.0);
+      const p4 = new THREE.Vector3(midX + rx * 680.0 + fx * 280.0, 440.0, midZ + rz * 680.0 + fz * 280.0);
 
       const curve = new THREE.CatmullRomCurve3([p0, p1, p2, p3, p4], false, 'catmullrom', 0.5);
       const len = curve.getLength();
@@ -409,10 +409,10 @@ export class SkyRay extends ColossalBase {
       };
     }
 
-    // Randomized valley sky glide (248..355m cruising altitude, keeping wings clear of ridges)
+    // Randomized valley sky glide (310..420m cruising altitude, keeping ~447m wingspan clear of ridges)
     const entryAngle = this.rng.range(0, Math.PI * 2.0);
     const crossAngle = entryAngle + Math.PI + this.rng.range(-0.55, 0.55);
-    const cruiseAlt = this.rng.range(248.0, 355.0);
+    const cruiseAlt = this.rng.range(310.0, 420.0);
 
     // Offset mid-anchor around lake/valley center while keeping horizontal distance >= 260m from player
     let midX = lake.centerX * 0.65 + this.rng.range(-120.0, 120.0);

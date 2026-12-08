@@ -18,8 +18,8 @@ interface RippleEmitter {
   cooldown: number;
 }
 
-const LEVIATHAN_SCALE = 1.85;
-const LEVIATHAN_CRUISE_SPEED = 5.4;
+const LEVIATHAN_SCALE = 2.96;
+const LEVIATHAN_CRUISE_SPEED = 6.2;
 const LEVIATHAN_ARC_PERIOD = 22.0;
 const LEVIATHAN_REST_Z: readonly number[] = [
   7.5, 0.5, -6.0, -12.5, -19.0, -25.5, -31.8, -37.5
@@ -102,7 +102,7 @@ export class DeepLeviathan extends ColossalBase {
   private readonly solvedNodeWorldQuat: THREE.Quaternion[] = [];
 
   constructor(context: ColossalSpawnContext) {
-    super(context, 'deep_leviathan', 56.0);
+    super(context, 'deep_leviathan', 90.0);
     this.canGaze = false;
     this.maxGazeYaw = 0.0;
     this.maxGazePitch = 0.0;

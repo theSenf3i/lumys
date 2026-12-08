@@ -31,7 +31,7 @@ interface TurtleLeg {
   initialized: boolean;
 }
 
-const TURTLE_SCALE = 1.85;
+const TURTLE_SCALE = 2.775;
 
 const CARAPACE_RX = 35.0;
 const CARAPACE_RZ = 46.0;

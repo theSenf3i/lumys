@@ -28,7 +28,7 @@ interface StriderLeg {
   wasSwinging: boolean;
 }
 
-const STRIDER_SCALE = 1.90;
+const STRIDER_SCALE = 3.42;
 
 const STRIDER_HIP_HEIGHT = 43.2 * STRIDER_SCALE;
 const STRIDER_L1 = 18.0 * STRIDER_SCALE;
