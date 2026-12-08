@@ -39,6 +39,7 @@ export class SkyRay extends ColossalBase {
   private readonly tmpAhead = new THREE.Vector3();
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpHeadWorld = new THREE.Vector3();
+  private readonly tmpCullCenter = new THREE.Vector3();
 
   constructor(context: ColossalSpawnContext) {
     super(context, 'sky_ray', 240.0);
@@ -555,5 +556,12 @@ export class SkyRay extends ColossalBase {
 
   public getFocusTargetPosition(out = new THREE.Vector3()): THREE.Vector3 {
     return this.getPosition(out);
+  }
+
+  public override getWorldCullingSphere(out = this.cullingSphere): THREE.Sphere {
+    this.tmpCullCenter.set(0.0, 0.0, -24.0 * SKYRAY_SCALE).applyMatrix4(this.root.matrixWorld);
+    out.center.copy(this.tmpCullCenter);
+    out.radius = 310.0;
+    return out;
   }
 }

@@ -41,7 +41,7 @@ export class SkyAtmosphere {
     this.mesh = new THREE.Mesh(this.geometry, this.material);
     this.mesh.name = 'LumynsSkyAtmosphere';
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = -10;
+    this.mesh.renderOrder = 10;
   }
 
   public getMesh(): THREE.Mesh {

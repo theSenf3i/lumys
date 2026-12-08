@@ -13,6 +13,7 @@ varying float vFadeAlpha;
 varying float vFrondT;
 
 void main() {
+#ifdef FOLIAGE_ALPHA_CUTOUT
   if (vFadeAlpha < 0.05) {
     discard;
   }
@@ -27,6 +28,7 @@ void main() {
       discard;
     }
   }
+#endif
 
   vec3 N_raw = normalize(vNormal);
   bool isFern = (uSurfaceKind > 1.5 && uSurfaceKind < 2.5);

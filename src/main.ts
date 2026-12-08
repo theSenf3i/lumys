@@ -62,6 +62,15 @@ export interface LumynsDebugState {
   deepWaterZone: DeepWaterZone | null;
   riverMidpoint: RiverPathNode | null;
   visibleGrassInstances: number;
+  rendererBackend: string;
+  fps: number;
+  frameTimeMs: number;
+  drawCalls: number;
+  triangles: number;
+  reflectionSkipped: boolean;
+  visibleTerrainChunks: number;
+  visibleFoliageChunks: number;
+  visibleColossals: number;
   debugColossals: boolean;
   activeColossals: LumynsDebugColossalSummary[];
   audio: AudioStateSnapshot;
@@ -401,14 +410,7 @@ function bootstrap(): void {
       cam.updateMatrixWorld(true);
       engine.getPlayerController().syncFromCamera({ preserveCustomElevation: true });
       engine.shared.uniforms.uPlayerPos.value.copy(cam.position);
-      engine.getTerrain()?.update(cam.position);
-      engine.getFoliage()?.update(cam.position, true);
-      engine.getSpeculativeFlora()?.update(cam.position);
-      engine.getColossalDirector()?.update(
-        0,
-        engine.shared.uniforms.uTime.value,
-        cam.position
-      );
+      engine.syncCameraDiagnostics();
       engine.getAudioEngine().syncListener(cam);
     },
     setTimeOfDay(value: number, pauseCycle = false): void {
@@ -581,6 +583,15 @@ function bootstrap(): void {
         deepWaterZone: data ? data.deepWaterZone : null,
         riverMidpoint: riverMid,
         visibleGrassInstances: engine.getFoliage()?.getVisibleGrassInstanceCount() ?? 0,
+        rendererBackend: engine.getRendererBackend(),
+        fps: Number(engine.getFps().toFixed(1)),
+        frameTimeMs: Number(engine.getFrameTimeMs().toFixed(2)),
+        drawCalls: engine.getDrawCalls(),
+        triangles: engine.getTriangles(),
+        reflectionSkipped: engine.isReflectionSkipped(),
+        visibleTerrainChunks: engine.getVisibleTerrainChunkCount(),
+        visibleFoliageChunks: engine.getVisibleFoliageChunkCount(),
+        visibleColossals: engine.getVisibleColossalCount(),
         debugColossals: engine.isDebugColossals(),
         activeColossals,
         audio: engine.getAudioEngine().getState(),

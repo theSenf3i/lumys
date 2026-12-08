@@ -1800,4 +1800,15 @@ export class IslandTurtle extends ColossalBase {
     this.getHeadPosition(this.tmpHeadWorld);
     return out.lerpVectors(this.tmpBodyWorld, this.tmpHeadWorld, 0.42);
   }
+
+  public override getWorldCullingSphere(out = this.cullingSphere): THREE.Sphere {
+    this.bodyPivot.getWorldPosition(this.tmpBodyWorld);
+    this.tmpBodyWorld.y += 45.0;
+    this.getHeadPosition(this.tmpHeadWorld);
+    out.center.lerpVectors(this.tmpBodyWorld, this.tmpHeadWorld, 0.35);
+    const headReach = out.center.distanceTo(this.tmpHeadWorld) + 65.0;
+    const bodyReach = out.center.distanceTo(this.tmpBodyWorld) + 175.0;
+    out.radius = Math.max(255.0, headReach, bodyReach);
+    return out;
+  }
 }

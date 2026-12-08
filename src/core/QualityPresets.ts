@@ -19,7 +19,7 @@ export const QUALITY_PRESETS: Record<QualityPresetName, QualityPresetConfig> = {
     name: 'Alto',
     qualityLevel: 0.0,
     grassChunkRadius: 112,
-    grassDensityScale: 0.55,
+    grassDensityScale: 0.60,
     waterReflectionScale: 0.5,
     cloudSteps: 16,
     terrainSegments: 256,

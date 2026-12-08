@@ -28,18 +28,11 @@ void main() {
   vec4 instOriginWorld = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
   float camDistXZ = length(instOriginWorld.xz - cameraPosition.xz);
 
-  // Planar reflection optimization: cull grass blades in reflection pass (riverbanks & trees reflect cleanly)
-  bool isReflectionPass = cameraPosition.y < uWaterLevel;
-  if (isReflectionPass && aBladeMeta.w < 0.75) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    return;
-  }
-
   float fadeJitter = (aBladeMeta.x - 0.5) * 14.0;
   float fadeStart = max(8.0, uGrassFadeStart + fadeJitter);
   float fadeEnd = max(fadeStart + 6.0, uGrassFadeEnd + fadeJitter);
   float distFade = 1.0 - smoothstep(fadeStart, fadeEnd, camDistXZ);
-  if (distFade <= 0.01) {
+  if (distFade <= 0.05) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
@@ -50,8 +43,9 @@ void main() {
   vPatchBlend = smoothstep(0.24, 0.76, macroMeadow * 0.56 + midPatch * 0.44);
 
   float nearFullness = 1.0 + 0.22 * (1.0 - smoothstep(2.0, 24.0, camDistXZ));
-  float hScale = aBladeMeta.y * mix(0.24, 1.04, distFade);
-  float wScale = aBladeMeta.z * mix(0.56, 1.14, distFade) * nearFullness;
+  float scaleCurve = smoothstep(0.05, 1.0, distFade);
+  float hScale = aBladeMeta.y * scaleCurve;
+  float wScale = aBladeMeta.z * mix(0.28, 1.15, scaleCurve) * nearFullness;
   vec3 localPos = vec3(position.x * wScale, position.y * hScale, position.z * wScale);
 
   vec4 worldPos = modelMatrix * instanceMatrix * vec4(localPos, 1.0);

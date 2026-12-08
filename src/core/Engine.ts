@@ -98,6 +98,12 @@ export class Engine {
 
   private rafId: number | null = null;
   private lastTimestampMs = 0;
+  private smoothedFrameTimeMs = 16.67;
+  private lastDrawCalls = 0;
+  private lastTriangles = 0;
+  private readonly rendererBackend: string;
+  private readonly mainProjScreen = new THREE.Matrix4();
+  private readonly mainFrustum = new THREE.Frustum();
   private disposed = false;
 
   private readonly handleResizeBound: () => void;
@@ -125,8 +131,25 @@ export class Engine {
     });
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.info.autoReset = false;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.qualityPreset.pixelRatioCap));
     this.renderer.setSize(width, height, false);
+
+    const gl = this.renderer.getContext();
+    let backend = 'WebGL2';
+    try {
+      const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+      const unmasked = debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : null;
+      const fallback = gl.getParameter(gl.RENDERER);
+      if (typeof unmasked === 'string' && unmasked.trim().length > 0) {
+        backend = unmasked.trim();
+      } else if (typeof fallback === 'string' && fallback.trim().length > 0) {
+        backend = fallback.trim();
+      }
+    } catch {
+      // Keep default WebGL2 label when extension access is restricted
+    }
+    this.rendererBackend = backend;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(65, width / height, 0.2, 4500);
@@ -242,9 +265,11 @@ export class Engine {
       Math.max(1, this.drawingSize.x),
       Math.max(1, this.drawingSize.y)
     );
+    const frustum = this.updateMainFrustum();
     this.foliage?.setQualityPreset(this.qualityPreset);
-    this.foliage?.update(this.camera.position, true);
+    this.foliage?.update(this.camera.position, true, frustum);
     this.speculativeFlora?.setQualityPreset(this.qualityPreset);
+    this.speculativeFlora?.update(this.camera.position, frustum);
     this.godRaysEffect.setNumSteps(this.qualityPreset.name === 'Ultra' ? 20 : 12);
   }
 
@@ -357,6 +382,65 @@ export class Engine {
     return this.scene;
   }
 
+  public getRendererBackend(): string {
+    return this.rendererBackend;
+  }
+
+  public getFrameTimeMs(): number {
+    return this.smoothedFrameTimeMs;
+  }
+
+  public getFps(): number {
+    return 1000.0 / Math.max(0.5, this.smoothedFrameTimeMs);
+  }
+
+  public getDrawCalls(): number {
+    return this.lastDrawCalls;
+  }
+
+  public getTriangles(): number {
+    return this.lastTriangles;
+  }
+
+  public isReflectionSkipped(): boolean {
+    return this.water?.isReflectionSkipped() ?? true;
+  }
+
+  public getVisibleTerrainChunkCount(): number {
+    return this.terrain?.getVisibleChunkCount() ?? 0;
+  }
+
+  public getVisibleFoliageChunkCount(): number {
+    return (
+      (this.foliage?.getVisibleChunkCount() ?? 0) +
+      (this.speculativeFlora?.getVisibleChunkCount() ?? 0)
+    );
+  }
+
+  public getVisibleColossalCount(): number {
+    return this.colossalDirector?.getVisibleColossalCount() ?? 0;
+  }
+
+  public updateMainFrustum(): THREE.Frustum {
+    this.camera.updateMatrixWorld(false);
+    this.mainProjScreen.multiplyMatrices(
+      this.camera.projectionMatrix,
+      this.camera.matrixWorldInverse
+    );
+    this.mainFrustum.setFromProjectionMatrix(this.mainProjScreen);
+    return this.mainFrustum;
+  }
+
+  public syncCameraDiagnostics(): void {
+    const frustum = this.updateMainFrustum();
+    const pos = this.camera.position;
+    this.terrain?.update(pos, frustum);
+    this.foliage?.update(pos, true, frustum);
+    this.speculativeFlora?.update(pos, frustum);
+    this.colossalDirector?.update(0, this.shared.uniforms.uTime.value, pos);
+    this.colossalDirector?.applyFrustumVisibility(frustum, pos, true);
+  }
+
   public setSeed(nextSeed: string): void {
     this.seed = normalizeSeed(nextSeed);
     this.seedRng = new SeedRNG(this.seed);
@@ -448,9 +532,10 @@ export class Engine {
             const drawW = Math.max(1, this.drawingSize.x);
             const drawH = Math.max(1, this.drawingSize.y);
 
+            const initFrustum = this.updateMainFrustum();
             this.terrain = new Terrain(nextTerrain, this.shared, this.qualityPreset);
             this.scene.add(this.terrain.group);
-            this.terrain.update(this.camera.position);
+            this.terrain.update(this.camera.position, initFrustum);
 
             this.water = new Water(
               nextTerrain,
@@ -468,7 +553,7 @@ export class Engine {
               this.qualityPreset
             );
             this.scene.add(this.foliage.group);
-            this.foliage.update(this.camera.position, true);
+            this.foliage.update(this.camera.position, true, initFrustum);
 
             this.speculativeFlora = new SpeculativeFlora(
               nextTerrain,
@@ -479,7 +564,7 @@ export class Engine {
               this.qualityPreset
             );
             this.scene.add(this.speculativeFlora.group);
-            this.speculativeFlora.update(this.camera.position);
+            this.speculativeFlora.update(this.camera.position, initFrustum);
 
             this.colossalDirector = new ColossalDirector({
               scene: this.scene,
@@ -606,8 +691,13 @@ export class Engine {
     this.lastTimestampMs = performance.now();
     const tick = (nowMs: number): void => {
       if (this.disposed) return;
-      const rawDelta = (nowMs - this.lastTimestampMs) * 0.001;
+      const rawDeltaMs = nowMs - this.lastTimestampMs;
       this.lastTimestampMs = nowMs;
+      if (Number.isFinite(rawDeltaMs)) {
+        const clampedMs = Math.min(Math.max(rawDeltaMs, 0.5), 500.0);
+        this.smoothedFrameTimeMs += (clampedMs - this.smoothedFrameTimeMs) * 0.15;
+      }
+      const rawDelta = rawDeltaMs * 0.001;
       const dt = Number.isFinite(rawDelta) ? Math.min(Math.max(rawDelta, 1e-4), 0.1) : 1 / 60;
       this.update(dt);
       this.render(dt);
@@ -647,10 +737,11 @@ export class Engine {
       this.colossalFocus.update(dt);
     }
 
+    const frustum = this.updateMainFrustum();
     u.uPlayerPos.value.copy(this.camera.position);
-    this.terrain?.update(this.camera.position);
-    this.foliage?.update(this.camera.position);
-    this.speculativeFlora?.update(this.camera.position);
+    this.terrain?.update(this.camera.position, frustum);
+    this.foliage?.update(this.camera.position, false, frustum);
+    this.speculativeFlora?.update(this.camera.position, frustum);
     this.colossalDirector?.update(dt, u.uTime.value, this.camera.position);
     this.audioEngine.update({
       dt,
@@ -715,8 +806,15 @@ export class Engine {
   }
 
   private render(dt: number): void {
-    this.water?.update(this.camera, this.renderer, this.scene);
+    const mainFrustum = this.updateMainFrustum();
+    this.renderer.info.reset();
+    this.water?.update(this.camera, this.renderer, this.scene, (reflFrustum, reflCamPos) => {
+      this.colossalDirector?.applyFrustumVisibility(reflFrustum, reflCamPos, false);
+    });
+    this.colossalDirector?.applyFrustumVisibility(mainFrustum, this.camera.position, true);
     this.composer.render(dt);
+    this.lastDrawCalls = this.renderer.info.render.calls;
+    this.lastTriangles = this.renderer.info.render.triangles;
   }
 
   private disposeWorldMeshes(): void {

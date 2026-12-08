@@ -60,3 +60,13 @@ Uma expansão planejada para o lago profundo permitirá que o jogador mergulhe a
   - Áudio submerso abafado com ressonância grave na Web Audio API, mantendo o clima sereno do vale.
 - **Olhar Silencioso de Thaumas Debaixo d'Água:**
   - Enquanto na superfície **Thaumas** (*Espanto*) segue seu trajeto sem encarar o jogador, debaixo d'água ele poderá diminuir lentamente o ritmo de nado quando o jogador se aproximar e virar a cabeça e os barbilhões sensoriais para encarar o jogador em silêncio por alguns segundos antes de retomar sua rota nas profundezas.
+
+---
+
+## 6. Arquitetura Gráfica: WebGL2 (ANGLE Direct3D11) e Futuro WebGPU (DirectX 12)
+
+- **Backend Ativo no Windows (WebGL2 via ANGLE Direct3D11):**
+  - Navegadores não invocam APIs nativas C++ DirectX 11/12 diretamente via JavaScript; no Chrome e Edge para Windows, o contexto **WebGL2** executa nativamente sobre **DirectX 11** através da camada **ANGLE (`ANGLE D3D11`)**, exposta em tempo real no campo `rendererBackend` de `window.__lumynsDebug.getState()`.
+  - Manter o renderer em WebGL2 preserva integralmente os ~15 shaders GLSL *Kappa* customizados, os reflexos planares oblíquos da água e os raios volumétricos sem regressões visuais.
+- **Caminho Opcional Futuro para WebGPU (`DirectX 12` via Dawn):**
+  - Uma eventual migração pós-v1 para `WebGPURenderer` (que opera sobre DirectX 12 via Dawn no Windows) exigiria reescrever os shaders GLSL customizados para **TSL (Three Shading Language)** ou **WGSL**, além de validar a paridade visual do recorte oblíquo do plano de reflexão, da neblina atmosférica multicamadas e da pipeline de pós-processamento. Por essa razão, o WebGPU permanece como evolução opcional futura e fora do escopo da v1.

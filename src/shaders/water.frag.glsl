@@ -35,42 +35,59 @@ float advectedWaveHeight(vec2 xz, vec2 flow) {
 void main() {
   vec2 dataUV = terrainDataUV(vWorldPos.xz);
   float waterDepth = max(texture2D(uWaterDepthMap, dataUV).r, 0.0);
-  float shoreWarp = (fbm2DWater(vWorldPos.xz * 0.55) - 0.5) * 0.042;
-  float organicDepth = waterDepth + shoreWarp;
-  if (waterDepth <= 0.015 || organicDepth <= 0.015) {
+  if (waterDepth <= 0.015) {
     discard;
   }
-
-  float edgeAlpha = smoothstep(0.015, 0.18, organicDepth);
-  vec2 flow = texture2D(uRiverFlowMap, dataUV).rg;
 
   vec3 viewVec = cameraPosition - vWorldPos;
   float viewDist = length(viewVec);
   vec3 V = viewDist > 1e-4 ? viewVec / viewDist : vec3(0.0, 1.0, 0.0);
 
+  float shoreWarp = (waterDepth < 0.25 && viewDist < 180.0)
+    ? (fbm2DWater(vWorldPos.xz * 0.55) - 0.5) * 0.042
+    : 0.0;
+  float organicDepth = waterDepth + shoreWarp;
+  if (organicDepth <= 0.015) {
+    discard;
+  }
+
+  float edgeAlpha = smoothstep(0.015, 0.18, organicDepth);
+  if (viewDist >= 760.0 && (-V.y) <= 0.036) {
+    gl_FragColor = vec4(computeFogScatterColor(-V), edgeAlpha);
+    return;
+  }
+
+  vec2 flow = texture2D(uRiverFlowMap, dataUV).rg;
+
   // Calm glassy Kappa water ripples (extra_t382s dark-mirror reflection clarity)
   float eps = 0.18;
-  float waveAmp = 0.095 * smoothstep(0.02, 0.45, waterDepth) / (1.0 + 0.0045 * viewDist);
-  float hC = advectedWaveHeight(vWorldPos.xz, flow);
-  float hX = advectedWaveHeight(vWorldPos.xz + vec2(eps, 0.0), flow);
-  float hZ = advectedWaveHeight(vWorldPos.xz + vec2(0.0, eps), flow);
-  vec2 waveGrad = vec2(hC - hX, hC - hZ) * (waveAmp / eps);
+  float waveDetailFade = 1.0 - smoothstep(180.0, 260.0, viewDist);
+  float waveAmp = 0.095 * smoothstep(0.02, 0.45, waterDepth) * waveDetailFade / (1.0 + 0.0045 * viewDist);
+  vec2 waveGrad = vec2(0.0);
+  if (waveAmp > 1e-4) {
+    float hC = advectedWaveHeight(vWorldPos.xz, flow);
+    float hX = advectedWaveHeight(vWorldPos.xz + vec2(eps, 0.0), flow);
+    float hZ = advectedWaveHeight(vWorldPos.xz + vec2(0.0, eps), flow);
+    waveGrad = vec2(hC - hX, hC - hZ) * (waveAmp / eps);
+  }
 
   vec2 rippleGrad = vec2(0.0);
   float rippleFoam = 0.0;
-  for (int i = 0; i < MAX_RIPPLES; i++) {
-    vec4 r = uRipples[i];
-    float age = uTime - r.z;
-    if (r.w > 0.001 && age > 0.0 && age < 4.5) {
-      vec2 diff = vWorldPos.xz - r.xy;
-      float d = length(diff);
-      float radius = age * 2.8;
-      float dr = d - radius;
-      float band = exp(-(dr * dr) * 1.45) * exp(-age * 0.85) * r.w;
-      float dWave = -cos(dr * 7.5) * band * 0.48;
-      vec2 dir = vec2(safeDiv(diff.x, max(d, 1e-4)), safeDiv(diff.y, max(d, 1e-4)));
-      rippleGrad += dir * dWave * smoothstep(0.0, 0.25, d);
-      rippleFoam += band * 0.38;
+  if (viewDist < 340.0) {
+    for (int i = 0; i < MAX_RIPPLES; i++) {
+      vec4 r = uRipples[i];
+      float age = uTime - r.z;
+      if (r.w > 0.001 && age > 0.0 && age < 4.5) {
+        vec2 diff = vWorldPos.xz - r.xy;
+        float d = length(diff);
+        float radius = age * 2.8;
+        float dr = d - radius;
+        float band = exp(-(dr * dr) * 1.45) * exp(-age * 0.85) * r.w;
+        float dWave = -cos(dr * 7.5) * band * 0.48;
+        vec2 dir = vec2(safeDiv(diff.x, max(d, 1e-4)), safeDiv(diff.y, max(d, 1e-4)));
+        rippleGrad += dir * dWave * smoothstep(0.0, 0.25, d);
+        rippleFoam += band * 0.38;
+      }
     }
   }
 
@@ -97,7 +114,8 @@ void main() {
   // Crisp animated underwater caustics in luminous shallows
   vec3 transmittance = exp(-vec3(0.65, 0.22, 0.18) * waterDepth * 2.35);
   float causticSunElev = smoothstep(0.05, 0.45, uSunDir.y);
-  float causticMask = smoothstep(0.04, 0.18, waterDepth) * (1.0 - smoothstep(0.45, 1.65, waterDepth));
+  float causticDistFade = 1.0 - smoothstep(45.0, 110.0, viewDist);
+  float causticMask = smoothstep(0.04, 0.18, waterDepth) * (1.0 - smoothstep(0.45, 1.65, waterDepth)) * causticDistFade;
   vec3 causticLight = vec3(0.0);
   if (causticMask * sunVis * causticSunElev > 0.002) {
     float cA = noise2D(refractedXZ * 5.2 + vec2(uTime * 0.30, uTime * 0.22));
@@ -146,7 +164,8 @@ void main() {
   waterColor += colMoonSilver * moonVis * moonSpec * smoothstep(0.01, 0.14, waterDepth);
 
   // Crisp stylized illustrated shoreline foam + ripple rings
-  float shoreZone = smoothstep(0.028, 0.09, organicDepth) * (1.0 - smoothstep(0.13, 0.34, organicDepth));
+  float foamDistFade = 1.0 - smoothstep(140.0, 240.0, viewDist);
+  float shoreZone = smoothstep(0.028, 0.09, organicDepth) * (1.0 - smoothstep(0.13, 0.34, organicDepth)) * foamDistFade;
   if (shoreZone > 0.002 || rippleFoam > 0.002) {
     vec2 foamFlow = flow * (uTime * 0.14);
     float foamPattern = kappaBrushPatch(vWorldPos.xz * 1.25 + vec2(uTime * 0.05, -uTime * 0.04) + foamFlow);

@@ -9,10 +9,6 @@ varying float vFadeAlpha;
 varying float vPatchBlend;
 
 void main() {
-  if (vFadeAlpha < 0.05) {
-    discard;
-  }
-
   vec3 N = normalize(vNormal);
   if (!gl_FrontFacing) {
     N = normalize(vec3(-N.x, max(abs(N.y), 0.18), -N.z));
@@ -36,7 +32,7 @@ void main() {
   float bladeVar = mix(vBladeMeta.x, 0.5, distSoft * 0.68);
 
   // Stepped gouache blade gradient from cool teal root -> lush emerald -> blazing chartreuse tip
-  vec3 meadowBase = mix(colRootMidnight, colShadowTeal * 1.25, 0.35 + 0.60 * vPatchBlend);
+  vec3 meadowBase = mix(colShadowTeal * 0.86, colShadowTeal * 1.26, 0.36 + 0.58 * vPatchBlend);
   vec3 meadowMid = mix(colEmerald, colChartreuse, 0.24 + 0.42 * bladeVar);
   vec3 meadowTop = mix(meadowMid, colChartreuse * 1.10, smoothstep(0.34, 0.92, vHeightNorm));
   vec3 meadowAlbedo = mix(meadowBase, meadowTop, smoothstep(0.06, 0.82, vHeightNorm));

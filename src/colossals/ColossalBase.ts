@@ -642,6 +642,7 @@ export abstract class ColossalBase {
   private readonly tmpHeadPos = new THREE.Vector3();
   private readonly tmpFocusPos = new THREE.Vector3();
   private readonly tmpToPlayer = new THREE.Vector3();
+  protected readonly cullingSphere = new THREE.Sphere();
 
   constructor(
     context: ColossalSpawnContext,
@@ -719,6 +720,12 @@ export abstract class ColossalBase {
 
   public getFocusTargetPosition(out = new THREE.Vector3()): THREE.Vector3 {
     return this.getHeadPosition(out);
+  }
+
+  public getWorldCullingSphere(out = this.cullingSphere): THREE.Sphere {
+    out.center.copy(this.root.position);
+    out.radius = this.boundingRadius * 1.25;
+    return out;
   }
 
   public getVelocity(out = new THREE.Vector3()): THREE.Vector3 {

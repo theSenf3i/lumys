@@ -10,10 +10,6 @@ varying float vFadeAlpha;
 varying float vPartMask;
 
 void main() {
-  if (vFadeAlpha < 0.05) {
-    discard;
-  }
-
   vec3 N_raw = normalize(vNormal);
   vec3 N = gl_FrontFacing ? N_raw : -N_raw;
   vec3 viewVec = cameraPosition - vWorldPos;

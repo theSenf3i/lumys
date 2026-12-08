@@ -30,7 +30,7 @@ void main() {
   vSpecMeta = vec4(instHue, aSpecMeta.y, aSpecMeta.z, instSeed);
   float camDist = length(instOrigin.xz - cameraPosition.xz);
   float distFade = 1.0 - smoothstep(uSpecFadeStart, uSpecFadeEnd, camDist);
-  if (distFade <= 0.01) {
+  if (distFade <= 0.05) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vFadeAlpha = 0.0;
     return;
@@ -42,7 +42,7 @@ void main() {
     1.58,
     smoothstep(45.0, 240.0, camDist) * smoothstep(0.25, 0.85, uBioluminescence)
   );
-  vec3 localPos = position * mix(0.28, 1.0, distFade);
+  vec3 localPos = position * smoothstep(0.05, 1.0, distFade);
   localPos.xz *= nightBioScale;
   localPos.y *= mix(1.0, 1.24, nightBioScale - 1.0);
   vec4 worldPos = worldMat * vec4(localPos, 1.0);

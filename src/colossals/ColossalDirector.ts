@@ -50,6 +50,8 @@ export class ColossalDirector {
   private readonly slots = new Map<ColossalSpecies, SpeciesSlotState>();
   private readonly activeList: ColossalBase[] = [];
   private readonly lastPlayerPos = new THREE.Vector3();
+  private readonly cullSphere = new THREE.Sphere();
+  private lastVisibleCount = 0;
   private globalSpawnCooldown = 0.0;
   private debugInitialized = false;
   private disposed = false;
@@ -100,6 +102,36 @@ export class ColossalDirector {
 
   public getActiveColossals(): readonly ColossalBase[] {
     return this.activeList;
+  }
+
+  public getVisibleColossalCount(): number {
+    return this.lastVisibleCount;
+  }
+
+  public applyFrustumVisibility(
+    frustum: THREE.Frustum,
+    cameraPosition: THREE.Vector3,
+    recordMainCount = true
+  ): number {
+    let visible = 0;
+    for (let i = 0; i < this.activeList.length; i++) {
+      const colossal = this.activeList[i];
+      if (colossal.isDisposed()) {
+        colossal.root.visible = false;
+        continue;
+      }
+      const sphere = colossal.getWorldCullingSphere(this.cullSphere);
+      const nearestDist = sphere.center.distanceTo(cameraPosition) - sphere.radius;
+      const show = nearestDist <= 1250.0 && frustum.intersectsSphere(sphere);
+      colossal.root.visible = show;
+      if (show) {
+        visible++;
+      }
+    }
+    if (recordMainCount) {
+      this.lastVisibleCount = visible;
+    }
+    return visible;
   }
 
   public getColossalBySpecies(species: ColossalSpecies): ColossalBase | null {

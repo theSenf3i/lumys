@@ -1231,4 +1231,13 @@ export class TallStrider extends ColossalBase {
     this.bodyVisualGroup.localToWorld(out);
     return out;
   }
+
+  public override getWorldCullingSphere(out = this.cullingSphere): THREE.Sphere {
+    this.torsoPivot.getWorldPosition(this.tmpPos);
+    this.tmpPos.y += 10.0;
+    this.getHeadPosition(this.tmpHeadWorld);
+    out.center.copy(this.tmpPos);
+    out.radius = Math.max(195.0, out.center.distanceTo(this.tmpHeadWorld) + 65.0);
+    return out;
+  }
 }

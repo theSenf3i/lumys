@@ -8,6 +8,12 @@ import type { SeedRNG } from '../core/SeedRNG';
 import type { SharedUniformsContext, SharedUniformsMap } from '../core/SharedUniforms';
 import type { TerrainData } from '../core/TerrainData';
 import { WORLD_SIZE } from '../core/WorldConstants';
+import {
+  applySpatialChunkDensity,
+  buildSpatialInstancedChunks,
+  updateSpatialChunkVisibility,
+  type SpatialChunkEntry
+} from './SpatialChunking';
 
 export interface TreeVariantProfile {
   readonly treeHeight: number;
@@ -57,13 +63,16 @@ const GRASS_CHUNK_SIZE = 64.0;
 const GRASS_GRID_COUNT = Math.floor(WORLD_SIZE / GRASS_CHUNK_SIZE); // 32
 const HALF_WORLD = WORLD_SIZE * 0.5;
 const POOL_SIZE = 42;
-const MAX_GRASS_INSTANCES_PER_CHUNK = 16500;
-const MAX_GRASS_ATTEMPTS_PER_CHUNK = 21500;
+const MAX_GRASS_INSTANCES_PER_CHUNK = 14800;
+const MAX_GRASS_ATTEMPTS_PER_CHUNK = 19800;
 const CHUNKS_PER_FRAME_BUDGET = 4;
+const TREE_BOULDER_CHUNK_GRID = 4;
+const FERN_CHUNK_GRID = 6;
 
 const TREE_VARIANT_COUNT = 2;
 const FERN_VARIANT_COUNT = 2;
 const BOULDER_VARIANT_COUNT = 3;
+const _tmpWorldSphere = new THREE.Sphere();
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -104,38 +113,52 @@ function deterministicNoise3D(x: number, y: number, z: number, seed: number): nu
 }
 
 function buildBladeGeometry(): THREE.BufferGeometry {
-  // 2-blade asymmetrically fanned painterly tuft (12 vertices, 8 triangles, height normalized [0..1]):
-  // Primary sweeping gouache blade + angled companion blade (~54 deg yaw) for lush foreground fullness.
+  // 3-blade natural tuft clump (17 vertices, 11 triangles, height normalized [0..1]):
+  // Primary sweeping center blade + twin fanned companion blades (~+60 / -58 deg yaw) for thick Kappa meadows.
   const positions = new Float32Array([
-    // Primary sweeping blade (7 verts, 3 segments)
-    -0.084, 0.0,   0.0,
-     0.084, 0.0,   0.0,
-    -0.066, 0.34, -0.010,
-     0.066, 0.34, -0.010,
-    -0.040, 0.68, -0.032,
-     0.040, 0.68, -0.032,
-     0.0,   1.0,  -0.072,
-    // Secondary fanned companion blade (5 verts, 2 segments, rotated ~54 deg & offset)
-     0.048, 0.0,   0.082,
-     0.132, 0.0,  -0.034,
-     0.082, 0.42,  0.044,
-     0.144, 0.42, -0.042,
-     0.152, 0.82,  0.022
+    // Blade A: Primary center sweeping blade (7 verts, 3 segments)
+    -0.092, 0.0,   0.0,
+     0.092, 0.0,   0.0,
+    -0.072, 0.34, -0.012,
+     0.072, 0.34, -0.012,
+    -0.044, 0.68, -0.038,
+     0.044, 0.68, -0.038,
+     0.0,   1.0,  -0.085,
+    // Blade B: Secondary angled companion (5 verts, 2 segments, ~+60 deg yaw)
+     0.0725, 0.0,  0.135,
+     0.1475, 0.0,  0.005,
+     0.134,  0.42, 0.145,
+     0.186,  0.42, 0.055,
+     0.210,  0.84, 0.130,
+    // Blade C: Tertiary angled companion (5 verts, 2 segments, ~-58 deg yaw)
+    -0.143,  0.0, -0.001,
+    -0.067,  0.0,  0.121,
+    -0.175,  0.36, 0.047,
+    -0.125,  0.36, 0.129,
+    -0.195,  0.72, 0.115
   ]);
 
   const normals = new Float32Array([
-    0.0,   0.26, 0.966,
-    0.0,   0.26, 0.966,
-    0.0,   0.33, 0.944,
-    0.0,   0.33, 0.944,
-    0.0,   0.42, 0.908,
-    0.0,   0.42, 0.908,
-    0.0,   0.52, 0.854,
-    0.780, 0.28, 0.560,
-    0.780, 0.28, 0.560,
-    0.745, 0.38, 0.548,
-    0.745, 0.38, 0.548,
-    0.695, 0.50, 0.517
+    // Blade A
+     0.0,   0.26, 0.966,
+     0.0,   0.26, 0.966,
+     0.0,   0.34, 0.940,
+     0.0,   0.34, 0.940,
+     0.0,   0.43, 0.903,
+     0.0,   0.43, 0.903,
+     0.0,   0.54, 0.842,
+    // Blade B
+     0.830, 0.28, 0.480,
+     0.830, 0.28, 0.480,
+     0.790, 0.38, 0.476,
+     0.790, 0.38, 0.476,
+     0.735, 0.50, 0.458,
+    // Blade C
+    -0.810, 0.28, 0.515,
+    -0.810, 0.28, 0.515,
+    -0.770, 0.38, 0.512,
+    -0.770, 0.38, 0.512,
+    -0.715, 0.50, 0.489
   ]);
 
   const uvs = new Float32Array([
@@ -150,7 +173,12 @@ function buildBladeGeometry(): THREE.BufferGeometry {
     1.0,  0.0,
     0.18, 0.42,
     0.82, 0.42,
-    0.5,  0.82
+    0.5,  0.84,
+    0.0,  0.0,
+    1.0,  0.0,
+    0.18, 0.36,
+    0.82, 0.36,
+    0.5,  0.72
   ]);
 
   const indices = [
@@ -161,7 +189,10 @@ function buildBladeGeometry(): THREE.BufferGeometry {
     4, 5, 6,
     7, 8, 9,
     8, 10, 9,
-    9, 10, 11
+    9, 10, 11,
+    12, 13, 14,
+    13, 15, 14,
+    14, 15, 16
   ];
 
   const geom = new THREE.BufferGeometry();
@@ -716,10 +747,10 @@ export class Foliage {
   private readonly boulderMaterial: THREE.ShaderMaterial;
 
   private readonly staticGeometries: THREE.BufferGeometry[] = [];
-  private readonly staticMeshes: THREE.InstancedMesh[] = [];
-  private readonly fernMeshes: Array<{ mesh: THREE.InstancedMesh; fullCount: number }> = [];
+  private readonly spatialChunks: SpatialChunkEntry[] = [];
   private readonly treeAnchors: TreeAnchor[] = [];
   private readonly boulderFootprintsByChunk = new Map<number, Array<{ x: number; z: number; radiusSq: number }>>();
+  private visibleChunkCount = 0;
 
   private disposed = false;
 
@@ -738,8 +769,8 @@ export class Foliage {
 
     // 1. Mass Instanced Grass & Riverbank Reeds (Chunk Slot Pool)
     this.bladeGeometry = buildBladeGeometry();
-    const fadeStart = Math.max(24.0, preset.grassChunkRadius * 0.66);
-    const fadeEnd = Math.max(fadeStart + 12.0, preset.grassChunkRadius * 0.98);
+    const fadeStart = Math.max(24.0, preset.grassChunkRadius * 0.62);
+    const fadeEnd = Math.max(fadeStart + 16.0, preset.grassChunkRadius * 0.96);
     const grassUniforms: GrassUniforms = {
       ...shared.uniforms,
       uGrassFadeStart: { value: fadeStart },
@@ -787,7 +818,8 @@ export class Foliage {
       surfaceKind: number,
       fadeS: number,
       fadeE: number,
-      side: THREE.Side
+      side: THREE.Side,
+      alphaCutout = false
     ): THREE.ShaderMaterial => {
       const uniforms: FoliageUniforms = {
         ...shared.uniforms,
@@ -799,6 +831,7 @@ export class Foliage {
         uniforms,
         vertexShader: foliageVertGlsl,
         fragmentShader: foliageFragGlsl,
+        ...(alphaCutout ? { defines: { FOLIAGE_ALPHA_CUTOUT: 1 } } : {}),
         side,
         transparent: false,
         depthWrite: true
@@ -809,7 +842,7 @@ export class Foliage {
     const canopyMat = makeFoliageMaterial(1.0, 9000.0, 10000.0, THREE.DoubleSide);
     this.trunkMaterials.push(trunkMat);
     this.canopyMaterials.push(canopyMat);
-    this.fernMaterial = makeFoliageMaterial(2.0, 175.0, 240.0, THREE.DoubleSide);
+    this.fernMaterial = makeFoliageMaterial(2.0, 175.0, 240.0, THREE.DoubleSide, true);
     this.boulderMaterial = makeFoliageMaterial(3.0, 9000.0, 10000.0, THREE.FrontSide);
 
     // 3. Populate Trees, Giant Ferns & Mossy Boulders deterministically
@@ -833,12 +866,16 @@ export class Foliage {
     return total;
   }
 
+  public getVisibleChunkCount(): number {
+    return this.visibleChunkCount;
+  }
+
   public setQualityPreset(preset: QualityPresetConfig): void {
     if (this.disposed) return;
     this.preset = preset;
 
-    const fadeStart = Math.max(24.0, preset.grassChunkRadius * 0.66);
-    const fadeEnd = Math.max(fadeStart + 12.0, preset.grassChunkRadius * 0.98);
+    const fadeStart = Math.max(24.0, preset.grassChunkRadius * 0.62);
+    const fadeEnd = Math.max(fadeStart + 16.0, preset.grassChunkRadius * 0.96);
     const uniforms = this.grassMaterial.uniforms as unknown as GrassUniforms;
     uniforms.uGrassFadeStart.value = fadeStart;
     uniforms.uGrassFadeEnd.value = fadeEnd;
@@ -851,13 +888,14 @@ export class Foliage {
       }
     }
 
-    for (let i = 0; i < this.fernMeshes.length; i++) {
-      const entry = this.fernMeshes[i];
-      entry.mesh.count = Math.floor(entry.fullCount * preset.grassDensityScale);
-    }
+    applySpatialChunkDensity(this.spatialChunks, preset.grassDensityScale);
   }
 
-  public update(cameraPosition: THREE.Vector3, immediate = false): void {
+  public update(
+    cameraPosition: THREE.Vector3,
+    immediate = false,
+    mainFrustum?: THREE.Frustum
+  ): void {
     if (this.disposed) return;
 
     const chunkRadius = this.preset.grassChunkRadius;
@@ -884,7 +922,7 @@ export class Foliage {
         slot.fullCount = 0;
       } else {
         activeKeys.add(slot.chunkKey);
-        const lodFactor = distSq < 4096.0 ? 1.0 : distSq < 11664.0 ? 0.42 : 0.16;
+        const lodFactor = distSq < 6400.0 ? 1.0 : distSq < 14400.0 ? 0.56 : 0.24;
         slot.mesh.count = Math.floor(slot.fullCount * this.preset.grassDensityScale * lodFactor);
         slot.mesh.visible = slot.mesh.count > 0;
       }
@@ -911,17 +949,35 @@ export class Foliage {
       }
     }
 
-    if (missing.length === 0) return;
-    missing.sort((a, b) => a.distSq - b.distSq);
+    if (missing.length > 0) {
+      missing.sort((a, b) => a.distSq - b.distSq);
 
-    const budget = immediate ? missing.length : Math.min(missing.length, CHUNKS_PER_FRAME_BUDGET);
-    let built = 0;
-    for (let i = 0; i < this.grassSlots.length && built < budget; i++) {
-      const slot = this.grassSlots[i];
-      if (slot.chunkKey !== null) continue;
-      const target = missing[built++];
-      this.populateGrassSlot(slot, target.cx, target.cz, target.centerX, target.centerZ, target.key, target.distSq);
+      const budget = immediate ? missing.length : Math.min(missing.length, CHUNKS_PER_FRAME_BUDGET);
+      let built = 0;
+      for (let i = 0; i < this.grassSlots.length && built < budget; i++) {
+        const slot = this.grassSlots[i];
+        if (slot.chunkKey !== null) continue;
+        const target = missing[built++];
+        this.populateGrassSlot(slot, target.cx, target.cz, target.centerX, target.centerZ, target.key, target.distSq);
+      }
     }
+
+    let visibleGrass = 0;
+    for (let i = 0; i < this.grassSlots.length; i++) {
+      const slot = this.grassSlots[i];
+      if (!slot.mesh.visible) continue;
+      if (!mainFrustum || !slot.mesh.boundingSphere) {
+        visibleGrass++;
+        continue;
+      }
+      _tmpWorldSphere.copy(slot.mesh.boundingSphere).applyMatrix4(slot.mesh.matrixWorld);
+      if (mainFrustum.intersectsSphere(_tmpWorldSphere)) {
+        visibleGrass++;
+      }
+    }
+
+    const visibleSpatial = updateSpatialChunkVisibility(this.spatialChunks, cameraPosition, mainFrustum);
+    this.visibleChunkCount = visibleGrass + visibleSpatial;
   }
 
   private populateGrassSlot(
@@ -1063,7 +1119,7 @@ export class Foliage {
     slot.centerZ = centerZ;
     slot.fullCount = count;
 
-    const lodFactor = distSq < 4096.0 ? 1.0 : distSq < 11664.0 ? 0.42 : 0.16;
+    const lodFactor = distSq < 6400.0 ? 1.0 : distSq < 14400.0 ? 0.56 : 0.24;
     slot.mesh.position.set(centerX, 0.0, centerZ);
     slot.mesh.updateMatrixWorld(true);
     slot.mesh.count = Math.floor(count * this.preset.grassDensityScale * lodFactor);
@@ -1227,21 +1283,26 @@ export class Foliage {
       const entry = variants[v];
       if (entry.matrices.length === 0) continue;
 
-      const trunkMesh = new THREE.InstancedMesh(entry.trunkGeom, trunkMat, entry.matrices.length);
-      const canopyMesh = new THREE.InstancedMesh(entry.canopyGeom, canopyMat, entry.matrices.length);
-      trunkMesh.frustumCulled = false;
-      canopyMesh.frustumCulled = false;
-
-      for (let i = 0; i < entry.matrices.length; i++) {
-        trunkMesh.setMatrixAt(i, entry.matrices[i]);
-        canopyMesh.setMatrixAt(i, entry.matrices[i]);
-      }
-      trunkMesh.instanceMatrix.needsUpdate = true;
-      canopyMesh.instanceMatrix.needsUpdate = true;
-
-      this.group.add(trunkMesh);
-      this.group.add(canopyMesh);
-      this.staticMeshes.push(trunkMesh, canopyMesh);
+      this.spatialChunks.push(
+        ...buildSpatialInstancedChunks(entry.trunkGeom, trunkMat, entry.matrices, {
+          gridCount: TREE_BOULDER_CHUNK_GRID,
+          maxDistance: 820.0,
+          layer: 0,
+          densityScale: 1.0,
+          scaleByDensity: false,
+          windPadding: 2.5,
+          group: this.group
+        }),
+        ...buildSpatialInstancedChunks(entry.canopyGeom, canopyMat, entry.matrices, {
+          gridCount: TREE_BOULDER_CHUNK_GRID,
+          maxDistance: 820.0,
+          layer: 0,
+          densityScale: 1.0,
+          scaleByDensity: false,
+          windPadding: 2.5,
+          group: this.group
+        })
+      );
     }
   }
 
@@ -1292,17 +1353,17 @@ export class Foliage {
     for (let v = 0; v < FERN_VARIANT_COUNT; v++) {
       const mats = matricesPerVariant[v];
       if (mats.length === 0) continue;
-      const mesh = new THREE.InstancedMesh(geoms[v], this.fernMaterial, mats.length);
-      mesh.layers.set(1);
-      mesh.frustumCulled = false;
-      for (let i = 0; i < mats.length; i++) {
-        mesh.setMatrixAt(i, mats[i]);
-      }
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.count = Math.floor(mats.length * this.preset.grassDensityScale);
-      this.group.add(mesh);
-      this.staticMeshes.push(mesh);
-      this.fernMeshes.push({ mesh, fullCount: mats.length });
+      this.spatialChunks.push(
+        ...buildSpatialInstancedChunks(geoms[v], this.fernMaterial, mats, {
+          gridCount: FERN_CHUNK_GRID,
+          maxDistance: 250.0,
+          layer: 1,
+          densityScale: this.preset.grassDensityScale,
+          scaleByDensity: true,
+          windPadding: 1.0,
+          group: this.group
+        })
+      );
     }
   }
 
@@ -1393,14 +1454,17 @@ export class Foliage {
     for (let v = 0; v < BOULDER_VARIANT_COUNT; v++) {
       const mats = matricesPerVariant[v];
       if (mats.length === 0) continue;
-      const mesh = new THREE.InstancedMesh(geoms[v], this.boulderMaterial, mats.length);
-      mesh.frustumCulled = false;
-      for (let i = 0; i < mats.length; i++) {
-        mesh.setMatrixAt(i, mats[i]);
-      }
-      mesh.instanceMatrix.needsUpdate = true;
-      this.group.add(mesh);
-      this.staticMeshes.push(mesh);
+      this.spatialChunks.push(
+        ...buildSpatialInstancedChunks(geoms[v], this.boulderMaterial, mats, {
+          gridCount: TREE_BOULDER_CHUNK_GRID,
+          maxDistance: 680.0,
+          layer: 0,
+          densityScale: 1.0,
+          scaleByDensity: false,
+          windPadding: 0.5,
+          group: this.group
+        })
+      );
     }
   }
 
@@ -1422,11 +1486,10 @@ export class Foliage {
     this.bladeGeometry.dispose();
     this.grassMaterial.dispose();
 
-    for (let i = 0; i < this.staticMeshes.length; i++) {
-      this.staticMeshes[i].dispose();
+    for (let i = 0; i < this.spatialChunks.length; i++) {
+      this.spatialChunks[i].mesh.dispose();
     }
-    this.staticMeshes.length = 0;
-    this.fernMeshes.length = 0;
+    this.spatialChunks.length = 0;
 
     for (let i = 0; i < this.staticGeometries.length; i++) {
       this.staticGeometries[i].dispose();

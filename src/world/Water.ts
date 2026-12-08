@@ -8,6 +8,8 @@ import type { TerrainData } from '../core/TerrainData';
 
 const WATER_SEGMENTS = 160;
 const OBLIQUE_CLIP_BIAS = 0.003;
+const WATER_BOUNDS_GRID = 16;
+const WATER_VISIBLE_HORIZON_SQ = 800.0 * 800.0;
 
 interface WaterUniforms extends SharedUniformsMap {
   uTextureMatrix: THREE.IUniform<THREE.Matrix4>;
@@ -78,9 +80,15 @@ export class Water {
 
   private reflectionScale: number;
   private renderingReflection = false;
+  private lastReflectionSkipped = false;
   private disposed = false;
 
+  private readonly waterBounds: THREE.Box3[] = [];
   private readonly virtualCamera = new THREE.PerspectiveCamera();
+  private readonly mainProjScreen = new THREE.Matrix4();
+  private readonly mainFrustum = new THREE.Frustum();
+  private readonly reflProjScreen = new THREE.Matrix4();
+  private readonly reflFrustum = new THREE.Frustum();
   private readonly textureMatrix = new THREE.Matrix4();
   private readonly reflectorPlane = new THREE.Plane();
   private readonly normal = new THREE.Vector3(0, 1, 0);
@@ -94,7 +102,6 @@ export class Water {
   private readonly q = new THREE.Vector4();
   private readonly savedViewport = new THREE.Vector4();
   private readonly savedScissor = new THREE.Vector4();
-  private readonly savedClearColor = new THREE.Color();
 
   constructor(
     terrainData: TerrainData,
@@ -164,6 +171,63 @@ export class Water {
     this.mesh.position.set(0, shared.uniforms.uWaterLevel.value, 0);
     this.mesh.renderOrder = 1;
     this.mesh.frustumCulled = false;
+
+    // Reflection pass renders Sky, Clouds, Terrain, Trees, Boulders, and Colossals (Layer 0 only)
+    this.virtualCamera.layers.set(0);
+
+    // Precompute tight water-bearing world cells from waterDepthMap for per-frame reflection skipping
+    const waterY = shared.uniforms.uWaterLevel.value;
+    const halfWorld = WORLD_SIZE * 0.5;
+    const cellStep = WORLD_SIZE / (TERRAIN_GRID_SIZE - 1);
+    const texelsPerCell = Math.floor((TERRAIN_GRID_SIZE - 1) / WATER_BOUNDS_GRID);
+    for (let gz = 0; gz < WATER_BOUNDS_GRID; gz++) {
+      const izStart = Math.max(0, gz * texelsPerCell - 1);
+      const izEnd = Math.min(
+        TERRAIN_GRID_SIZE - 1,
+        gz === WATER_BOUNDS_GRID - 1 ? TERRAIN_GRID_SIZE - 1 : (gz + 1) * texelsPerCell + 1
+      );
+      for (let gx = 0; gx < WATER_BOUNDS_GRID; gx++) {
+        const ixStart = Math.max(0, gx * texelsPerCell - 1);
+        const ixEnd = Math.min(
+          TERRAIN_GRID_SIZE - 1,
+          gx === WATER_BOUNDS_GRID - 1 ? TERRAIN_GRID_SIZE - 1 : (gx + 1) * texelsPerCell + 1
+        );
+
+        let minWx = Number.POSITIVE_INFINITY;
+        let maxWx = Number.NEGATIVE_INFINITY;
+        let minWz = Number.POSITIVE_INFINITY;
+        let maxWz = Number.NEGATIVE_INFINITY;
+        let hasWater = false;
+
+        for (let iz = izStart; iz <= izEnd; iz++) {
+          const wz = -halfWorld + iz * cellStep;
+          const row = iz * TERRAIN_GRID_SIZE;
+          for (let ix = ixStart; ix <= ixEnd; ix++) {
+            if (depthData[row + ix] > 0.015) {
+              const wx = -halfWorld + ix * cellStep;
+              if (wx < minWx) minWx = wx;
+              if (wx > maxWx) maxWx = wx;
+              if (wz < minWz) minWz = wz;
+              if (wz > maxWz) maxWz = wz;
+              hasWater = true;
+            }
+          }
+        }
+
+        if (hasWater) {
+          this.waterBounds.push(
+            new THREE.Box3(
+              new THREE.Vector3(minWx - 4.0, waterY - 0.5, minWz - 4.0),
+              new THREE.Vector3(maxWx + 4.0, waterY + 0.5, maxWz + 4.0)
+            )
+          );
+        }
+      }
+    }
+  }
+
+  public isReflectionSkipped(): boolean {
+    return this.lastReflectionSkipped;
   }
 
   public getReflectionTarget(): THREE.WebGLRenderTarget {
@@ -200,9 +264,10 @@ export class Water {
   public update(
     camera: THREE.PerspectiveCamera,
     renderer: THREE.WebGLRenderer,
-    scene: THREE.Scene
+    scene: THREE.Scene,
+    onBeforeReflectionRender?: (reflFrustum: THREE.Frustum, reflCamPos: THREE.Vector3) => void
   ): void {
-    if (this.disposed || this.renderingReflection || !this.mesh.visible) {
+    if (this.disposed || this.renderingReflection) {
       return;
     }
 
@@ -213,6 +278,32 @@ export class Water {
     this.mesh.position.y = waterY;
 
     if (this.camWorldPos.y <= waterY + 1e-3) {
+      this.lastReflectionSkipped = true;
+      this.mesh.visible = false;
+      return;
+    }
+
+    this.mainProjScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.mainFrustum.setFromProjectionMatrix(this.mainProjScreen);
+
+    let anyWaterVisible = false;
+    const camX = this.camWorldPos.x;
+    const camZ = this.camWorldPos.z;
+    for (let i = 0; i < this.waterBounds.length; i++) {
+      const box = this.waterBounds[i];
+      const nearX = camX < box.min.x ? box.min.x : camX > box.max.x ? box.max.x : camX;
+      const nearZ = camZ < box.min.z ? box.min.z : camZ > box.max.z ? box.max.z : camZ;
+      const dx = camX - nearX;
+      const dz = camZ - nearZ;
+      if (dx * dx + dz * dz <= WATER_VISIBLE_HORIZON_SQ && this.mainFrustum.intersectsBox(box)) {
+        anyWaterVisible = true;
+        break;
+      }
+    }
+
+    if (!anyWaterVisible) {
+      this.lastReflectionSkipped = true;
+      this.mesh.visible = false;
       return;
     }
 
@@ -221,6 +312,8 @@ export class Water {
 
     this.view.subVectors(this.reflectorWorldPos, this.camWorldPos);
     if (this.view.dot(this.normal) > 0) {
+      this.lastReflectionSkipped = true;
+      this.mesh.visible = false;
       return;
     }
 
@@ -244,6 +337,13 @@ export class Water {
     this.virtualCamera.zoom = camera.zoom;
     this.virtualCamera.updateMatrixWorld(true);
     this.virtualCamera.projectionMatrix.copy(camera.projectionMatrix);
+
+    // Compute virtual reflection frustum BEFORE oblique near-plane replacement
+    this.reflProjScreen.multiplyMatrices(
+      this.virtualCamera.projectionMatrix,
+      this.virtualCamera.matrixWorldInverse
+    );
+    this.reflFrustum.setFromProjectionMatrix(this.reflProjScreen);
 
     // Texture projection matrix before oblique near-plane replacement
     this.textureMatrix.set(
@@ -274,31 +374,8 @@ export class Water {
 
     const cq = this.clipPlane.dot(this.q);
     if (!Number.isFinite(cq) || cq <= 1e-5) {
-      // Camera is pitched steeply skyward so the reflected frustum lies entirely below y = WATER_LEVEL
-      // (meaning y = WATER_LEVEL is outside the main frustum within far clip). Clear reflectionTarget
-      // to uFogColor so rapid camera sweeps never sample stale pixels from an earlier frame.
-      const currentRenderTarget = renderer.getRenderTarget();
-      const currentAutoClear = renderer.autoClear;
-      const currentScissorTest = renderer.getScissorTest();
-      renderer.getClearColor(this.savedClearColor);
-      const currentClearAlpha = renderer.getClearAlpha();
-      renderer.getViewport(this.savedViewport);
-      renderer.getScissor(this.savedScissor);
-
-      try {
-        renderer.autoClear = true;
-        renderer.setScissorTest(false);
-        renderer.setRenderTarget(this.reflectionTarget);
-        renderer.setClearColor(this.shared.uniforms.uFogColor.value, 1.0);
-        renderer.clear(true, true, true);
-      } finally {
-        renderer.setClearColor(this.savedClearColor, currentClearAlpha);
-        renderer.setRenderTarget(currentRenderTarget);
-        renderer.autoClear = currentAutoClear;
-        renderer.setViewport(this.savedViewport);
-        renderer.setScissor(this.savedScissor);
-        renderer.setScissorTest(currentScissorTest);
-      }
+      this.lastReflectionSkipped = true;
+      this.mesh.visible = false;
       return;
     }
 
@@ -307,6 +384,8 @@ export class Water {
     m[6] = this.clipPlane.y;
     m[10] = this.clipPlane.z + 1.0 - OBLIQUE_CLIP_BIAS;
     m[14] = this.clipPlane.w;
+
+    this.lastReflectionSkipped = false;
 
     const currentRenderTarget = renderer.getRenderTarget();
     const currentXrEnabled = renderer.xr.enabled;
@@ -320,6 +399,8 @@ export class Water {
     this.renderingReflection = true;
     this.mesh.visible = false;
     try {
+      onBeforeReflectionRender?.(this.reflFrustum, this.virtualCamera.position);
+
       renderer.xr.enabled = false;
       renderer.shadowMap.autoUpdate = false;
       renderer.autoClear = true;

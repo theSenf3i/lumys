@@ -38,6 +38,12 @@ void main() {
   vec3 V = camDist > 1e-4 ? viewVec / camDist : vec3(0.0, 1.0, 0.0);
   bool isReflectionPass = cameraPosition.y < uWaterLevel;
 
+  float edgeDist = max(abs(vWorldPos.x), abs(vWorldPos.z));
+  if (edgeDist >= 995.0 || (camDist >= 760.0 && (-V.y) <= 0.036)) {
+    gl_FragColor = vec4(computeFogScatterColor(-V), 1.0);
+    return;
+  }
+
   float slope = saturate(sampleTerrainR(uSlopeMap, vWorldPos.xz));
   float moisture = saturate(sampleTerrainR(uMoistureMap, vWorldPos.xz));
   float waterDepth = max(sampleTerrainR(uWaterDepthMap, vWorldPos.xz), 0.0);
@@ -45,17 +51,19 @@ void main() {
   vec3 triW = pow(max(abs(N), vec3(1e-4)), vec3(4.0));
   triW /= max(dot(triW, vec3(1.0)), 1e-5);
 
+  float farPatchGate = isReflectionPass ? 0.0 : (1.0 - smoothstep(220.0, 440.0, camDist));
+
   // Broad directional gouache/oil painted value patches (zero noisy per-pixel CG grit)
-  vec2 warp = isReflectionPass
-    ? vec2(0.0)
-    : vec2(
+  vec2 warp = farPatchGate > 0.02
+    ? vec2(
         noise2D(vWorldPos.xz * 0.0052 + vec2(3.7, 9.1)),
         noise2D(vWorldPos.xz * 0.0052 + vec2(21.4, 5.2))
-      );
+      ) * farPatchGate
+    : vec2(0.0);
   float macroMeadow = fbm2DPainterly(vWorldPos.xz * 0.011 + warp * 1.35);
-  float midPatch = isReflectionPass
-    ? macroMeadow
-    : kappaBrushPatch(vWorldPos.xz * 0.038 - warp * 0.55);
+  float midPatch = farPatchGate > 0.02
+    ? mix(macroMeadow, kappaBrushPatch(vWorldPos.xz * 0.038 - warp * 0.55), farPatchGate)
+    : macroMeadow;
 
   // Broad painted brushstroke dabs (clean gouache bands rather than fine high-freq grain)
   float brushFade = isReflectionPass ? 0.0 : (1.0 - smoothstep(32.0, 145.0, camDist));
@@ -67,7 +75,13 @@ void main() {
   // Broad Kappa sculpted cliff & mountain planes
   float rockPotential = smoothstep(0.18, 0.42, slope) + smoothstep(95.0, 175.0, vWorldPos.y);
   float rockBroadPlane = rockPotential > 0.01
-    ? kappaBrushPatch(vec2((vWorldPos.x - vWorldPos.z) * 0.014, vWorldPos.y * 0.024) + warp * 0.45)
+    ? (farPatchGate > 0.02
+        ? mix(
+            noise2D(vec2((vWorldPos.x - vWorldPos.z) * 0.014, vWorldPos.y * 0.024)),
+            kappaBrushPatch(vec2((vWorldPos.x - vWorldPos.z) * 0.014, vWorldPos.y * 0.024) + warp * 0.45),
+            farPatchGate
+          )
+        : noise2D(vec2((vWorldPos.x - vWorldPos.z) * 0.014, vWorldPos.y * 0.024)))
     : 0.5;
   float closeRockFade = isReflectionPass ? 0.0 : (1.0 - smoothstep(75.0, 260.0, camDist));
   float rockFacet = (rockPotential > 0.01 && closeRockFade > 0.02)

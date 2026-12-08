@@ -11,11 +11,32 @@ const CHUNK_SIZE = WORLD_SIZE / CHUNK_GRID;
 const LOD0_SWITCH_DISTANCE = 320.0;
 const LOD1_SWITCH_DISTANCE = 680.0;
 const SKIRT_DEPTH = -4.0;
+const HORIZON_FOG_DIST = 815.0;
+const HORIZON_MAX_RAY_Y = 0.045;
+const FAR_TERRAIN_CUTOFF = 1120.0;
+
+class BoundedTerrainMesh extends THREE.Mesh {
+  public boundingBox: THREE.Box3;
+  public boundingSphere: THREE.Sphere;
+
+  constructor(
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    localBox: THREE.Box3,
+    localSphere: THREE.Sphere
+  ) {
+    super(geometry, material);
+    this.boundingBox = localBox;
+    this.boundingSphere = localSphere;
+  }
+}
 
 interface TerrainChunkEntry {
-  readonly mesh: THREE.Mesh;
+  readonly mesh: BoundedTerrainMesh;
+  readonly worldBox: THREE.Box3;
   readonly centerX: number;
   readonly centerZ: number;
+  readonly maxY: number;
   lod: 0 | 1 | 2;
 }
 
@@ -181,6 +202,7 @@ export class Terrain {
   private lod1Geometry: THREE.BufferGeometry;
   private lod2Geometry: THREE.BufferGeometry;
   private readonly chunks: TerrainChunkEntry[] = [];
+  private visibleChunkCount = 0;
   private disposed = false;
 
   constructor(
@@ -230,15 +252,61 @@ export class Terrain {
     this.group.name = 'LumynsTerrain';
 
     const halfWorld = WORLD_SIZE * 0.5;
+    const halfChunk = CHUNK_SIZE * 0.5;
+    const texelsPerChunk = Math.floor((TERRAIN_GRID_SIZE - 1) / CHUNK_GRID);
+
     for (let gz = 0; gz < CHUNK_GRID; gz++) {
       const centerZ = -halfWorld + (gz + 0.5) * CHUNK_SIZE;
+      const izStart = Math.max(0, gz * texelsPerChunk - 1);
+      const izEnd = Math.min(
+        TERRAIN_GRID_SIZE - 1,
+        gz === CHUNK_GRID - 1 ? TERRAIN_GRID_SIZE - 1 : (gz + 1) * texelsPerChunk + 1
+      );
+
       for (let gx = 0; gx < CHUNK_GRID; gx++) {
         const centerX = -halfWorld + (gx + 0.5) * CHUNK_SIZE;
-        const mesh = new THREE.Mesh(this.lod0Geometry, this.material);
+        const ixStart = Math.max(0, gx * texelsPerChunk - 1);
+        const ixEnd = Math.min(
+          TERRAIN_GRID_SIZE - 1,
+          gx === CHUNK_GRID - 1 ? TERRAIN_GRID_SIZE - 1 : (gx + 1) * texelsPerChunk + 1
+        );
+
+        let minH = Number.POSITIVE_INFINITY;
+        let maxH = Number.NEGATIVE_INFINITY;
+        for (let iz = izStart; iz <= izEnd; iz++) {
+          const rowOffset = iz * TERRAIN_GRID_SIZE;
+          for (let ix = ixStart; ix <= ixEnd; ix++) {
+            const h = heightMap[rowOffset + ix];
+            if (Number.isFinite(h)) {
+              if (h < minH) minH = h;
+              if (h > maxH) maxH = h;
+            }
+          }
+        }
+        if (!Number.isFinite(minH) || !Number.isFinite(maxH)) {
+          minH = -20.0;
+          maxH = 290.0;
+        }
+
+        const chunkMinY = minH + SKIRT_DEPTH - 2.0;
+        const chunkMaxY = maxH + 3.0;
+        const localBox = new THREE.Box3(
+          new THREE.Vector3(-halfChunk, chunkMinY, -halfChunk),
+          new THREE.Vector3(halfChunk, chunkMaxY, halfChunk)
+        );
+        const localSphere = localBox.getBoundingSphere(new THREE.Sphere());
+        const worldBox = new THREE.Box3(
+          new THREE.Vector3(centerX - halfChunk, chunkMinY, centerZ - halfChunk),
+          new THREE.Vector3(centerX + halfChunk, chunkMaxY, centerZ + halfChunk)
+        );
+
+        const mesh = new BoundedTerrainMesh(this.lod0Geometry, this.material, localBox, localSphere);
+        mesh.layers.set(0);
+        mesh.frustumCulled = true;
         mesh.position.set(centerX, 0, centerZ);
         mesh.matrixAutoUpdate = true;
         this.group.add(mesh);
-        this.chunks.push({ mesh, centerX, centerZ, lod: 0 });
+        this.chunks.push({ mesh, worldBox, centerX, centerZ, maxY: chunkMaxY, lod: 0 });
       }
     }
   }
@@ -263,15 +331,40 @@ export class Terrain {
     return this.riverFlowTex;
   }
 
-  public update(cameraPosition: THREE.Vector3): void {
+  public getVisibleChunkCount(): number {
+    return this.visibleChunkCount;
+  }
+
+  public update(cameraPosition: THREE.Vector3, mainFrustum?: THREE.Frustum): void {
     if (this.disposed) return;
     const camX = cameraPosition.x;
+    const camY = cameraPosition.y;
     const camZ = cameraPosition.z;
     const lod0Sq = LOD0_SWITCH_DISTANCE * LOD0_SWITCH_DISTANCE;
     const lod1Sq = LOD1_SWITCH_DISTANCE * LOD1_SWITCH_DISTANCE;
+    let visibleCount = 0;
 
     for (let i = 0; i < this.chunks.length; i++) {
       const chunk = this.chunks[i];
+      const b = chunk.worldBox;
+      const nearX = camX < b.min.x ? b.min.x : camX > b.max.x ? b.max.x : camX;
+      const nearZ = camZ < b.min.z ? b.min.z : camZ > b.max.z ? b.max.z : camZ;
+      const nearestHorizDist = Math.hypot(camX - nearX, camZ - nearZ);
+      const maxRayY = (chunk.maxY - camY) / Math.max(1.0, nearestHorizDist);
+
+      const hiddenByFog =
+        (nearestHorizDist > HORIZON_FOG_DIST && maxRayY < HORIZON_MAX_RAY_Y) ||
+        nearestHorizDist > FAR_TERRAIN_CUTOFF;
+
+      chunk.mesh.visible = !hiddenByFog;
+      if (hiddenByFog) {
+        continue;
+      }
+
+      if (!mainFrustum || mainFrustum.intersectsBox(b)) {
+        visibleCount++;
+      }
+
       const dx = camX - chunk.centerX;
       const dz = camZ - chunk.centerZ;
       const distSq = dx * dx + dz * dz;
@@ -286,6 +379,8 @@ export class Terrain {
               : this.lod2Geometry;
       }
     }
+
+    this.visibleChunkCount = visibleCount;
   }
 
   public setQualityPreset(preset: QualityPresetConfig): void {

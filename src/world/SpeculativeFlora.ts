@@ -9,6 +9,12 @@ import type { SharedUniformsContext, SharedUniformsMap } from '../core/SharedUni
 import type { TerrainData } from '../core/TerrainData';
 import { WATER_LEVEL, WORLD_SIZE } from '../core/WorldConstants';
 import { sampleTreeTrunkSurface, type TreeAnchor } from './Foliage';
+import {
+  applySpatialChunkDensity,
+  buildSpatialInstancedChunks,
+  updateSpatialChunkVisibility,
+  type SpatialChunkEntry
+} from './SpatialChunking';
 import type { Terrain } from './Terrain';
 
 interface SpeculativeUniforms extends SharedUniformsMap {
@@ -25,6 +31,21 @@ interface ParticleUniforms extends SharedUniformsMap {
 
 const HALF_WORLD = WORLD_SIZE * 0.5;
 const TOTAL_PARTICLE_CAPACITY = 3400;
+const SPEC_CHUNK_GRID = 6;
+const WATER_SPORE_MAX_DIST_SQ = 360.0 * 360.0;
+
+interface LocalParticleBatch {
+  readonly geom: THREE.InstancedBufferGeometry;
+  readonly mesh: THREE.Mesh;
+  readonly fullCount: number;
+}
+
+interface SporeChunkEntry {
+  readonly geom: THREE.InstancedBufferGeometry;
+  readonly mesh: THREE.Mesh;
+  readonly worldBox: THREE.Box3;
+  readonly fullCount: number;
+}
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -483,14 +504,30 @@ function buildParticleGeometry(): THREE.InstancedBufferGeometry {
   return geom;
 }
 
+function createParticleQuadGeometry(
+  pData: Float32Array,
+  pParams: Float32Array,
+  boundingSphere: THREE.Sphere
+): THREE.InstancedBufferGeometry {
+  const geom = buildParticleGeometry();
+  geom.setAttribute('aParticleData', new THREE.InstancedBufferAttribute(pData, 4));
+  geom.setAttribute('aParticleParams', new THREE.InstancedBufferAttribute(pParams, 4));
+  geom.boundingSphere = boundingSphere;
+  return geom;
+}
+
 export class SpeculativeFlora {
   public readonly group: THREE.Group;
 
+  private readonly shared: SharedUniformsContext;
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.ShaderMaterial[] = [];
-  private readonly meshes: THREE.Mesh[] = [];
-  private readonly scalableInstancedMeshes: Array<{ mesh: THREE.InstancedMesh; fullCount: number }> = [];
-  private readonly particleGeometry: THREE.InstancedBufferGeometry;
+  private readonly spatialChunks: SpatialChunkEntry[] = [];
+  private readonly particleGeometries: THREE.InstancedBufferGeometry[] = [];
+  private pollenBatch: LocalParticleBatch | null = null;
+  private fireflyBatch: LocalParticleBatch | null = null;
+  private readonly sporeChunks: SporeChunkEntry[] = [];
+  private visibleChunkCount = 0;
 
   private disposed = false;
 
@@ -502,6 +539,7 @@ export class SpeculativeFlora {
     shared: SharedUniformsContext,
     preset: QualityPresetConfig
   ) {
+    this.shared = shared;
     this.group = new THREE.Group();
     this.group.name = 'LumynsSpeculativeFlora';
 
@@ -538,7 +576,6 @@ export class SpeculativeFlora {
     this.buildWaterLilies(terrainData, seedRng.fork('water-lilies'), makeSpecMat(4.0, 195.0, 310.0, false, THREE.DoubleSide), preset);
 
     // GPU Atmospheric Particles (borrowed read-only height & waterDepth textures from Terrain)
-    this.particleGeometry = buildParticleGeometry();
     this.buildAtmosphericParticles(terrainData, terrain, seedRng.fork('particles'), shared, preset);
   }
 
@@ -547,27 +584,27 @@ export class SpeculativeFlora {
     material: THREE.ShaderMaterial,
     matrices: THREE.Matrix4[],
     preset: QualityPresetConfig,
-    scaleByDensity: boolean
+    scaleByDensity: boolean,
+    maxDistance: number,
+    windPadding: number
   ): void {
     if (matrices.length === 0) {
       baseGeom.dispose();
       return;
     }
 
-    const mesh = new THREE.InstancedMesh(baseGeom, material, matrices.length);
-    mesh.frustumCulled = false;
-    for (let i = 0; i < matrices.length; i++) {
-      mesh.setMatrixAt(i, matrices[i]);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.count = scaleByDensity ? Math.floor(matrices.length * preset.grassDensityScale) : matrices.length;
-
     this.geometries.push(baseGeom);
-    this.group.add(mesh);
-    this.meshes.push(mesh);
-    if (scaleByDensity) {
-      this.scalableInstancedMeshes.push({ mesh, fullCount: matrices.length });
-    }
+    this.spatialChunks.push(
+      ...buildSpatialInstancedChunks(baseGeom, material, matrices, {
+        gridCount: SPEC_CHUNK_GRID,
+        maxDistance,
+        layer: 1,
+        densityScale: preset.grassDensityScale,
+        scaleByDensity,
+        windPadding,
+        group: this.group
+      })
+    );
   }
 
   private buildTreeFungi(
@@ -608,7 +645,7 @@ export class SpeculativeFlora {
       }
     }
 
-    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, false);
+    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, false, 350.0, 0.5);
   }
 
   private buildLuminousReeds(
@@ -713,7 +750,7 @@ export class SpeculativeFlora {
       tryPlaceReed(wx, wz, 0.85, 1.35);
     }
 
-    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true);
+    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 420.0, 1.0);
   }
 
   private buildSporeBlossoms(
@@ -808,7 +845,7 @@ export class SpeculativeFlora {
       }
     }
 
-    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true);
+    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 395.0, 0.6);
   }
 
   private buildWildflowerClusters(
@@ -897,7 +934,7 @@ export class SpeculativeFlora {
       }
     }
 
-    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true);
+    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 285.0, 0.8);
   }
 
   private buildWaterLilies(
@@ -974,7 +1011,7 @@ export class SpeculativeFlora {
       }
     }
 
-    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true);
+    this.createSpecInstancedMesh(baseGeom, material, matrices, preset, true, 320.0, 0.6);
   }
 
   private buildAtmosphericParticles(
@@ -984,9 +1021,6 @@ export class SpeculativeFlora {
     shared: SharedUniformsContext,
     preset: QualityPresetConfig
   ): void {
-    const pData = new Float32Array(TOTAL_PARTICLE_CAPACITY * 4);
-    const pParams = new Float32Array(TOTAL_PARTICLE_CAPACITY * 4);
-
     // Pre-collect shoreline positions for Kind 2 (rising nocturnal luminescent spores near water)
     const shoreAnchors: Array<{ x: number; z: number }> = [];
     const riverNodes = terrainData.riverPath;
@@ -1015,6 +1049,25 @@ export class SpeculativeFlora {
       }
     }
 
+    const pollenData: number[] = [];
+    const pollenParams: number[] = [];
+    const fireflyData: number[] = [];
+    const fireflyParams: number[] = [];
+    const sporeBuckets = new Map<
+      number,
+      {
+        data: number[];
+        params: number[];
+        minX: number;
+        maxX: number;
+        minY: number;
+        maxY: number;
+        minZ: number;
+        maxZ: number;
+      }
+    >();
+    const cellSize = WORLD_SIZE / SPEC_CHUNK_GRID;
+
     // Interleave 9 pollen (45%), 6 fireflies (30%), 5 water spores (25%) per 20-particle block
     for (let i = 0; i < TOTAL_PARTICLE_CAPACITY; i++) {
       const slotMod = i % 20;
@@ -1025,47 +1078,53 @@ export class SpeculativeFlora {
         kind = 2.0;
       }
 
-      const off = i * 4;
       if (kind === 0.0) {
-        pData[off] = rng.range(0.0, 96.0);
-        pData[off + 1] = rng.range(0.0, 96.0);
-        pData[off + 2] = rng.next();
-        pData[off + 3] = 0.0;
-
-        pParams[off] = rng.range(0.052, 0.092);
-        pParams[off + 1] = rng.range(0.65, 1.35);
-        pParams[off + 2] = rng.next();
-        pParams[off + 3] = rng.next();
+        pollenData.push(rng.range(0.0, 96.0), rng.range(0.0, 96.0), rng.next(), 0.0);
+        pollenParams.push(rng.range(0.052, 0.092), rng.range(0.65, 1.35), rng.next(), rng.next());
       } else if (kind === 1.0) {
-        pData[off] = rng.range(0.0, 104.0);
-        pData[off + 1] = rng.range(0.0, 104.0);
-        pData[off + 2] = rng.next();
-        pData[off + 3] = 1.0;
-
-        pParams[off] = rng.range(0.044, 0.086);
-        pParams[off + 1] = rng.range(0.70, 1.45);
-        pParams[off + 2] = rng.next();
-        pParams[off + 3] = rng.next();
+        fireflyData.push(rng.range(0.0, 104.0), rng.range(0.0, 104.0), rng.next(), 1.0);
+        fireflyParams.push(rng.range(0.044, 0.086), rng.range(0.70, 1.45), rng.next(), rng.next());
       } else {
         const anchor =
           shoreAnchors.length > 0
             ? shoreAnchors[i % shoreAnchors.length]
             : { x: terrainData.deepWaterZone.centerX, z: terrainData.deepWaterZone.centerZ };
-        pData[off] = anchor.x + rng.range(-3.5, 3.5);
-        pData[off + 1] = anchor.z + rng.range(-3.5, 3.5);
-        pData[off + 2] = rng.next();
-        pData[off + 3] = 2.0;
+        const sx = anchor.x + rng.range(-3.5, 3.5);
+        const sz = anchor.z + rng.range(-3.5, 3.5);
+        const phase = rng.next();
+        const sizeM = rng.range(0.036, 0.072);
+        const speed = rng.range(0.75, 1.35);
+        const hueMix = rng.next();
+        const heightSeed = rng.next();
 
-        pParams[off] = rng.range(0.036, 0.072);
-        pParams[off + 1] = rng.range(0.75, 1.35);
-        pParams[off + 2] = rng.next();
-        pParams[off + 3] = rng.next();
+        const gx = Math.max(0, Math.min(SPEC_CHUNK_GRID - 1, Math.floor((sx + HALF_WORLD) / cellSize)));
+        const gz = Math.max(0, Math.min(SPEC_CHUNK_GRID - 1, Math.floor((sz + HALF_WORLD) / cellSize)));
+        const key = gz * SPEC_CHUNK_GRID + gx;
+        let bucket = sporeBuckets.get(key);
+        if (!bucket) {
+          bucket = {
+            data: [],
+            params: [],
+            minX: sx,
+            maxX: sx,
+            minY: Number.POSITIVE_INFINITY,
+            maxY: Number.NEGATIVE_INFINITY,
+            minZ: sz,
+            maxZ: sz
+          };
+          sporeBuckets.set(key, bucket);
+        }
+        const groundY = Math.max(terrainData.sampleHeight(sx, sz), WATER_LEVEL);
+        bucket.data.push(sx, sz, phase, 2.0);
+        bucket.params.push(sizeM, speed, hueMix, heightSeed);
+        if (sx < bucket.minX) bucket.minX = sx;
+        if (sx > bucket.maxX) bucket.maxX = sx;
+        if (sz < bucket.minZ) bucket.minZ = sz;
+        if (sz > bucket.maxZ) bucket.maxZ = sz;
+        if (groundY < bucket.minY) bucket.minY = groundY;
+        if (groundY + 7.5 > bucket.maxY) bucket.maxY = groundY + 7.5;
       }
     }
-
-    this.particleGeometry.setAttribute('aParticleData', new THREE.InstancedBufferAttribute(pData, 4));
-    this.particleGeometry.setAttribute('aParticleParams', new THREE.InstancedBufferAttribute(pParams, 4));
-    this.particleGeometry.instanceCount = Math.floor(TOTAL_PARTICLE_CAPACITY * preset.grassDensityScale);
 
     const uniforms: ParticleUniforms = {
       ...shared.uniforms,
@@ -1085,25 +1144,136 @@ export class SpeculativeFlora {
     });
     this.materials.push(particleMat);
 
-    const particleMesh = new THREE.Mesh(this.particleGeometry, particleMat);
-    particleMesh.layers.set(1);
-    particleMesh.frustumCulled = false;
-    particleMesh.renderOrder = 5;
-    this.group.add(particleMesh);
-    this.meshes.push(particleMesh);
+    const sp = terrainData.spawnPoint;
+    if (pollenData.length > 0) {
+      const fullCount = pollenData.length / 4;
+      const geom = createParticleQuadGeometry(
+        new Float32Array(pollenData),
+        new Float32Array(pollenParams),
+        new THREE.Sphere(new THREE.Vector3(sp.x, sp.y + 4.0, sp.z), 85.0)
+      );
+      geom.instanceCount = Math.floor(fullCount * preset.grassDensityScale);
+      this.particleGeometries.push(geom);
+
+      const mesh = new THREE.Mesh(geom, particleMat);
+      mesh.layers.set(1);
+      mesh.frustumCulled = true;
+      mesh.renderOrder = 5;
+      this.group.add(mesh);
+      this.pollenBatch = { geom, mesh, fullCount };
+    }
+
+    if (fireflyData.length > 0) {
+      const fullCount = fireflyData.length / 4;
+      const geom = createParticleQuadGeometry(
+        new Float32Array(fireflyData),
+        new Float32Array(fireflyParams),
+        new THREE.Sphere(new THREE.Vector3(sp.x, sp.y + 4.0, sp.z), 92.0)
+      );
+      geom.instanceCount = Math.floor(fullCount * preset.grassDensityScale);
+      this.particleGeometries.push(geom);
+
+      const mesh = new THREE.Mesh(geom, particleMat);
+      mesh.layers.set(1);
+      mesh.frustumCulled = true;
+      mesh.renderOrder = 5;
+      this.group.add(mesh);
+      this.fireflyBatch = { geom, mesh, fullCount };
+    }
+
+    for (const bucket of sporeBuckets.values()) {
+      const fullCount = bucket.data.length / 4;
+      if (fullCount === 0) continue;
+      const worldBox = new THREE.Box3(
+        new THREE.Vector3(bucket.minX - 5.0, bucket.minY - 1.0, bucket.minZ - 5.0),
+        new THREE.Vector3(bucket.maxX + 5.0, bucket.maxY + 1.0, bucket.maxZ + 5.0)
+      );
+      const geom = createParticleQuadGeometry(
+        new Float32Array(bucket.data),
+        new Float32Array(bucket.params),
+        worldBox.getBoundingSphere(new THREE.Sphere())
+      );
+      geom.boundingBox = worldBox.clone();
+      geom.instanceCount = Math.floor(fullCount * preset.grassDensityScale);
+      this.particleGeometries.push(geom);
+
+      const mesh = new THREE.Mesh(geom, particleMat);
+      mesh.layers.set(1);
+      mesh.frustumCulled = true;
+      mesh.renderOrder = 5;
+      this.group.add(mesh);
+      this.sporeChunks.push({ geom, mesh, worldBox, fullCount });
+    }
+  }
+
+  public getVisibleChunkCount(): number {
+    return this.visibleChunkCount;
   }
 
   public setQualityPreset(preset: QualityPresetConfig): void {
     if (this.disposed) return;
-    for (let i = 0; i < this.scalableInstancedMeshes.length; i++) {
-      const entry = this.scalableInstancedMeshes[i];
-      entry.mesh.count = Math.floor(entry.fullCount * preset.grassDensityScale);
+    applySpatialChunkDensity(this.spatialChunks, preset.grassDensityScale);
+    if (this.pollenBatch) {
+      this.pollenBatch.geom.instanceCount = Math.floor(this.pollenBatch.fullCount * preset.grassDensityScale);
     }
-    this.particleGeometry.instanceCount = Math.floor(TOTAL_PARTICLE_CAPACITY * preset.grassDensityScale);
+    if (this.fireflyBatch) {
+      this.fireflyBatch.geom.instanceCount = Math.floor(this.fireflyBatch.fullCount * preset.grassDensityScale);
+    }
+    for (let i = 0; i < this.sporeChunks.length; i++) {
+      const entry = this.sporeChunks[i];
+      entry.geom.instanceCount = Math.floor(entry.fullCount * preset.grassDensityScale);
+    }
   }
 
-  public update(_cameraPosition: THREE.Vector3): void {
-    // GPU particles wrap around uPlayerPos and fade by cameraPosition in shaders
+  public update(cameraPosition: THREE.Vector3, mainFrustum?: THREE.Frustum): void {
+    if (this.disposed) return;
+
+    let visible = updateSpatialChunkVisibility(this.spatialChunks, cameraPosition, mainFrustum);
+
+    const u = this.shared.uniforms;
+    const bio = u.uBioluminescence.value;
+    const sunY = u.uSunDir.value.y;
+
+    if (this.pollenBatch) {
+      if (this.pollenBatch.geom.boundingSphere) {
+        this.pollenBatch.geom.boundingSphere.center.copy(cameraPosition);
+      }
+      const pollenActive = bio < 0.60 && sunY > -0.025 && this.pollenBatch.geom.instanceCount > 0;
+      this.pollenBatch.mesh.visible = pollenActive;
+      if (pollenActive) visible++;
+    }
+
+    const nightSporesActive = bio > 0.17;
+    if (this.fireflyBatch) {
+      if (this.fireflyBatch.geom.boundingSphere) {
+        this.fireflyBatch.geom.boundingSphere.center.copy(cameraPosition);
+      }
+      const fireflyActive = nightSporesActive && this.fireflyBatch.geom.instanceCount > 0;
+      this.fireflyBatch.mesh.visible = fireflyActive;
+      if (fireflyActive) visible++;
+    }
+
+    const camX = cameraPosition.x;
+    const camZ = cameraPosition.z;
+    for (let i = 0; i < this.sporeChunks.length; i++) {
+      const chunk = this.sporeChunks[i];
+      if (!nightSporesActive || chunk.geom.instanceCount <= 0) {
+        chunk.mesh.visible = false;
+        continue;
+      }
+      const b = chunk.worldBox;
+      const nearX = camX < b.min.x ? b.min.x : camX > b.max.x ? b.max.x : camX;
+      const nearZ = camZ < b.min.z ? b.min.z : camZ > b.max.z ? b.max.z : camZ;
+      const dx = camX - nearX;
+      const dz = camZ - nearZ;
+      const active = dx * dx + dz * dz <= WATER_SPORE_MAX_DIST_SQ;
+      chunk.mesh.visible = active;
+      if (active && (!mainFrustum || mainFrustum.intersectsBox(b))) {
+        visible++;
+      }
+    }
+
+    this.visibleChunkCount = visible;
   }
 
   public dispose(): void {
@@ -1115,21 +1285,23 @@ export class SpeculativeFlora {
     }
     this.group.clear();
 
-    for (let i = 0; i < this.meshes.length; i++) {
-      const m = this.meshes[i];
-      if (m instanceof THREE.InstancedMesh) {
-        m.dispose();
-      }
+    for (let i = 0; i < this.spatialChunks.length; i++) {
+      this.spatialChunks[i].mesh.dispose();
     }
-    this.meshes.length = 0;
-    this.scalableInstancedMeshes.length = 0;
+    this.spatialChunks.length = 0;
+    this.sporeChunks.length = 0;
+    this.pollenBatch = null;
+    this.fireflyBatch = null;
 
     for (let i = 0; i < this.geometries.length; i++) {
       this.geometries[i].dispose();
     }
     this.geometries.length = 0;
 
-    this.particleGeometry.dispose();
+    for (let i = 0; i < this.particleGeometries.length; i++) {
+      this.particleGeometries[i].dispose();
+    }
+    this.particleGeometries.length = 0;
 
     // Note: Do NOT dispose borrowed Terrain heightTex / waterDepthTex
     for (let i = 0; i < this.materials.length; i++) {

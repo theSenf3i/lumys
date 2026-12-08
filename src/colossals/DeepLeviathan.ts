@@ -1033,4 +1033,17 @@ export class DeepLeviathan extends ColossalBase {
     this.spineNodes[1].getWorldPosition(this.tmpAhead);
     return out.copy(this.tmpAhead);
   }
+
+  public override getWorldCullingSphere(out = this.cullingSphere): THREE.Sphere {
+    out.center.addVectors(this.solvedNodeWorld[0], this.solvedNodeWorld[7]).multiplyScalar(0.5);
+    let maxDistSq = 0.0;
+    for (let i = 0; i < this.solvedNodeWorld.length; i++) {
+      const dSq = out.center.distanceToSquared(this.solvedNodeWorld[i]);
+      if (dSq > maxDistSq) {
+        maxDistSq = dSq;
+      }
+    }
+    out.radius = Math.sqrt(maxDistSq) + 65.0;
+    return out;
+  }
 }
