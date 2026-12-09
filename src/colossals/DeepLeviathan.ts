@@ -96,6 +96,8 @@ export class DeepLeviathan extends ColossalBase {
   private readonly tmpUp = new THREE.Vector3();
   private readonly tmpMat4 = new THREE.Matrix4();
   private readonly tmpInvRootQuat = new THREE.Quaternion();
+  private readonly tmpGazeEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly tmpGazeQuat = new THREE.Quaternion();
 
   private readonly targetNodeWorld: THREE.Vector3[] = [];
   private readonly solvedNodeWorld: THREE.Vector3[] = [];
@@ -104,8 +106,10 @@ export class DeepLeviathan extends ColossalBase {
   constructor(context: ColossalSpawnContext) {
     super(context, 'deep_leviathan', 90.0);
     this.canGaze = false;
-    this.maxGazeYaw = 0.0;
-    this.maxGazePitch = 0.0;
+    this.canGazeUnderwater = true;
+    this.underwaterGazeRange = 220.0;
+    this.maxGazeYaw = 0.85;
+    this.maxGazePitch = 0.48;
     this.setRoamingDuration(
       context.debugMode ? 160.0 : this.rng.range(45.0, 65.0)
     );
@@ -166,13 +170,13 @@ export class DeepLeviathan extends ColossalBase {
       this.spineNodes.push(node);
     }
 
-    // Recessed glowing amber-cyan lateral eyes + graceful trailing sensory barbels mounted on head node 0
-    const eyesMesh = new THREE.Mesh(
-      this.trackGeometry(this.buildEyesGeometry()),
+    // Sculpted ancient oceanic face of awe: wide luminous sapphire-gold eyes, brow crests, cheek ridges & crown plates
+    const headFeaturesMesh = new THREE.Mesh(
+      this.trackGeometry(this.buildHeadFeaturesGeometry()),
       eyeMaterial
     );
-    eyesMesh.frustumCulled = false;
-    this.spineNodes[0].add(eyesMesh);
+    headFeaturesMesh.frustumCulled = false;
+    this.spineNodes[0].add(headFeaturesMesh);
 
     const barbelsMesh = new THREE.Mesh(
       this.trackGeometry(this.buildSensoryBarbelsGeometry()),
@@ -305,39 +309,104 @@ export class DeepLeviathan extends ColossalBase {
     this.currentPitch = this.state === 'entering' ? -0.26 : 0.0;
     this.root.rotation.set(0, this.currentYaw, 0, 'YXZ');
     this.updateCurvedSwimSpine(0);
+    this.updateEyeStateUniform(this.eyeUniforms, 0.0, {
+      phaseOffset: 2.7,
+      blinkPeriod: 8.6,
+      blinkDuration: 0.46,
+      upperLidRest: 0.22,
+      pulseRate: 0.78
+    });
+    this.updateEyeStateUniform(this.uniforms, 0.0, {
+      phaseOffset: 2.7,
+      blinkPeriod: 8.6,
+      blinkDuration: 0.46,
+      upperLidRest: 0.22,
+      pulseRate: 0.78
+    });
     this.root.updateMatrixWorld(true);
   }
 
-  private buildEyesGeometry(): THREE.BufferGeometry {
+  private buildHeadFeaturesGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    // Calm recessed glowing amber-cyan lateral eyes nestled under overhanging brow shields (local to spineNodes[0] at restZ = 7.5)
+    // 1. Wide contemplative ancient oceanic eyes (local to spineNodes[0] at restZ = 7.5)
     for (const side of [-1, 1]) {
-      builder.appendSculptedEllipsoid(
-        side * 2.42,
-        0.58,
-        1.85,
-        0.44,
-        0.38,
-        0.62,
-        7,
-        9,
-        (_nx, _ny, _nz, px, py, pz) => ({
-          x: px,
-          y: py,
-          z: pz,
-          zone: 3.0,
-          bio: 0.96,
-          ao: 0.96,
+      builder.appendExpressiveEye({
+        cx: side * 2.38,
+        cy: 0.62,
+        cz: 1.88,
+        gazeDirX: side * 0.80,
+        gazeDirY: 0.04,
+        gazeDirZ: 0.60,
+        radiusX: 0.86,
+        radiusY: 0.72,
+        depth: 0.44,
+        lidZone: 1.0,
+        upperLidCover: 0.22,
+        lowerLidCover: 0.16,
+        browTilt: side * 0.08,
+        lidThickness: 0.16,
+        socketRimScale: 1.32,
+        bioMask: 0.96
+      });
+
+      // 2. Arched supraorbital mineral brow crests framing quiet cosmic wonder
+      builder.appendLoftedTube(12, 8, (t) => {
+        const arc = Math.sin(t * Math.PI);
+        return {
+          x: side * (1.15 * (1.0 - t) + 2.95 * t + arc * 0.52),
+          y: 1.55 * (1.0 - t) + 1.15 * t + arc * 0.42,
+          z: 3.85 * (1.0 - t) - 1.35 * t,
+          rx: 0.44 * (0.45 + 0.55 * arc),
+          rz: 0.36 * (0.45 + 0.55 * arc),
+          zone: 1.0,
+          bio: 0.36 * arc,
+          ao: clampNum(0.56 + 0.34 * arc, 0.44, 0.94),
           wave: 0.0
-        })
-      );
+        };
+      });
+
+      // 3. Graceful swept zygomatic cheek ridges beneath the orbital sockets
+      builder.appendLoftedTube(10, 7, (t) => {
+        const arc = Math.sin(t * Math.PI);
+        return {
+          x: side * (1.95 * (1.0 - t) + 3.05 * t + arc * 0.24),
+          y: -0.32 * (1.0 - t) - 0.52 * t + arc * 0.14,
+          z: 3.60 * (1.0 - t) - 1.65 * t,
+          rx: 0.34 * (0.42 + 0.58 * arc),
+          rz: 0.28 * (0.42 + 0.58 * arc),
+          zone: 1.0,
+          bio: 0.22 * arc,
+          ao: clampNum(0.48 + 0.32 * arc, 0.38, 0.88),
+          wave: 0.0
+        };
+      });
     }
+
+    // 4. Layered dorsal cranial armor crown plates
+    const crownSpecs: Array<[number, number, number, number, number]> = [
+      [3.3, 1.85, 0.72, 0.38, 0.85],
+      [2.0, 2.25, 1.08, 0.48, 1.05],
+      [0.7, 2.52, 1.24, 0.52, 1.15],
+      [-0.6, 2.72, 1.32, 0.54, 1.20]
+    ];
+    for (const [cz, cy, rx, ry, rz] of crownSpecs) {
+      builder.appendSculptedEllipsoid(0, cy, cz, rx, ry, rz, 6, 8, (nx, ny, _nz, px, py, pz) => ({
+        x: px,
+        y: py + (ny > 0.3 ? Math.exp(-nx * nx * 6.0) * 0.16 : 0.0),
+        z: pz - Math.max(0.0, ny) * 0.32,
+        zone: 1.0,
+        bio: ny > 0.35 ? 0.30 : 0.0,
+        ao: clampNum(0.52 + 0.38 * (ny * 0.5 + 0.5), 0.40, 0.94),
+        wave: 0.0
+      }));
+    }
+
     return builder.toBufferGeometry();
   }
 
   private buildSensoryBarbelsGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    // 2 pairs of graceful flowing sensory barbels / whisker ribbons trailing from the noble snout & lower jaw
+    // 3 pairs of graceful flowing sensory barbels / whisker ribbons trailing from snout, mid-jaw & chin
     const specs: Array<{
       x0: number;
       y0: number;
@@ -347,10 +416,12 @@ export class DeepLeviathan extends ColossalBase {
       outX: number;
       dropY: number;
     }> = [
-      { x0: -1.65, y0: -0.35, z0: 3.9, len: 11.4, r0: 0.34, outX: -3.2, dropY: -1.4 },
-      { x0: 1.65, y0: -0.35, z0: 3.9, len: 11.4, r0: 0.34, outX: 3.2, dropY: -1.4 },
-      { x0: -2.15, y0: -0.82, z0: 2.2, len: 8.6, r0: 0.26, outX: -2.6, dropY: -1.9 },
-      { x0: 2.15, y0: -0.82, z0: 2.2, len: 8.6, r0: 0.26, outX: 2.6, dropY: -1.9 }
+      { x0: -1.65, y0: -0.35, z0: 3.9, len: 12.2, r0: 0.35, outX: -3.5, dropY: -1.4 },
+      { x0: 1.65, y0: -0.35, z0: 3.9, len: 12.2, r0: 0.35, outX: 3.5, dropY: -1.4 },
+      { x0: -2.15, y0: -0.82, z0: 2.2, len: 9.4, r0: 0.27, outX: -2.9, dropY: -1.9 },
+      { x0: 2.15, y0: -0.82, z0: 2.2, len: 9.4, r0: 0.27, outX: 2.9, dropY: -1.9 },
+      { x0: -1.10, y0: -1.32, z0: 2.8, len: 6.8, r0: 0.20, outX: -1.8, dropY: -2.1 },
+      { x0: 1.10, y0: -1.32, z0: 2.8, len: 6.8, r0: 0.20, outX: 1.8, dropY: -2.1 }
     ];
 
     for (const b of specs) {
@@ -583,6 +654,103 @@ export class DeepLeviathan extends ColossalBase {
       builder.addTriangle(topR0, topR1, topL1);
     }
 
+    // 3. 14 Overlapping Sculpted Dorsal Carapace Plates along spine (wave = 0.0 -> pure 8-node spine skinning)
+    for (let p = 0; p < 14; p++) {
+      const pf = p / 13;
+      const pz = 4.5 - pf * 36.0;
+      const prof = evalLeviathanBodyProfile(pz);
+      const s = 1.0 - pf * 0.42;
+      builder.appendSculptedEllipsoid(
+        0,
+        prof.yOffset + prof.ry * 0.84,
+        pz,
+        1.55 * s,
+        0.58 * s,
+        1.75 * s,
+        6,
+        8,
+        (nx, ny, _nz, px, py, pz2) => ({
+          x: px,
+          y: py + (ny > 0.35 ? Math.exp(-nx * nx * 6.0) * 0.22 * s : 0.0),
+          z: pz2 - Math.max(0.0, ny) * 0.45 * s,
+          zone: 1.0,
+          bio: ny > 0.4 ? 0.26 : 0.0,
+          ao: clampNum(0.46 + 0.46 * (ny * 0.5 + 0.5), 0.34, 0.94),
+          wave: 0.0
+        })
+      );
+    }
+
+    // 4. 5 Pairs of Articulated Throat Gill-Slit Vents with subtle inner bioluminescence
+    const gillZs = [4.6, 3.7, 2.8, 1.9, 1.0];
+    for (const side of [-1, 1]) {
+      for (let g = 0; g < gillZs.length; g++) {
+        const gzCenter = gillZs[g];
+        // Outer mineral gill arch
+        builder.appendLoftedTube(7, 6, (t) => {
+          const gz = gzCenter - t * 0.45;
+          const prof = evalLeviathanBodyProfile(gz);
+          const ang = -0.35 - t * 0.65;
+          const radScale = 1.015;
+          return {
+            x: side * Math.cos(ang) * prof.rx * radScale,
+            y: prof.yOffset + Math.sin(ang) * prof.ry * radScale,
+            z: gz,
+            rx: 0.16 * (0.55 + 0.45 * Math.sin(t * Math.PI)),
+            rz: 0.14 * (0.55 + 0.45 * Math.sin(t * Math.PI)),
+            zone: 1.0,
+            bio: 0.14,
+            ao: 0.38,
+            wave: 0.0
+          };
+        });
+        // Inner luminous gill slit lumen
+        builder.appendLoftedTube(6, 5, (t) => {
+          const gz = gzCenter - 0.12 - t * 0.36;
+          const prof = evalLeviathanBodyProfile(gz);
+          const ang = -0.38 - t * 0.56;
+          const radScale = 0.985;
+          return {
+            x: side * Math.cos(ang) * prof.rx * radScale,
+            y: prof.yOffset + Math.sin(ang) * prof.ry * radScale,
+            z: gz,
+            rx: 0.09 * Math.sin(0.15 + t * 0.70 * Math.PI),
+            rz: 0.08,
+            zone: 2.0,
+            bio: 0.88,
+            ao: 0.92,
+            wave: 0.0
+          };
+        });
+      }
+
+      // 5. 18 Lateral-line bioluminescent sensory pearls along each flank
+      for (let lp = 0; lp < 18; lp++) {
+        const zPearl = 5.0 - lp * 2.15;
+        const prof = evalLeviathanBodyProfile(zPearl);
+        const rPearl = 0.22 * (1.0 - (lp / 18) * 0.45);
+        builder.appendSculptedEllipsoid(
+          side * prof.rx * 0.98,
+          prof.yOffset + 0.12,
+          zPearl,
+          rPearl * 0.78,
+          rPearl * 0.95,
+          rPearl * 1.25,
+          4,
+          6,
+          (_nx, _ny, _nz, px, py, pz2) => ({
+            x: px,
+            y: py,
+            z: pz2,
+            zone: 2.0,
+            bio: 0.94,
+            ao: 0.95,
+            wave: 0.0
+          })
+        );
+      }
+    }
+
     const geom = builder.toBufferGeometry();
     geom.boundingBox = new THREE.Box3(
       new THREE.Vector3(-28.0, -24.0, -52.0),
@@ -644,14 +812,42 @@ export class DeepLeviathan extends ColossalBase {
       }
     }
 
+    // 5 Sculpted 3D structural fin rays flexing in lockstep with leviathanFinWave
+    for (let rIdx = 0; rIdx < 5; rIdx++) {
+      const cRay = 0.18 + rIdx * 0.155;
+      const sEnd = 0.92 - rIdx * 0.04;
+      builder.appendLoftedTube(10, 5, (t) => {
+        const s = 0.06 + t * (sEnd - 0.06);
+        const x = sideSign * s * span;
+        const zLead = 0.85 * Math.sin(s * Math.PI * 0.72) - s * s * (span * 0.42);
+        const scallop = 1.0 + 0.08 * Math.sin(s * Math.PI * 6.0) * smoothstepNum(0.15, 0.90, s);
+        const localChord = chord * (1.0 - s * 0.64) * (0.85 + 0.25 * Math.sin(s * Math.PI * 0.85)) * scallop;
+        const z = zLead - localChord * cRay;
+        const airfoil = Math.sin(Math.pow(cRay, 0.62) * Math.PI);
+        const camber = airfoil * 0.58 * (1.0 - s * 0.78) - s * s * 0.65;
+        const rThick = Math.max(0.05, 0.20 * (1.0 - t * 0.72));
+        return {
+          x,
+          y: camber + rThick * 0.28,
+          z,
+          rx: rThick * 1.15,
+          rz: rThick * 0.75,
+          zone: 1.65,
+          bio: clampNum(0.30 + 0.62 * t, 0.0, 1.0),
+          ao: 0.82,
+          wave: clampNum(s * (0.45 + 0.55 * cRay), 0.0, 1.0)
+        };
+      });
+    }
+
     return builder.toBufferGeometry();
   }
 
   private buildCaudalFlukeGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    // Grand flowing crescent caudal fluke (16.4m tip-to-tip) with swept tips, central notch & ribbed rays
-    const spanSegs = 24;
-    const chordSegs = 10;
+    // Ornate multi-lobed crescent caudal fluke (16.4m tip-to-tip) with swept tips, secondary inner lobes & structural rays
+    const spanSegs = 28;
+    const chordSegs = 12;
     const baseV = builder.positions.length / 3;
     const stride = chordSegs + 1;
 
@@ -661,7 +857,9 @@ export class DeepLeviathan extends ColossalBase {
       const x = signedS * 8.2;
       const zLead = -Math.pow(s, 1.55) * 6.4;
       const centerNotch = 1.0 - 0.36 * Math.exp(-s * s * 36.0);
-      const localChord = 5.6 * (1.0 - s * 0.62) * centerNotch;
+      const innerLobe = 0.22 * Math.exp(-Math.pow((s - 0.36) / 0.14, 2.0));
+      const trailScallop = 1.0 + 0.08 * Math.sin(s * Math.PI * 8.0) * smoothstepNum(0.18, 0.92, s);
+      const localChord = 5.6 * (1.0 - s * 0.58 + innerLobe) * centerNotch * trailScallop;
       const zTrail = zLead - localChord;
       const rayRib = Math.pow(Math.abs(Math.sin(s * Math.PI * 6.0)), 4.0);
 
@@ -686,6 +884,35 @@ export class DeepLeviathan extends ColossalBase {
         const i3 = i2 + 1;
         builder.addTriangle(i0, i2, i1);
         builder.addTriangle(i1, i2, i3);
+      }
+    }
+
+    // 4 Pairs of 3D structural fluke rays synced with caudal wave
+    for (const side of [-1, 1]) {
+      for (let rIdx = 0; rIdx < 4; rIdx++) {
+        const sRay = 0.24 + rIdx * 0.20;
+        builder.appendLoftedTube(8, 5, (t) => {
+          const s = sRay * (0.25 + 0.75 * t);
+          const x = side * s * 8.2;
+          const zLead = -Math.pow(s, 1.55) * 6.4;
+          const centerNotch = 1.0 - 0.36 * Math.exp(-s * s * 36.0);
+          const innerLobe = 0.22 * Math.exp(-Math.pow((s - 0.36) / 0.14, 2.0));
+          const localChord = 5.6 * (1.0 - s * 0.58 + innerLobe) * centerNotch;
+          const c = 0.12 + t * 0.78;
+          const z = zLead - localChord * c;
+          const rThick = Math.max(0.05, 0.18 * (1.0 - t * 0.68));
+          return {
+            x,
+            y: rThick * 0.65,
+            z,
+            rx: rThick,
+            rz: rThick * 0.7,
+            zone: 1.65,
+            bio: clampNum(0.32 + 0.62 * t, 0.0, 1.0),
+            ao: 0.84,
+            wave: clampNum(0.25 * c + 0.75 * s * (0.55 + 0.45 * c), 0.0, 1.0)
+          };
+        });
       }
     }
 
@@ -770,9 +997,13 @@ export class DeepLeviathan extends ColossalBase {
       const latZ = tanX;
 
       let baseY: number;
-      if (this.state === 'roaming') {
+      if (this.state === 'roaming' || this.state === 'gazing') {
         const nodeArc = this.arcPhase + (ds / LEVIATHAN_CRUISE_SPEED) * arcOmega * 0.72;
         baseY = WATER_LEVEL - 0.80 + Math.sin(nodeArc) * 4.80;
+        if (this.gazeWeight > 0.01 && i <= 2) {
+          const eyeContactY = WATER_LEVEL - 4.50;
+          baseY += (eyeContactY - baseY) * this.gazeWeight * (i === 0 ? 0.65 : i === 1 ? 0.48 : 0.24);
+        }
         const depth = this.terrainData.sampleWaterDepth(curvePt.x, curvePt.z);
         const floorSafeY = WATER_LEVEL - Math.max(depth - 3.6, 1.6);
         baseY = Math.max(baseY, floorSafeY);
@@ -797,13 +1028,20 @@ export class DeepLeviathan extends ColossalBase {
     // 2. Enforce exact scaled segment lengths from chest root (node 1) outward with bend-angle guard (zero pinching)
     this.solvedNodeWorld[1].copy(this.targetNodeWorld[1]);
 
-    // Head node 0 forward from chest node 1
+    // Head node 0 forward from chest node 1, curved serenely toward submerged player during underwater gaze
     const headSegLen = (LEVIATHAN_REST_Z[0] - LEVIATHAN_REST_Z[1]) * LEVIATHAN_SCALE;
     this.tmpDirA.subVectors(this.targetNodeWorld[0], this.solvedNodeWorld[1]);
     if (this.tmpDirA.lengthSq() < 1e-6) {
       this.tmpDirA.set(Math.sin(this.currentYaw), 0, Math.cos(this.currentYaw));
     } else {
       this.tmpDirA.normalize();
+    }
+    const gazeYaw = clampNum(this.gazeYawOffset * this.gazeWeight, -this.maxGazeYaw, this.maxGazeYaw);
+    const gazePitch = clampNum(this.gazePitchOffset * this.gazeWeight, -this.maxGazePitch, this.maxGazePitch);
+    if (this.gazeWeight > 0.001) {
+      this.tmpGazeEuler.set(-gazePitch * 0.45, gazeYaw * 0.55, 0, 'YXZ');
+      this.tmpGazeQuat.setFromEuler(this.tmpGazeEuler);
+      this.tmpDirA.applyQuaternion(this.tmpGazeQuat).normalize();
     }
     this.solvedNodeWorld[0].copy(this.solvedNodeWorld[1]).addScaledVector(this.tmpDirA, headSegLen);
 
@@ -871,6 +1109,13 @@ export class DeepLeviathan extends ColossalBase {
 
       this.tmpMat4.makeBasis(this.tmpRight, this.tmpUp, this.tmpFwd);
       this.solvedNodeWorldQuat[i].setFromRotationMatrix(this.tmpMat4);
+
+      if (this.gazeWeight > 0.001 && (i === 0 || i === 1)) {
+        const frameScale = i === 0 ? 0.52 : 0.22;
+        this.tmpGazeEuler.set(-gazePitch * frameScale, gazeYaw * frameScale, 0, 'YXZ');
+        this.tmpGazeQuat.setFromEuler(this.tmpGazeEuler);
+        this.solvedNodeWorldQuat[i].premultiply(this.tmpGazeQuat);
+      }
     }
 
     // 4. Write root-local positions (normalized by LEVIATHAN_SCALE) & quaternions into spineNodes[0..7] and GPU uniforms
@@ -902,17 +1147,32 @@ export class DeepLeviathan extends ColossalBase {
 
   protected onUpdateSpecies(
     dt: number,
-    _elapsedTime: number,
+    elapsedTime: number,
     _playerPos: THREE.Vector3
   ): void {
     this.swimPhase += dt * 1.42;
     this.uniforms.uAnimPhase.value = this.swimPhase;
     this.eyeUniforms.uAnimPhase.value = this.swimPhase;
     this.finUniforms.uAnimPhase.value = this.swimPhase;
+    this.updateEyeStateUniform(this.eyeUniforms, elapsedTime, {
+      phaseOffset: 2.7,
+      blinkPeriod: 8.6,
+      blinkDuration: 0.46,
+      upperLidRest: 0.22,
+      pulseRate: 0.78
+    });
+    this.updateEyeStateUniform(this.uniforms, elapsedTime, {
+      phaseOffset: 2.7,
+      blinkPeriod: 8.6,
+      blinkDuration: 0.46,
+      upperLidRest: 0.22,
+      pulseRate: 0.78
+    });
 
     const lake = this.terrainData.deepWaterZone;
     const avgRadius = Math.max(30.0, (lake.radiusX + lake.radiusZ) * 0.5 * 0.70);
-    const omega = LEVIATHAN_CRUISE_SPEED / avgRadius;
+    const speedFactor = 1.0 - 0.62 * this.gazeWeight;
+    const omega = (LEVIATHAN_CRUISE_SPEED * speedFactor) / avgRadius;
     this.theta += this.angularDir * omega * dt;
 
     const pos = this.evalLakeCurve(this.theta);
@@ -945,14 +1205,17 @@ export class DeepLeviathan extends ColossalBase {
         this.state = 'roaming';
         this.arcPhase = 0.08;
       }
-    } else if (this.state === 'roaming') {
+    } else if (this.state === 'roaming' || this.state === 'gazing') {
       this.roamingTimeRemaining -= dt;
-      this.arcPhase += dt * ((Math.PI * 2.0) / LEVIATHAN_ARC_PERIOD);
+      this.arcPhase += dt * ((Math.PI * 2.0) / LEVIATHAN_ARC_PERIOD) * speedFactor;
       targetY = WATER_LEVEL - 0.80 + Math.sin(this.arcPhase) * 4.80;
+      if (this.gazeWeight > 0.01) {
+        targetY += (WATER_LEVEL - 4.50 - targetY) * this.gazeWeight * 0.55;
+      }
       const depth = this.terrainData.sampleWaterDepth(pos.x, pos.z);
       const floorSafeY = WATER_LEVEL - Math.max(depth - 3.6, 1.6);
       targetY = Math.max(targetY, floorSafeY);
-      targetPitch = -Math.cos(this.arcPhase) * 0.22;
+      targetPitch = -Math.cos(this.arcPhase) * 0.22 * (1.0 - 0.55 * this.gazeWeight);
 
       this.currentBodyY += (targetY - this.currentBodyY) * (1.0 - Math.exp(-dt * 2.0));
       this.currentPitch += (targetPitch - this.currentPitch) * (1.0 - Math.exp(-dt * 2.0));

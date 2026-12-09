@@ -400,12 +400,88 @@ export class TallStrider extends ColossalBase {
       wave: 0.0
     }));
 
+    // 4. Six Pairs of Sculpted Layered Rib-Cage Arches + Softly Glowing Heart-Core Moss
+    const ribZs = [-2.5, -1.4, -0.3, 0.8, 1.9, 3.0];
+    for (let rIdx = 0; rIdx < ribZs.length; rIdx++) {
+      const rzBase = ribZs[rIdx];
+      const ribEnv = Math.sin(((rIdx + 0.6) / (ribZs.length + 0.2)) * Math.PI);
+      const ribSpanX = 2.05 + ribEnv * 1.15;
+      for (const side of [-1, 1]) {
+        builder.appendLoftedTube(10, 6, (t) => {
+          const ang = -0.35 + t * Math.PI * 1.05;
+          const x = side * Math.sin(Math.max(0.08, ang)) * ribSpanX * (0.72 + 0.28 * Math.sin(t * Math.PI));
+          const y = 1.95 - Math.pow(t, 1.15) * 2.95 - (1.0 - ribEnv) * 0.35;
+          const z = rzBase - t * 0.55;
+          const rTube = 0.28 * (0.52 + 0.48 * Math.sin(t * Math.PI));
+          return {
+            x,
+            y,
+            z,
+            rx: rTube * 1.15,
+            rz: rTube * 0.78,
+            zone: 0.0,
+            bio: 0.14 * (1.0 - t),
+            ao: clampNum(0.52 + 0.36 * (1.0 - t * 0.65), 0.42, 0.90),
+            wave: 0.0
+          };
+        });
+      }
+    }
+
+    // Softly glowing heart-core moss nestled inside the lower rib-cage cavity
+    const heartMossSpecs: Array<[number, number, number, number]> = [
+      [0.0, -0.38, 0.3, 1.18],
+      [0.0, -0.44, 1.4, 1.32],
+      [0.0, -0.36, 2.4, 1.10]
+    ];
+    for (const [mx, my, mz, mr] of heartMossSpecs) {
+      builder.appendSculptedEllipsoid(mx, my, mz, mr * 1.12, mr * 0.78, mr * 1.25, 5, 7, (nx, ny, nz, px, py, pz) => {
+        const puff = 1.0 + 0.16 * Math.cos(nx * 4.5) * Math.sin(nz * 4.2);
+        return {
+          x: mx + (px - mx) * puff,
+          y: my + (py - my) * puff,
+          z: pz,
+          zone: 1.36,
+          bio: 0.92,
+          ao: clampNum(0.64 + 0.30 * (ny * 0.5 + 0.5), 0.52, 0.96),
+          wave: 0.0
+        };
+      });
+    }
+
+    // 5. Eight Sculpted Dorsal Spinal Ridge Plates along sinuous neck (synced with uNeckGaze wave)
+    for (let sIdx = 0; sIdx < 8; sIdx++) {
+      const tCurve = 0.52 + (sIdx / 7) * 0.42;
+      spineCurve.getPointAt(tCurve, ptTmp);
+      const wNeck = clampNum((ptTmp.y - STRIDER_NECK_BASE.y) / STRIDER_NECK_TIP_REL.y, 0.0, 1.0);
+      const sScale = 1.0 - wNeck * 0.48;
+      builder.appendSculptedEllipsoid(
+        ptTmp.x,
+        ptTmp.y,
+        ptTmp.z - 0.85 * sScale,
+        0.34 * sScale,
+        0.56 * sScale,
+        0.52 * sScale,
+        5,
+        6,
+        (_nx, ny, _nz, px, py, pz) => ({
+          x: px,
+          y: py,
+          z: pz,
+          zone: 1.0,
+          bio: 0.42 + 0.40 * wNeck,
+          ao: clampNum(0.58 + 0.32 * (ny * 0.5 + 0.5), 0.46, 0.94),
+          wave: wNeck
+        })
+      );
+    }
+
     return builder.toBufferGeometry();
   }
 
   private buildShoulderVeilsGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    // 14 graceful weeping-willow mourning ribbons draping softly from the bowed shoulder mantle & collar
+    // 14 graceful weeping-willow mourning ribbons + 6 inner luminous spirit-filaments draping from shoulder mantle
     const veilAnchors: Array<{ x: number; y: number; z: number; len: number; width: number; outX: number; outZ: number }> = [
       { x: -3.55, y: 1.35, z: 4.5, len: 12.2, width: 0.54, outX: -0.9, outZ: 0.3 },
       { x: 3.55, y: 1.35, z: 4.5, len: 12.2, width: 0.54, outX: 0.9, outZ: 0.3 },
@@ -420,7 +496,13 @@ export class TallStrider extends ColossalBase {
       { x: -1.45, y: 0.95, z: 5.5, len: 10.2, width: 0.46, outX: -0.4, outZ: 0.6 },
       { x: 1.45, y: 0.95, z: 5.5, len: 10.2, width: 0.46, outX: 0.4, outZ: 0.6 },
       { x: 0.0, y: 0.72, z: 5.9, len: 11.2, width: 0.52, outX: 0.0, outZ: 0.8 },
-      { x: 0.0, y: 0.40, z: -5.8, len: 8.8, width: 0.42, outX: 0.0, outZ: -0.8 }
+      { x: 0.0, y: 0.40, z: -5.8, len: 8.8, width: 0.42, outX: 0.0, outZ: -0.8 },
+      { x: -2.75, y: 0.78, z: 3.8, len: 14.2, width: 0.28, outX: -0.5, outZ: 0.25 },
+      { x: 2.75, y: 0.78, z: 3.8, len: 14.2, width: 0.28, outX: 0.5, outZ: 0.25 },
+      { x: -3.20, y: 0.62, z: 1.8, len: 14.8, width: 0.26, outX: -0.65, outZ: -0.2 },
+      { x: 3.20, y: 0.62, z: 1.8, len: 14.8, width: 0.26, outX: 0.65, outZ: -0.2 },
+      { x: -2.10, y: 0.55, z: -1.6, len: 11.6, width: 0.24, outX: -0.4, outZ: -0.4 },
+      { x: 2.10, y: 0.55, z: -1.6, len: 11.6, width: 0.24, outX: 0.4, outZ: -0.4 }
     ];
 
     for (let idx = 0; idx < veilAnchors.length; idx++) {
@@ -457,22 +539,30 @@ export class TallStrider extends ColossalBase {
 
   private buildHeadGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    // 1. Serene elongated sculpted head with calm sloped nasal bridge & dignified brow (zero horror)
-    builder.appendSculptedEllipsoid(0, 0.45, 1.35, 1.12, 1.18, 3.25, 14, 16, (nx, ny, nz, px, py, pz) => {
+    // 1. Serene elongated sculpted mask-like head with gentle orbital hollows & calm sloped nasal bridge (zero horror)
+    builder.appendSculptedEllipsoid(0, 0.45, 1.35, 1.12, 1.18, 3.25, 16, 18, (nx, ny, nz, px, py, pz) => {
       const snoutTaper = nz > 0.15 ? 1.0 - 0.42 * (nz - 0.15) : 1.0;
       const gracefulDip = nz > 0.30 ? -0.42 * Math.pow(nz - 0.30, 1.35) : 0.0;
       const crownRise = nz < -0.10 && ny > 0.12 ? 0.92 * smoothstepNum(-0.10, -0.65, nz) : 0.0;
+      const absNx = Math.abs(nx);
+      const orbitalHollow =
+        absNx > 0.55 && nz > 0.04 && nz < 0.56 && ny > -0.22 && ny < 0.46
+          ? smoothstepNum(0.55, 0.86, absNx) *
+            Math.exp(-Math.pow((nz - 0.28) / 0.16, 2.0)) *
+            Math.exp(-Math.pow((ny - 0.12) / 0.20, 2.0)) *
+            0.28
+          : 0.0;
       const cheekPlate =
-        Math.abs(nx) > 0.55 && ny < 0.10 && ny > -0.55 && nz > -0.35 && nz < 0.45
-          ? 0.22 * Math.sin(((nz + 0.35) / 0.80) * Math.PI)
+        absNx > 0.55 && ny < 0.10 && ny > -0.55 && nz > -0.35 && nz < 0.45
+          ? 0.24 * Math.sin(((nz + 0.35) / 0.80) * Math.PI)
           : 0.0;
       return {
-        x: px * snoutTaper + Math.sign(nx) * cheekPlate,
+        x: px * snoutTaper * (1.0 - orbitalHollow * 0.22) + Math.sign(nx) * cheekPlate,
         y: py + crownRise + gracefulDip,
         z: pz,
         zone: ny > 0.38 || nz < -0.35 ? 1.0 : 0.0,
         bio: nz > 0.25 && ny > 0.10 ? 0.45 : 0.18,
-        ao: clampNum(0.56 + 0.38 * (ny * 0.5 + 0.5), 0.44, 0.98),
+        ao: clampNum(0.56 + 0.38 * (ny * 0.5 + 0.5) - orbitalHollow * 0.45, 0.36, 0.98),
         wave: 0.0
       };
     });
@@ -495,7 +585,7 @@ export class TallStrider extends ColossalBase {
       };
     });
 
-    // 3. Twin downward-sweeping ceremonial diadem arcs flanking the crown
+    // 3. Twin downward-sweeping ceremonial diadem arcs + delicate secondary weeping crown filaments
     for (const side of [-1, 1]) {
       builder.appendLoftedTube(14, 8, (t) => ({
         x: side * (0.72 + Math.sin(t * Math.PI * 0.85) * 2.05 + t * 0.45),
@@ -508,29 +598,67 @@ export class TallStrider extends ColossalBase {
         ao: 0.88,
         wave: t
       }));
-    }
 
-    // 4. Gentle recessed glowing eyes (pale cyan-lavender, calm and benevolent)
-    for (const side of [-1, 1]) {
-      builder.appendSculptedEllipsoid(
-        side * 0.82,
-        0.52,
-        2.05,
-        0.24,
-        0.21,
-        0.30,
-        6,
-        8,
-        (_nx, _ny, _nz, px, py, pz) => ({
-          x: px,
-          y: py,
-          z: pz,
-          zone: 3.0,
-          bio: 0.94,
-          ao: 0.96,
+      builder.appendLoftedTube(10, 6, (t) => ({
+        x: side * (0.48 + Math.sin(t * Math.PI * 0.8) * 1.25 + t * 0.35),
+        y: 1.10 + Math.sin(t * Math.PI * 0.6) * 1.05 - t * t * 3.20,
+        z: -0.60 - t * 5.6,
+        rx: 0.18 * (1.0 - t * 0.82),
+        rz: 0.14 * (1.0 - t * 0.78),
+        zone: 2.0,
+        bio: 0.34 + 0.66 * t,
+        ao: 0.86,
+        wave: t
+      }));
+
+      // 4. Expressive sorrowful pale-lavender/silver eyes with heavy tranquil lids
+      builder.appendExpressiveEye({
+        cx: side * 0.94,
+        cy: 0.52,
+        cz: 2.15,
+        gazeDirX: side * 0.68,
+        gazeDirY: -0.08,
+        gazeDirZ: 0.73,
+        radiusX: 0.42,
+        radiusY: 0.34,
+        depth: 0.22,
+        lidZone: 0.0,
+        upperLidCover: 0.48,
+        lowerLidCover: 0.24,
+        browTilt: side * -0.22,
+        lidThickness: 0.09,
+        socketRimScale: 1.28,
+        bioMask: 0.94
+      });
+
+      // 5. Gentle downward-tilted inner melancholic brow arches
+      builder.appendLoftedTube(10, 7, (t) => {
+        const arc = Math.sin(t * Math.PI);
+        return {
+          x: side * (0.48 * (1.0 - t) + 1.18 * t + arc * 0.14),
+          y: 0.94 * (1.0 - t) + 0.56 * t + arc * 0.10,
+          z: 2.75 * (1.0 - t) + 1.35 * t,
+          rx: 0.17 * (0.45 + 0.55 * arc),
+          rz: 0.14 * (0.45 + 0.55 * arc),
+          zone: 0.0,
+          bio: 0.22 * (1.0 - t * 0.4),
+          ao: clampNum(0.56 + 0.30 * arc, 0.44, 0.88),
           wave: 0.0
-        })
-      );
+        };
+      });
+
+      // 6. Subtle luminous tear-channel markings descending gracefully beneath the eyes (wave = 0.0 stays anchored)
+      builder.appendLoftedTube(10, 6, (t) => ({
+        x: side * (0.78 + t * 0.08 + Math.sin(t * Math.PI) * 0.08),
+        y: 0.22 - t * 0.66,
+        z: 2.42 - t * 0.70,
+        rx: 0.075 * (1.0 - t * 0.45),
+        rz: 0.065 * (1.0 - t * 0.45),
+        zone: 2.40,
+        bio: 0.92,
+        ao: 0.95,
+        wave: 0.0
+      }));
     }
 
     return builder.toBufferGeometry();
@@ -538,7 +666,7 @@ export class TallStrider extends ColossalBase {
 
   private buildHeadVeilsGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    // Delicate weeping-willow mourning tendrils draping from lower jaw, cheeks & crown arches
+    // Delicate weeping-willow mourning tendrils + secondary inner spirit-filaments from jaw, cheeks & crown arches
     const strands: Array<{ x: number; y: number; z: number; len: number; halfW: number; outX: number; outZ: number }> = [
       { x: 0.0, y: -0.45, z: 2.2, len: 6.4, halfW: 0.28, outX: 0.0, outZ: 0.35 },
       { x: -0.68, y: -0.35, z: 1.4, len: 7.4, halfW: 0.30, outX: -0.45, outZ: 0.15 },
@@ -547,7 +675,9 @@ export class TallStrider extends ColossalBase {
       { x: 1.35, y: 0.85, z: -1.6, len: 9.8, halfW: 0.36, outX: 0.85, outZ: -0.45 },
       { x: -2.05, y: 0.55, z: -4.2, len: 10.6, halfW: 0.38, outX: -0.75, outZ: -0.65 },
       { x: 2.05, y: 0.55, z: -4.2, len: 10.6, halfW: 0.38, outX: 0.75, outZ: -0.65 },
-      { x: 0.0, y: 0.35, z: -5.4, len: 9.2, halfW: 0.34, outX: 0.0, outZ: -0.70 }
+      { x: 0.0, y: 0.35, z: -5.4, len: 9.2, halfW: 0.34, outX: 0.0, outZ: -0.70 },
+      { x: -0.42, y: -0.40, z: 0.6, len: 8.6, halfW: 0.18, outX: -0.22, outZ: -0.15 },
+      { x: 0.42, y: -0.40, z: 0.6, len: 8.6, halfW: 0.18, outX: 0.22, outZ: -0.15 }
     ];
 
     for (let idx = 0; idx < strands.length; idx++) {
@@ -614,8 +744,17 @@ export class TallStrider extends ColossalBase {
   private buildShinAndKneeCollarGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
     const rawL2 = STRIDER_L2 / STRIDER_SCALE;
-    // Sculpted knee joint sphere
+    // Sculpted knee joint sphere + anterior patellar knee shield cap & mossy collar accent
     builder.appendSculptedEllipsoid(0, 0, 0, 0.86, 0.88, 0.94, 8, 12);
+    builder.appendSculptedEllipsoid(0, 0.22, 0.82, 0.64, 0.88, 0.44, 6, 8, (_nx, ny, _nz, px, py, pz) => ({
+      x: px,
+      y: py,
+      z: pz,
+      zone: 1.0,
+      bio: 0.14,
+      ao: clampNum(0.56 + 0.34 * (ny * 0.5 + 0.5), 0.44, 0.94),
+      wave: 0.0
+    }));
 
     // Ornamental plated knee collar & ceremonial backward-swept spur (catches chiaroscuro cleanly)
     builder.appendLoftedTube(10, 12, (t) => {
@@ -737,15 +876,37 @@ export class TallStrider extends ColossalBase {
       };
     });
 
-    // Subtle cloven front hoof guard plates (+Z forward)
+    // Posterior fetlock joint knob & dewclaw spur
+    builder.appendSculptedEllipsoid(0, -rawL3 * 0.42, -0.48, 0.32, 0.38, 0.38, 6, 8, (_nx, ny, _nz, px, py, pz) => ({
+      x: px,
+      y: py,
+      z: pz,
+      zone: 1.0,
+      bio: 0.12,
+      ao: clampNum(0.48 + 0.32 * (ny * 0.5 + 0.5), 0.38, 0.86),
+      wave: 0.0
+    }));
+    builder.appendLoftedTube(5, 6, (t) => ({
+      x: 0,
+      y: -rawL3 * 0.46 - t * 0.65,
+      z: -0.58 - t * 0.46,
+      rx: 0.18 * (1.0 - t * 0.72),
+      rz: 0.18 * (1.0 - t * 0.72),
+      zone: 0.0,
+      bio: 0.0,
+      ao: 0.52,
+      wave: 0.0
+    }));
+
+    // Twin cloven front hoof guard plates (+Z forward) with crisp central cleft
     for (const side of [-1, 1]) {
       builder.appendSculptedEllipsoid(
-        side * 0.44,
+        side * 0.46,
         -rawL3 + 0.48,
-        0.72,
+        0.74,
         0.34,
-        0.48,
-        0.52,
+        0.50,
+        0.54,
         6,
         8,
         (_nx, ny, _nz, px, py, pz) => ({
@@ -984,6 +1145,13 @@ export class TallStrider extends ColossalBase {
     this.currentTorsoY = groundY + STRIDER_HIP_HEIGHT;
     this.root.position.set(this.tmpPos.x, this.currentTorsoY, this.tmpPos.z);
     this.root.rotation.set(0, this.currentYaw, 0);
+    this.updateEyeStateUniform(this.uniforms, 0.0, {
+      phaseOffset: 5.4,
+      blinkPeriod: 9.8,
+      blinkDuration: 0.56,
+      upperLidRest: 0.48,
+      pulseRate: 0.55
+    });
     this.root.updateMatrixWorld(true);
 
     const initialLead = this.computeStrideLead(this.currentSpeed) * 0.72;
@@ -1000,12 +1168,19 @@ export class TallStrider extends ColossalBase {
 
   protected onUpdateSpecies(
     dt: number,
-    _elapsedTime: number,
+    elapsedTime: number,
     _playerPos: THREE.Vector3
   ): void {
     this.strideClock += dt;
     this.uniforms.uAnimPhase.value = this.strideClock;
     this.veilUniforms.uAnimPhase.value = this.strideClock;
+    this.updateEyeStateUniform(this.uniforms, elapsedTime, {
+      phaseOffset: 5.4,
+      blinkPeriod: 9.8,
+      blinkDuration: 0.56,
+      upperLidRest: 0.48,
+      pulseRate: 0.55
+    });
 
     const speedFactor = this.state === 'gazing' ? 0.28 : 1.0;
     const targetSpeed = STRIDER_SPEED * speedFactor;

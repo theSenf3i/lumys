@@ -6,6 +6,7 @@ import colossalMistFragGlsl from '../shaders/colossalMist.frag.glsl';
 import type { SeedRNG } from '../core/SeedRNG';
 import type { SharedUniformsContext, SharedUniformsMap } from '../core/SharedUniforms';
 import type { TerrainData } from '../core/TerrainData';
+import { WATER_LEVEL } from '../core/WorldConstants';
 
 export type ColossalSpecies =
   | 'island_turtle'
@@ -903,6 +904,9 @@ export abstract class ColossalBase {
   protected focusedDwellTime = 0;
 
   protected canGaze = true;
+  protected canGazeUnderwater = false;
+  protected underwaterGazeRange = 220.0;
+  protected underwaterSubmersionMargin = 0.25;
   protected gazeWeight = 0;
   protected gazeYawOffset = 0;
   protected gazePitchOffset = 0;
@@ -962,6 +966,26 @@ export abstract class ColossalBase {
 
   public isGazeSupported(): boolean {
     return this.canGaze;
+  }
+
+  public isUnderwaterGazeSupported(): boolean {
+    return this.canGazeUnderwater;
+  }
+
+  protected isPlayerSubmergedInRange(playerPos: THREE.Vector3): boolean {
+    if (
+      !this.canGazeUnderwater ||
+      !Number.isFinite(playerPos.y) ||
+      playerPos.y >= WATER_LEVEL - this.underwaterSubmersionMargin
+    ) {
+      return false;
+    }
+    this.getHeadPosition(this.tmpHeadPos);
+    return this.tmpHeadPos.distanceTo(playerPos) <= this.underwaterGazeRange;
+  }
+
+  protected canGazeAtPlayer(playerPos: THREE.Vector3): boolean {
+    return this.canGaze || this.isPlayerSubmergedInRange(playerPos);
   }
 
   protected trackGeometry<T extends THREE.BufferGeometry>(geom: T): T {
@@ -1066,7 +1090,8 @@ export abstract class ColossalBase {
       opts.blinkPeriod ?? 7.6,
       opts.blinkDuration ?? 0.42
     );
-    const gazeActive = this.canGaze ? clampNum(this.gazeWeight, 0.0, 1.0) : 0.0;
+    const gazeActive =
+      this.canGaze || this.canGazeUnderwater ? clampNum(this.gazeWeight, 0.0, 1.0) : 0.0;
     const pulseRate = opts.pulseRate ?? 0.85;
     const safeTime = Number.isFinite(elapsedTime) ? elapsedTime : 0.0;
     const lifePulse = 0.5 + 0.5 * Math.sin(safeTime * pulseRate + opts.phaseOffset);
@@ -1076,7 +1101,7 @@ export abstract class ColossalBase {
 
   public triggerGaze(playerPos: THREE.Vector3, holdSeconds?: number): boolean {
     if (
-      !this.canGaze ||
+      !this.canGazeAtPlayer(playerPos) ||
       this.state === 'disposed' ||
       this.state === 'departing' ||
       this.state === 'entering'
@@ -1184,7 +1209,7 @@ export abstract class ColossalBase {
   }
 
   private updateGazeStateMachine(dt: number, playerPos: THREE.Vector3): void {
-    if (!this.canGaze) {
+    if (!this.canGaze && !this.canGazeUnderwater) {
       this.gazeWeight = 0;
       this.gazeYawOffset = 0;
       this.gazePitchOffset = 0;
@@ -1194,6 +1219,29 @@ export abstract class ColossalBase {
     }
 
     if (this.state === 'roaming') {
+      if (!this.canGaze) {
+        this.gazeCooldown = Math.max(0, this.gazeCooldown - dt);
+        const submergedNear = this.isPlayerSubmergedInRange(playerPos);
+        if (submergedNear) {
+          this.focusedDwellTime += dt;
+          if (
+            this.focusedDwellTime >= 1.0 &&
+            (!this.hasCompletedVisitGaze || this.gazeCooldown <= 0)
+          ) {
+            this.triggerGaze(playerPos, this.rng.range(6.6, 7.4));
+            return;
+          }
+        } else {
+          this.focusedDwellTime = Math.max(0, this.focusedDwellTime - dt * 0.8);
+        }
+
+        const decay = 1.0 - Math.exp(-dt * 0.85);
+        this.gazeWeight += (0.0 - this.gazeWeight) * decay;
+        this.gazeYawOffset += (0.0 - this.gazeYawOffset) * decay;
+        this.gazePitchOffset += (0.0 - this.gazePitchOffset) * decay;
+        return;
+      }
+
       if (this.focused) {
         this.focusedDwellTime += dt;
       } else {
@@ -1233,6 +1281,9 @@ export abstract class ColossalBase {
     }
 
     if (this.state === 'gazing') {
+      if (!this.canGaze && !this.isPlayerSubmergedInRange(playerPos)) {
+        this.gazeReturning = true;
+      }
       if (!this.gazeReturning) {
         this.updateGazeTargets(playerPos, dt);
         const blendIn = 1.0 - Math.exp(-dt * 0.95);

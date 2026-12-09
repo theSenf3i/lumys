@@ -283,11 +283,22 @@ vec3 evalStriderAlbedo(vec3 localPos, vec3 N, float matZone, float waveCoord, fl
   float brush = triplanarBrush(localPos * 0.14, N);
   float strata = kappaBrushPatch(vec2(localPos.y * 0.16, (localPos.x + localPos.z) * 0.14));
 
+  if (matZone > 2.32 && matZone < 2.48) {
+    // Luminous pale silver-lavender/cyan tear-channel markings descending beneath Penthos's eyes
+    return mix(colWillowLavender * 1.16, srgbToLinear(vec3(0.76, 0.95, 1.0)), 0.45);
+  }
+
   if (matZone > 1.5 && matZone < 2.5) {
     // Weeping-willow mourning tendrils & ceremonial crown plumes
     vec3 veilBase = mix(colMossDeep * 1.25, colWillowSage, smoothstep(0.18, 0.74, brush));
     vec3 veilTip = mix(colWillowSage, colWillowLavender, 0.55 + 0.35 * smoothstep(0.35, 0.85, strata));
     return mix(veilBase, veilTip, smoothstep(0.08, 0.88, waveCoord));
+  }
+
+  if (matZone > 1.25 && matZone <= 1.48) {
+    // Softly glowing heart-core moss nestled inside Penthos's rib-cage cavity
+    vec3 coreMoss = mix(colMossLit, colWillowSage, smoothstep(0.20, 0.72, strata));
+    return mix(coreMoss, colWillowLavender * 1.12, smoothstep(0.25, 0.78, brush));
   }
 
   if (matZone > 0.75 && matZone <= 1.5) {
@@ -412,15 +423,15 @@ vec3 evalExpressiveEye(
     colPupil = srgbToLinear(vec3(0.0824, 0.0941, 0.1882));
     colLimbal = srgbToLinear(vec3(0.1490, 0.2275, 0.3961));
     colSclera = srgbToLinear(vec3(0.3608, 0.4157, 0.5490));
-    colLid = srgbToLinear(vec3(0.1490, 0.2275, 0.3961));
+    colLid = mix(srgbToLinear(vec3(0.6902, 0.6784, 0.6314)), srgbToLinear(vec3(0.1490, 0.2275, 0.3961)), 0.45);
   } else {
-    colOuterIris = srgbToLinear(vec3(0.9490, 0.6510, 0.2863));
-    colMidIris = srgbToLinear(vec3(0.1961, 0.9373, 0.8784));
-    colInnerIris = srgbToLinear(vec3(1.0000, 0.8941, 0.5412));
+    colOuterIris = srgbToLinear(vec3(0.1451, 0.4902, 0.8627));
+    colMidIris = srgbToLinear(vec3(0.2471, 0.9216, 0.8471));
+    colInnerIris = srgbToLinear(vec3(1.0000, 0.8431, 0.4471));
     colPupil = srgbToLinear(vec3(0.0314, 0.0941, 0.1490));
     colLimbal = srgbToLinear(vec3(0.0627, 0.1961, 0.3137));
     colSclera = srgbToLinear(vec3(0.2431, 0.3882, 0.4706));
-    colLid = srgbToLinear(vec3(0.0314, 0.1490, 0.2353));
+    colLid = srgbToLinear(vec3(0.0627, 0.1961, 0.3137));
   }
 
   float irisBand = smoothstep(0.30, 0.72, r);
@@ -448,10 +459,13 @@ vec3 evalExpressiveEye(
   vec3 halfVec = halfLen > 1e-4 ? halfRaw / halfLen : vec3(0.0, 1.0, 0.0);
   float corSpec = safePow(saturate(dot(N, halfVec)), 76.0) * (1.0 - lidMask);
   float corFresnel = safePow(1.0 - saturate(dot(N, V)), 3.2) * 0.22 * (1.0 - lidMask);
+  float tearSheen = (species > 1.5 && species < 2.5)
+    ? (1.0 - lidMask) * smoothstep(-0.18, -0.56, p.y) * (1.0 - smoothstep(0.58, 0.88, abs(p.x))) * 0.24
+    : 0.0;
   float catch1 = 1.0 - smoothstep(0.05, 0.14, length(p - vec2(0.18, 0.16)));
   float catch2 = (1.0 - smoothstep(0.03, 0.08, length(p - vec2(-0.18, -0.18)))) * 0.55;
   vec3 catchTint = mix(srgbToLinear(vec3(0.78, 0.88, 1.0)), srgbToLinear(vec3(1.0, 0.96, 0.88)), sunVis);
-  outSpecGlow = catchTint * (corSpec * 0.95 + corFresnel + (catch1 + catch2) * 0.72) * (1.0 - lidMask);
+  outSpecGlow = catchTint * (corSpec * 0.95 + corFresnel + tearSheen + (catch1 + catch2) * 0.72) * (1.0 - lidMask);
 
   outIrisEmit = (0.24 + 0.20 * eyeState.y + 0.08 * eyeState.z) * (1.0 - lidMask) * irisMask;
 
@@ -600,9 +614,13 @@ void main() {
     wetSpec = uSunColor * min(uSunIntensity, 2.2) * spec;
   }
 
+  float penthosDayShimmer = (uSpecies > 1.5 && uSpecies < 2.5)
+    ? (step(2.32, matZone) * step(matZone, 2.48) + 0.65 * step(1.25, matZone) * step(matZone, 1.48)) * 0.18 * useAlbedo
+    : 0.0;
+
   vec3 litColor = shadowAlbedo * (directSun * mix(0.74, 1.0, ao) + directMoon * ao + ambientLight * ao)
     + albedo * sssGlow * ao * useSSS
-    + albedo * eyeIrisEmit
+    + albedo * (eyeIrisEmit + penthosDayShimmer)
     + eyeSpecGlow
     + wetSpec;
 
@@ -641,17 +659,20 @@ void main() {
       float eyeBlinkOpen = matZone >= 3.15 ? (1.0 - uEyeState.x) * (0.80 + 0.14 * uEyeState.z) : 1.0;
       effectiveBio = skyRayBio * eyeBlinkOpen;
     } else if (uSpecies < 2.5) {
-      // Penthos: delicate teardrop pale cyan & lavender-silver veining along neck, crown & weeping willow tendrils
+      // Penthos: delicate teardrop pale cyan & lavender-silver veining along neck, crown, tear channels & weeping willow tendrils
       float tearDrop = smoothstep(0.60, 0.84, noise3D(vec3(vLocalPos.x * 1.8, vLocalPos.y * 0.24 - uTime * 0.08, vLocalPos.z * 1.4)));
       float fineStreak = 1.0 - smoothstep(0.03, 0.15, abs(fbm2DPainterly(vec2(vLocalPos.y * 0.22, vLocalPos.x * 1.25)) - 0.5));
       float dorsalFacing = smoothstep(-0.20, 0.55, N.y + abs(N.z) * 0.30);
       float neckFlecks = rawBioMask * (tearDrop * 0.56 + fineStreak * 0.40) * dorsalFacing;
       float willowGlow = rawBioMask * smoothstep(1.45, 2.35, matZone) * (0.45 + 0.55 * waveCoord);
-      float eyeGlow = rawBioMask * step(2.5, matZone);
-      effectiveBio = max(max(neckFlecks, willowGlow), eyeGlow);
+      float tearChannelGlow = rawBioMask * step(2.32, matZone) * step(matZone, 2.48) * 0.92;
+      float heartCoreGlow = rawBioMask * step(1.25, matZone) * step(matZone, 1.48) * 0.78;
+      float eyeBlinkOpen = matZone >= 3.15 ? (1.0 - uEyeState.x) * (0.78 + 0.22 * uEyeState.y + 0.10 * uEyeState.z) : 1.0;
+      float eyeGlow = rawBioMask * step(2.5, matZone) * eyeBlinkOpen;
+      effectiveBio = max(max(max(neckFlecks, willowGlow), max(tearChannelGlow, heartCoreGlow)), eyeGlow);
       lavenderShift = smoothstep(0.15, 0.85, waveCoord) * 0.68 + 0.28;
     } else {
-      // Thaumas: constellation flank bands, glowing barbel tips, ribbed sail edges & serene amber-cyan eyes
+      // Thaumas: constellation flank bands, glowing barbel tips, ribbed sail edges & serene sapphire-gold eyes
       if (matZone < 0.75) {
         float latBand = 1.0 - smoothstep(0.06, 0.52, abs(N.y));
         float latDots = smoothstep(0.62, 0.82, noise3D(vec3(vLocalPos.x * 0.58, vLocalPos.y * 0.90, vLocalPos.z * 0.42))) * latBand;
@@ -666,8 +687,9 @@ void main() {
         effectiveBio = max(crestRim, finVeins);
         amberShift = smoothstep(0.75, 0.98, waveCoord) * 0.36;
       } else {
-        effectiveBio = rawBioMask;
-        amberShift = 0.72;
+        float eyeBlinkOpen = matZone >= 3.15 ? (1.0 - uEyeState.x) * (0.80 + 0.24 * uEyeState.y + 0.12 * uEyeState.z) : 1.0;
+        effectiveBio = rawBioMask * eyeBlinkOpen;
+        amberShift = 0.52 + 0.25 * uEyeState.y;
       }
     }
 
