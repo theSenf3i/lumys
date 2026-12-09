@@ -159,5 +159,13 @@ void main() {
   // Keep a soft mist-veiled trace of solar radiance glowing through low-elevation dawn/sunset mist
   finalSky += sunRadiance * (1.0 - horizonBlend) * 0.32 * smoothstep(-0.02, 0.10, viewDir.y);
 
+  // When submerged underwater, blend horizon/below-surface rays into serene underwater fog
+  if (uUnderwater > 0.001) {
+    vec3 uwSkyFog = computeUnderwaterFogColor(viewDir);
+    float uwSnell = smoothstep(0.45, 0.78, viewDir.y);
+    vec3 uwSkyTinted = mix(uwSkyFog, finalSky * vec3(0.58, 0.88, 0.94), uwSnell * 0.72);
+    finalSky = mix(finalSky, uwSkyTinted, uUnderwater);
+  }
+
   gl_FragColor = vec4(max(finalSky, vec3(0.0)), 1.0);
 }

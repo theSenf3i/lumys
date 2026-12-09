@@ -36,6 +36,8 @@ export interface SharedUniformsMap {
   uWindStrength: THREE.IUniform<number>;
   uPlayerPos: THREE.IUniform<THREE.Vector3>;
   uWaterLevel: THREE.IUniform<number>;
+  uUnderwater: THREE.IUniform<number>;
+  uSubmersionDepth: THREE.IUniform<number>;
   uResolution: THREE.IUniform<THREE.Vector2>;
   uQualityLevel: THREE.IUniform<number>;
   uRipples: THREE.IUniform<THREE.Vector4[]>;
@@ -70,6 +72,8 @@ export class SharedUniformsContext {
       uWindStrength: { value: 0.55 },
       uPlayerPos: { value: new THREE.Vector3(0, PLAYER_EYE_HEIGHT, 0) },
       uWaterLevel: { value: WATER_LEVEL },
+      uUnderwater: { value: 0.0 },
+      uSubmersionDepth: { value: 0.0 },
       uResolution: { value: new THREE.Vector2(Math.max(1, width), Math.max(1, height)) },
       uQualityLevel: { value: 1.0 },
       uRipples: { value: ripples }

@@ -24,6 +24,8 @@ uniform vec2 uWindDir;
 uniform float uWindStrength;
 uniform vec3 uPlayerPos;
 uniform float uWaterLevel;
+uniform float uUnderwater;
+uniform float uSubmersionDepth;
 uniform vec2 uResolution;
 uniform float uQualityLevel;
 uniform vec4 uRipples[MAX_RIPPLES];

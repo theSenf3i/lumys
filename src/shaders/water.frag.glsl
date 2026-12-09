@@ -93,13 +93,58 @@ void main() {
 
   vec3 N = normalize(vec3(waveGrad.x + rippleGrad.x, 1.0, waveGrad.y + rippleGrad.y));
 
-  // Dark-mirror Kappa water troughs (#061A20 / #0D1E3B) vs luminous turquoise-emerald shallows (#147A74)
   float sunVis = smoothstep(-0.08, 0.12, uSunDir.y);
   float moonVis = smoothstep(-0.05, 0.25, uMoonDir.y) * (1.0 - sunVis * 0.86);
   vec3 colMoonSilver = srgbToLinear(vec3(0.7843, 0.8627, 0.9490));
   vec3 colShallowTurq = srgbToLinear(vec3(0.0784, 0.4863, 0.4549));  // #147C74 luminous turquoise-emerald shallow
   vec3 colDeepGlass = srgbToLinear(vec3(0.0235, 0.1020, 0.1255));    // #061A20 rich dark obsidian-emerald mirror
   vec3 colDeepIndigo = srgbToLinear(vec3(0.0510, 0.1176, 0.2314));   // #0D1E3B dark indigo glass
+
+  // Underwater underside rendering: rippled cerulean/emerald ceiling + Snell's window refraction sheen
+  if (!gl_FrontFacing || uUnderwater > 0.5) {
+    vec3 upRay = -V;
+    float cosUp = saturate(dot(N, upRay));
+    // Snell's window critical angle for water (~48.6 deg -> cos ~ 0.66), gently rippled by surface waves
+    float snellWindow = smoothstep(0.52, 0.74, cosUp);
+
+    vec3 colCerulean = srgbToLinear(vec3(0.16, 0.62, 0.72));
+    vec3 colEmeraldSheen = srgbToLinear(vec3(0.06, 0.36, 0.44));
+    vec3 colNightAqua = srgbToLinear(vec3(0.04, 0.20, 0.28));
+
+    vec3 skyCeiling = mix(colNightAqua, colCerulean, 0.24 + 0.76 * sunVis);
+    skyCeiling = mix(skyCeiling, uAmbientSkyColor * 0.95 + colShallowTurq * 0.45, 0.45 * sunVis);
+    skyCeiling += colMoonSilver * moonVis * 0.24;
+
+    // Total internal reflection sheen outside Snell's window
+    float rippleShimmer = smoothstep(0.28, 0.85, advectedWaveHeight(vWorldPos.xz * 1.45, flow));
+    vec3 tirMirror = mix(colDeepGlass * 1.4, colEmeraldSheen, 0.48 + 0.35 * sunVis);
+    tirMirror += colShallowTurq * rippleShimmer * (0.18 + 0.26 * sunVis + 0.12 * uBioluminescence);
+
+    vec3 underColor = mix(tirMirror, skyCeiling, snellWindow);
+
+    // Refracted solar & lunar shimmer streaming through Snell's window
+    vec3 refractedSunDir = normalize(vec3(uSunDir.x * 0.75, max(uSunDir.y, 0.18), uSunDir.z * 0.75));
+    float sunThrough = safePow(saturate(dot(normalize(upRay + vec3(N.x, 0.0, N.z) * 0.25), refractedSunDir)), 28.0);
+    float sunBroad = safePow(saturate(dot(upRay, refractedSunDir)), 5.0);
+    underColor += mix(uSunColor, colCerulean * 1.6, 0.28) * min(uSunIntensity, 2.0) * sunVis *
+      (sunThrough * 1.15 + sunBroad * 0.28) * (0.35 + 0.65 * snellWindow);
+
+    vec3 refractedMoonDir = normalize(vec3(uMoonDir.x * 0.75, max(uMoonDir.y, 0.22), uMoonDir.z * 0.75));
+    float moonThrough = safePow(saturate(dot(upRay, refractedMoonDir)), 22.0);
+    underColor += colMoonSilver * moonVis * moonThrough * 0.65 * (0.4 + 0.6 * snellWindow);
+
+    // Soft bright Fresnel ring right along the Snell's window rim
+    float snellRim = smoothstep(0.46, 0.62, cosUp) * (1.0 - smoothstep(0.64, 0.80, cosUp));
+    underColor += mix(colShallowTurq, colCerulean * 1.35, sunVis) * snellRim * (0.28 + 0.22 * rippleShimmer);
+
+    // Keep translucent inside Snell's window so sky/sun shine through, richer mirror outside
+    float underAlpha = mix(0.84, 0.42, snellWindow) * edgeAlpha;
+    vec3 foggedUnder = applyAtmosphericFog(underColor, vWorldPos, cameraPosition);
+    gl_FragColor = vec4(foggedUnder, underAlpha);
+    return;
+  }
+
+  // Dark-mirror Kappa water troughs (#061A20 / #0D1E3B) vs luminous turquoise-emerald shallows (#147A74)
 
   vec2 refractedXZ = vWorldPos.xz + N.xz * min(waterDepth * 0.55, 0.95);
   float bedFade = 1.0 - smoothstep(10.0, 44.0, viewDist);

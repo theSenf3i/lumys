@@ -30,6 +30,9 @@ const SHIMMER_WORKLET_PROCESSOR_NAME = 'lumyns-shimmer-pitch-shifter';
 const SHIMMER_FEEDBACK_MAX = 0.42;
 const SHIMMER_FEEDBACK_DEFAULT = 0.34;
 const FOCUS_MUSIC_DUCK_GAIN = Math.pow(10.0, -2.5 / 20.0); // -2.5 dB (~0.749894)
+const AIR_LPF_HZ = 20000.0;
+const UNDERWATER_LPF_SHALLOW_HZ = 680.0;
+const UNDERWATER_LPF_DEEP_HZ = 480.0;
 
 const SHIMMER_WORKLET_CODE = `
 class LumynsShimmerPitchShifter extends AudioWorkletProcessor {
@@ -208,10 +211,12 @@ export class AudioEngine {
 
   private preMasterSumGain: GainNode | null = null;
   private masterHpf: BiquadFilterNode | null = null;
+  private underwaterLpf: BiquadFilterNode | null = null;
   private glueCompressor: DynamicsCompressorNode | null = null;
   private brickwallLimiter: DynamicsCompressorNode | null = null;
   private masterCeilingShaper: WaveShaperNode | null = null;
   private masterGain: GainNode | null = null;
+  private lastUnderwaterCutoffHz = AIR_LPF_HZ;
 
   // Shared Noise Buffers
   private pinkNoiseBuffer: AudioBuffer | null = null;
@@ -415,6 +420,13 @@ export class AudioEngine {
     initParam(this.masterHpf.Q, 0.707, now);
     this.registry.trackParam(this.masterHpf.frequency);
 
+    this.underwaterLpf = this.registry.trackNode(ctx.createBiquadFilter());
+    this.underwaterLpf.type = 'lowpass';
+    initParam(this.underwaterLpf.frequency, AIR_LPF_HZ, now);
+    initParam(this.underwaterLpf.Q, 0.72, now);
+    this.registry.trackParam(this.underwaterLpf.frequency);
+    this.lastUnderwaterCutoffHz = AIR_LPF_HZ;
+
     this.glueCompressor = this.registry.trackNode(ctx.createDynamicsCompressor());
     initParam(this.glueCompressor.threshold, -16.0, now);
     initParam(this.glueCompressor.knee, 22.0, now);
@@ -438,7 +450,8 @@ export class AudioEngine {
     this.registry.trackParam(this.masterGain.gain);
 
     this.preMasterSumGain.connect(this.masterHpf);
-    this.masterHpf.connect(this.glueCompressor);
+    this.masterHpf.connect(this.underwaterLpf);
+    this.underwaterLpf.connect(this.glueCompressor);
     this.glueCompressor.connect(this.brickwallLimiter);
     this.brickwallLimiter.connect(this.masterCeilingShaper);
     this.masterCeilingShaper.connect(this.masterGain);
@@ -988,6 +1001,20 @@ export class AudioEngine {
     const bio = u.uBioluminescence.value;
     const windStrength = u.uWindStrength.value;
     const sunElevY = u.uSunDir.value.y;
+    const submersionDepth = clampFinite(u.uSubmersionDepth.value, 0.0, 128.0, 0.0);
+    const isSubmerged = u.uUnderwater.value > 0.5 || submersionDepth > 1e-3;
+
+    if (this.underwaterLpf) {
+      const now = this.ctx.currentTime;
+      const depthT = smoothstep(0.0, 4.5, submersionDepth);
+      const targetHz = isSubmerged
+        ? UNDERWATER_LPF_SHALLOW_HZ -
+          (UNDERWATER_LPF_SHALLOW_HZ - UNDERWATER_LPF_DEEP_HZ) * depthT
+        : AIR_LPF_HZ;
+      const tau = isSubmerged ? 0.14 : 0.055;
+      setTargetSafe(this.underwaterLpf.frequency, targetHz, now, tau, AIR_LPF_HZ);
+      this.lastUnderwaterCutoffHz = targetHz;
+    }
 
     this.etherealMusic?.update(dt, tod, bio);
     this.ambience3D?.update(
@@ -997,7 +1024,8 @@ export class AudioEngine {
       sunElevY,
       params.terrainData,
       this.lastListenerForward,
-      this.lastListenerUp
+      this.lastListenerUp,
+      isSubmerged ? Math.max(0.01, submersionDepth) : 0.0
     );
     this.footsteps?.sweepRetiring();
     const colossals = params.colossalDirector?.getActiveColossals() ?? [];
@@ -1119,6 +1147,9 @@ export class AudioEngine {
         z: this.lastListenerPos.z
       },
       nearestWaterDistance: this.ambience3D?.getNearestWaterDistance() ?? null,
+      underwaterFilterHz: this.underwaterLpf
+        ? finiteOr(this.underwaterLpf.frequency.value, this.lastUnderwaterCutoffHz)
+        : this.lastUnderwaterCutoffHz,
       focusTargetId: this.focusTargetId,
       focused: this.focused,
       musicInBreathOfSilence: this.etherealMusic?.getInBreathOfSilence() ?? false,
@@ -1207,6 +1238,8 @@ export class AudioEngine {
 
     this.preMasterSumGain = null;
     this.masterHpf = null;
+    this.underwaterLpf = null;
+    this.lastUnderwaterCutoffHz = AIR_LPF_HZ;
     this.glueCompressor = null;
     this.brickwallLimiter = null;
     this.masterCeilingShaper = null;

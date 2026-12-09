@@ -36,11 +36,14 @@ void main() {
   float camDist = length(viewVec);
   float camDistXZ = length(vWorldPos.xz - cameraPosition.xz);
   vec3 V = camDist > 1e-4 ? viewVec / camDist : vec3(0.0, 1.0, 0.0);
-  bool isReflectionPass = cameraPosition.y < uWaterLevel;
+  bool isReflectionPass = (cameraPosition.y < uWaterLevel) && (uUnderwater < 0.5);
 
   float edgeDist = max(abs(vWorldPos.x), abs(vWorldPos.z));
   if (edgeDist >= 995.0 || (camDist >= 422.0 && vWorldPos.y < 275.0)) {
-    gl_FragColor = vec4(computeFogScatterColor(-V), 1.0);
+    vec3 farCol = uUnderwater > 0.5
+      ? computeUnderwaterFogColor(-V)
+      : computeFogScatterColor(-V);
+    gl_FragColor = vec4(farCol, 1.0);
     return;
   }
 

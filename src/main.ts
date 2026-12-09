@@ -14,10 +14,13 @@ import type { FocusStateSnapshot } from './player/ColossalFocus';
 import type { PlayerInputState, PlayerStateSnapshot } from './player/FirstPersonController';
 import { FocusHint } from './ui/FocusHint';
 import {
+  DEFAULT_CAMERA_SENSITIVITY,
   MinimalMenu,
   getPtBrPhaseName,
+  loadPersistedCameraSensitivity,
   loadPersistedQuality,
   loadPersistedVolumes,
+  savePersistedCameraSensitivity,
   savePersistedQuality,
   savePersistedVolumes
 } from './ui/MinimalMenu';
@@ -35,6 +38,7 @@ export interface UiStateSnapshot {
   timeFormatted: string;
   phaseName: string;
   timePaused: boolean;
+  cameraSensitivity: number;
 }
 
 export interface LumynsDebugColossalSummary {
@@ -77,6 +81,10 @@ export interface LumynsDebugState {
   activeColossals: LumynsDebugColossalSummary[];
   audio: AudioStateSnapshot;
   player: PlayerStateSnapshot;
+  cameraSensitivity: number;
+  isSwimming: boolean;
+  isUnderwater: boolean;
+  submersionDepth: number;
   focus: FocusStateSnapshot;
   ui: UiStateSnapshot;
 }
@@ -92,6 +100,7 @@ export interface LumynsDebugApi {
   ) => void;
   setTimeOfDay: (value: number, pauseCycle?: boolean) => void;
   setQualityPreset: (name: QualityPresetName) => void;
+  setCameraSensitivity: (value: number) => number;
   addRipple: (x: number, z: number, strength?: number) => void;
   generateValley: (seed?: string) => Promise<boolean>;
   sampleHeight: (x: number, z: number) => number | null;
@@ -232,6 +241,10 @@ function bootstrap(): void {
   if (persistedVolumes) {
     engine.getAudioEngine().setVolumes(persistedVolumes);
   }
+  const persistedSensitivity = loadPersistedCameraSensitivity();
+  engine
+    .getPlayerController()
+    .setLookSensitivity(persistedSensitivity ?? DEFAULT_CAMERA_SENSITIVITY);
 
   const timeParam = params.get('t');
   if (timeParam !== null) {
@@ -269,6 +282,7 @@ function bootstrap(): void {
     if (open) {
       menuRef.setCurrentSeed(engine.getSeed());
       menuRef.setQualityPreset(engine.getQualityPreset().name);
+      menuRef.setCameraSensitivity(engine.getPlayerController().getLookSensitivity());
       menuRef.setVolumes(engine.getAudioEngine().getVolumes());
       menuRef.updateLiveTime(
         engine.timeOfDay.getTimeOfDay(),
@@ -289,6 +303,7 @@ function bootstrap(): void {
     initialTimeFormatted: engine.timeOfDay.getFormattedTime(),
     initialTimePaused: engine.timeOfDay.isPaused(),
     initialVolumes: engine.getAudioEngine().getVolumes(),
+    initialCameraSensitivity: engine.getPlayerController().getLookSensitivity(),
     onResume: () => {
       setMenuOpen(false, true);
     },
@@ -323,6 +338,10 @@ function bootstrap(): void {
       engine.setQualityPreset(quality);
       savePersistedQuality(quality);
     },
+    onCameraSensitivityChange: (value) => {
+      const applied = engine.getPlayerController().setLookSensitivity(value);
+      savePersistedCameraSensitivity(applied);
+    },
     onVolumesChange: (volumes) => {
       const next = engine.getAudioEngine().setVolumes(volumes);
       savePersistedVolumes(next);
@@ -343,7 +362,8 @@ function bootstrap(): void {
       timeOfDay: tod,
       timeFormatted: engine.timeOfDay.getFormattedTime(),
       phaseName: getPtBrPhaseName(tod),
-      timePaused: engine.timeOfDay.isPaused()
+      timePaused: engine.timeOfDay.isPaused(),
+      cameraSensitivity: engine.getPlayerController().getLookSensitivity()
     };
   };
 
@@ -434,6 +454,12 @@ function bootstrap(): void {
       engine.setQualityPreset(name);
       minimalMenu.setQualityPreset(name);
       savePersistedQuality(name);
+    },
+    setCameraSensitivity(value: number): number {
+      const applied = engine.getPlayerController().setLookSensitivity(value);
+      minimalMenu.setCameraSensitivity(applied);
+      savePersistedCameraSensitivity(applied);
+      return applied;
     },
     addRipple(x: number, z: number, strength = 1.0): void {
       engine.addRipple(x, z, strength);
@@ -573,6 +599,7 @@ function bootstrap(): void {
           focused: colossal.isFocused()
         };
       });
+      const playerState = engine.getPlayerController().getState();
       return {
         seed: engine.getSeed(),
         quality: engine.getQualityPreset().name,
@@ -598,7 +625,11 @@ function bootstrap(): void {
         debugColossals: engine.isDebugColossals(),
         activeColossals,
         audio: engine.getAudioEngine().getState(),
-        player: engine.getPlayerController().getState(),
+        player: playerState,
+        cameraSensitivity: playerState.cameraSensitivity,
+        isSwimming: playerState.isSwimming,
+        isUnderwater: playerState.isUnderwater,
+        submersionDepth: playerState.submersionDepth,
         focus: engine.getColossalFocus().getState(),
         ui: getUiState()
       };

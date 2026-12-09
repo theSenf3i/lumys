@@ -4,7 +4,6 @@ import type { TerrainData } from '../core/TerrainData';
 import type { WorldTreeAnchor } from '../world/WorldTree';
 import {
   PLAYER_EYE_HEIGHT,
-  WALKABLE_WATER_MAX_DEPTH,
   WATER_LEVEL
 } from '../core/WorldConstants';
 
@@ -13,6 +12,8 @@ export interface PlayerInputState {
   right: number;
   brisk: boolean;
   stroll: boolean;
+  ascend?: boolean;
+  dive?: boolean;
   turn?: number;
   pitch?: number;
 }
@@ -22,8 +23,12 @@ export interface PlayerStateSnapshot {
   menuOpen: boolean;
   locked: boolean;
   grounded: boolean;
+  cameraSensitivity: number;
+  isSwimming: boolean;
+  isUnderwater: boolean;
+  submersionDepth: number;
   position: { x: number; y: number; z: number };
-  velocity: { x: number; z: number; speed: number };
+  velocity: { x: number; y: number; z: number; speed: number };
   groundHeight: number;
   waterDepth: number;
   slope: number;
@@ -46,8 +51,22 @@ const WALK_SPEED = 3.6;
 const BRISK_SPEED = 6.2;
 const STROLL_SPEED = 1.8;
 
+const SWIM_SPEED = 3.8;
+const SWIM_BRISK_SPEED = 5.6;
+const SWIM_VERTICAL_SPEED = 3.1;
+const SWIM_ENTER_DEPTH = 1.15;
+const SWIM_EXIT_DEPTH = 1.0;
+const SURFACE_EYE_OFFSET = 0.42;
+const UNDERWATER_FLOOR_CLEARANCE = 0.55;
+const DIVE_LOOK_PITCH_THRESHOLD = -0.42;
+const RISE_LOOK_PITCH_THRESHOLD = 0.24;
+
 const ACCEL_DAMPING = 10.5;
 const DECEL_DAMPING = 8.5;
+const SWIM_ACCEL_DAMPING = 5.0;
+const SWIM_DECEL_DAMPING = 3.4;
+const SWIM_VERTICAL_DAMPING = 4.6;
+const SURFACE_BUOYANCY_DAMPING = 5.8;
 const LOOK_DAMPING = 24.0;
 const Y_GROUND_DAMPING = 16.0;
 const BOB_DECAY_DAMPING = 12.0;
@@ -55,8 +74,11 @@ const BOB_DECAY_DAMPING = 12.0;
 const SLOPE_LIMIT = 0.66;
 const SOFT_PERIMETER_START_RADIUS = 720.0;
 const SOFT_PERIMETER_MAX_RADIUS = 758.0;
-const WATER_MIN_SPEED_FACTOR = 0.58;
+const WATER_MIN_SPEED_FACTOR = 0.62;
 const BASE_FOV_DEG = 65.0;
+const MIN_LOOK_SENSITIVITY = 0.25;
+const MAX_LOOK_SENSITIVITY = 2.5;
+const DEFAULT_LOOK_SENSITIVITY = 1.0;
 const MIN_POLAR_ANGLE = 0.08;
 const MAX_POLAR_ANGLE = Math.PI - 0.08;
 const MIN_PITCH_RAD = Math.PI * 0.5 - MAX_POLAR_ANGLE;
@@ -66,6 +88,7 @@ const KEY_PITCH_SPEED = 1.10;
 const UNLOCKED_DRAG_SENSITIVITY = 0.0032;
 const LOCKED_MOVE_SENSITIVITY = 0.002;
 const WAKE_RIPPLE_INTERVAL = 0.28;
+const SWIM_STROKE_INTERVAL_BASE = 0.92;
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -102,6 +125,7 @@ export class FirstPersonController {
 
   private readonly basePointerSpeed = 0.85;
   private currentPointerSpeed = 0.85;
+  private lookSensitivity = DEFAULT_LOOK_SENSITIVITY;
   private locked = false;
   private targetYaw = 0;
   private targetPitch = 0;
@@ -126,7 +150,12 @@ export class FirstPersonController {
   private posZ = 0;
   private currentBaseY = PLAYER_EYE_HEIGHT;
   private velX = 0;
+  private velY = 0;
   private velZ = 0;
+  private swimming = false;
+  private wasUnderwater = false;
+  private swimBobPhase = 0;
+  private swimStrokeTimer = 0;
 
   private stepPhase = 0;
   private lastStepIndex = 0;
@@ -136,6 +165,7 @@ export class FirstPersonController {
 
   private readonly tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly tmpForward = new THREE.Vector3();
+  private readonly tmpForward3D = new THREE.Vector3();
   private readonly tmpRight = new THREE.Vector3();
 
   private readonly onKeyDownBound: (event: KeyboardEvent) => void;
@@ -189,11 +219,24 @@ export class FirstPersonController {
     this.worldTreeAnchor = anchor;
   }
 
+  public setLookSensitivity(value: number): number {
+    if (!Number.isFinite(value)) {
+      return this.lookSensitivity;
+    }
+    this.lookSensitivity = clamp(value, MIN_LOOK_SENSITIVITY, MAX_LOOK_SENSITIVITY);
+    return this.lookSensitivity;
+  }
+
+  public getLookSensitivity(): number {
+    return this.lookSensitivity;
+  }
+
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (!enabled) {
       this.resetInput();
       this.velX = 0;
+      this.velY = 0;
       this.velZ = 0;
       if (this.locked) {
         this.unlock();
@@ -276,12 +319,28 @@ export class FirstPersonController {
 
     if (this.terrainData && !options?.preserveCustomElevation) {
       const groundY = this.terrainData.sampleHeight(this.posX, this.posZ);
-      this.currentBaseY = groundY + PLAYER_EYE_HEIGHT;
+      const depth = this.terrainData.sampleWaterDepth(this.posX, this.posZ);
+      if (depth >= SWIM_ENTER_DEPTH) {
+        this.swimming = true;
+        this.currentBaseY = Math.max(
+          groundY + UNDERWATER_FLOOR_CLEARANCE,
+          WATER_LEVEL + SURFACE_EYE_OFFSET
+        );
+      } else {
+        this.swimming = false;
+        this.currentBaseY = groundY + PLAYER_EYE_HEIGHT;
+      }
       this.customCameraOverride = false;
     } else {
       this.currentBaseY = Number.isFinite(this.camera.position.y)
         ? this.camera.position.y
         : PLAYER_EYE_HEIGHT;
+      const depth = this.terrainData
+        ? this.terrainData.sampleWaterDepth(this.posX, this.posZ)
+        : 0;
+      this.swimming =
+        depth >= SWIM_ENTER_DEPTH &&
+        this.currentBaseY <= WATER_LEVEL + SURFACE_EYE_OFFSET + 0.8;
       this.customCameraOverride = Boolean(options?.preserveCustomElevation);
     }
 
@@ -294,7 +353,11 @@ export class FirstPersonController {
     this.camera.quaternion.copy(this.lookTargetQuat);
 
     this.velX = 0;
+    this.velY = 0;
     this.velZ = 0;
+    this.wasUnderwater = this.currentBaseY < WATER_LEVEL;
+    this.swimBobPhase = 0;
+    this.swimStrokeTimer = 0;
     this.bobY = 0;
     this.bobX = 0;
     this.stepPhase = 0;
@@ -312,6 +375,8 @@ export class FirstPersonController {
       right: clamp(input.right ?? 0, -1, 1),
       brisk: Boolean(input.brisk),
       stroll: Boolean(input.stroll),
+      ascend: Boolean(input.ascend),
+      dive: Boolean(input.dive),
       turn: clamp(input.turn ?? 0, -1, 1),
       pitch: clamp(input.pitch ?? 0, -1, 1)
     };
@@ -335,7 +400,10 @@ export class FirstPersonController {
     const terrain = this.terrainData;
     const input = this.readInputState();
     const hasMoveInput =
-      Math.abs(input.forward) > 1e-4 || Math.abs(input.right) > 1e-4;
+      Math.abs(input.forward) > 1e-4 ||
+      Math.abs(input.right) > 1e-4 ||
+      Boolean(input.ascend) ||
+      Boolean(input.dive);
     const keyTurn = input.turn ?? 0;
     const keyPitch = input.pitch ?? 0;
     const hasKeyLookInput =
@@ -355,8 +423,8 @@ export class FirstPersonController {
 
     if (hasKeyLookInput && !this.menuOpen) {
       this.applyLookDelta(
-        keyTurn * KEY_YAW_SPEED * fovScale * safeDt,
-        -keyPitch * KEY_PITCH_SPEED * fovScale * safeDt
+        keyTurn * KEY_YAW_SPEED * fovScale * this.lookSensitivity * safeDt,
+        -keyPitch * KEY_PITCH_SPEED * fovScale * this.lookSensitivity * safeDt
       );
     }
 
@@ -368,15 +436,27 @@ export class FirstPersonController {
       return;
     }
 
-    // Extract horizontal basis from camera orientation
-    this.tmpForward.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
-    this.tmpForward.y = 0;
+    // Extract 3D and horizontal camera basis
+    this.tmpForward3D.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+    this.tmpForward.set(this.tmpForward3D.x, 0, this.tmpForward3D.z);
     if (this.tmpForward.lengthSq() > 1e-6) {
       this.tmpForward.normalize();
     } else {
       this.tmpForward.set(0, 0, -1);
     }
     this.tmpRight.set(-this.tmpForward.z, 0, this.tmpForward.x);
+
+    const currentDepth = terrain.sampleWaterDepth(this.posX, this.posZ);
+    if (!this.swimming && currentDepth >= SWIM_ENTER_DEPTH) {
+      this.swimming = true;
+      this.velY = 0;
+      this.swimStrokeTimer = 0.25;
+      this.onWaterRipple?.(this.posX, this.posZ, 0.72);
+    } else if (this.swimming && currentDepth < SWIM_EXIT_DEPTH) {
+      this.swimming = false;
+      this.velY = 0;
+      this.swimStrokeTimer = 0;
+    }
 
     let dirX = this.tmpForward.x * input.forward + this.tmpRight.x * input.right;
     let dirZ = this.tmpForward.z * input.forward + this.tmpRight.z * input.right;
@@ -389,14 +469,172 @@ export class FirstPersonController {
       dirZ = 0;
     }
 
+    if (this.swimming) {
+      const swimMoveSpeed = input.brisk ? SWIM_BRISK_SPEED : SWIM_SPEED;
+      const isSubmerged = this.currentBaseY < WATER_LEVEL - 0.02;
+      const ascendHeld = Boolean(input.ascend);
+      const diveHeld = Boolean(input.dive);
+      const pitchDiveActive =
+        input.forward > 0.08 &&
+        (isSubmerged || this.targetPitch < DIVE_LOOK_PITCH_THRESHOLD);
+      const pitchRiseActive =
+        isSubmerged &&
+        input.forward > 0.08 &&
+        this.targetPitch > RISE_LOOK_PITCH_THRESHOLD;
+
+      // In 3D diving, project forward thrust along look pitch so looking down dives smoothly
+      const horizPitchScale =
+        pitchDiveActive || pitchRiseActive
+          ? clamp(Math.cos(this.targetPitch), 0.35, 1.0)
+          : 1.0;
+
+      const targetVx = dirX * swimMoveSpeed * horizPitchScale;
+      const targetVz = dirZ * swimMoveSpeed * horizPitchScale;
+
+      const swimDamp = dirLen > 1e-4 ? SWIM_ACCEL_DAMPING : SWIM_DECEL_DAMPING;
+      const velAlpha = 1.0 - Math.exp(-swimDamp * safeDt);
+      this.velX += (targetVx - this.velX) * velAlpha;
+      this.velZ += (targetVz - this.velZ) * velAlpha;
+
+      if (dirLen <= 1e-4 && Math.hypot(this.velX, this.velZ) < 1e-3) {
+        this.velX = 0;
+        this.velZ = 0;
+      }
+
+      // Vertical swim velocity: Space rises, C/Ctrl/Alt dives, or look-pitch steers smoothly
+      const explicitVertical = (ascendHeld ? 1 : 0) - (diveHeld ? 1 : 0);
+      let targetVy = 0;
+      let activeVerticalControl = false;
+
+      if (explicitVertical !== 0) {
+        targetVy = explicitVertical * SWIM_VERTICAL_SPEED;
+        activeVerticalControl = true;
+      } else if (pitchDiveActive && this.targetPitch < -0.08) {
+        targetVy = Math.sin(this.targetPitch) * swimMoveSpeed * input.forward * 0.92;
+        activeVerticalControl = true;
+      } else if (pitchRiseActive) {
+        targetVy = Math.sin(this.targetPitch) * swimMoveSpeed * input.forward * 0.92;
+        activeVerticalControl = true;
+      }
+
+      const vyAlpha = 1.0 - Math.exp(-SWIM_VERTICAL_DAMPING * safeDt);
+      this.velY += (targetVy - this.velY) * vyAlpha;
+      if (!activeVerticalControl && Math.abs(this.velY) < 1e-3) {
+        this.velY = 0;
+      }
+
+      const resolved = this.resolveMovement(safeDt, terrain, true);
+      this.posX = resolved.x;
+      this.posZ = resolved.z;
+
+      const groundHeight = terrain.sampleHeight(this.posX, this.posZ);
+      const waterDepth = terrain.sampleWaterDepth(this.posX, this.posZ);
+      const surfaceTargetY = WATER_LEVEL + SURFACE_EYE_OFFSET;
+      const minFloorY = groundHeight + UNDERWATER_FLOOR_CLEARANCE;
+
+      if (waterDepth < SWIM_EXIT_DEPTH) {
+        this.swimming = false;
+        this.velY = 0;
+      }
+
+      if (this.swimming) {
+        this.currentBaseY += this.velY * safeDt;
+
+        // Gentle surface buoyancy when floating near the waterline and not actively diving down
+        const nearSurface = this.currentBaseY >= WATER_LEVEL - 0.12;
+        if (nearSurface && !diveHeld && !(pitchDiveActive && this.targetPitch < DIVE_LOOK_PITCH_THRESHOLD)) {
+          const buoyAlpha = 1.0 - Math.exp(-SURFACE_BUOYANCY_DAMPING * safeDt);
+          this.currentBaseY += (surfaceTargetY - this.currentBaseY) * buoyAlpha;
+          if (this.currentBaseY > surfaceTargetY) {
+            this.currentBaseY = surfaceTargetY;
+            if (this.velY > 0) this.velY = 0;
+          }
+        } else if (this.currentBaseY > surfaceTargetY) {
+          this.currentBaseY = surfaceTargetY;
+          if (this.velY > 0) this.velY = 0;
+        }
+
+        // Hard clearance above lakebed so the camera never clips below terrain
+        if (this.currentBaseY < minFloorY) {
+          this.currentBaseY = minFloorY;
+          if (this.velY < 0) this.velY = 0;
+        }
+
+        const speed3D = Math.hypot(this.velX, this.velY, this.velZ);
+        const speedNorm = clamp(speed3D / SWIM_BRISK_SPEED, 0.0, 1.0);
+        const nowUnderwater = this.currentBaseY < WATER_LEVEL;
+
+        // Waterline crossing feedback (calm splash ripple & swoosh)
+        if (nowUnderwater !== this.wasUnderwater) {
+          this.wasUnderwater = nowUnderwater;
+          this.onWaterRipple?.(this.posX, this.posZ, 0.92);
+          this.onFootstep?.('swim', Math.max(0.45, speedNorm), waterDepth);
+        }
+
+        // Calm gentle aquatic buoyancy bob (subtle float at surface, ultra-soft drift underwater)
+        this.swimBobPhase += safeDt * (1.45 + speedNorm * 0.85);
+        const targetBobY = nowUnderwater
+          ? Math.sin(this.swimBobPhase * 0.72) * 0.022
+          : Math.sin(this.swimBobPhase) * (0.048 + 0.016 * speedNorm);
+        const targetBobX = Math.cos(this.swimBobPhase * 0.5) * 0.016 * speedNorm;
+        const bobAlpha = 1.0 - Math.exp(-6.5 * safeDt);
+        this.bobY += (targetBobY - this.bobY) * bobAlpha;
+        this.bobX += (targetBobX - this.bobX) * bobAlpha;
+
+        // Calm swim strokes audio replacing land footsteps
+        if (speed3D > 0.32) {
+          this.swimStrokeTimer += safeDt;
+          const strokeInterval = SWIM_STROKE_INTERVAL_BASE / (0.85 + 0.65 * speedNorm);
+          if (this.swimStrokeTimer >= strokeInterval) {
+            this.swimStrokeTimer -= strokeInterval;
+            this.onFootstep?.('swim', speedNorm, waterDepth);
+            if (this.currentBaseY > WATER_LEVEL - 0.75) {
+              this.onWaterRipple?.(
+                this.posX,
+                this.posZ,
+                clamp(0.42 + 0.48 * speedNorm, 0.35, 1.05)
+              );
+            }
+          }
+
+          if (this.currentBaseY > WATER_LEVEL - 0.55) {
+            this.wakeTimer += safeDt;
+            if (this.wakeTimer >= WAKE_RIPPLE_INTERVAL) {
+              this.wakeTimer -= WAKE_RIPPLE_INTERVAL;
+              this.onWaterRipple?.(
+                this.posX,
+                this.posZ,
+                clamp(0.32 + 0.28 * speedNorm, 0.26, 0.72)
+              );
+            }
+          } else {
+            this.wakeTimer = 0;
+          }
+        } else {
+          this.swimStrokeTimer = Math.min(this.swimStrokeTimer, 0.25);
+          this.wakeTimer = 0;
+        }
+
+        const safeEyeY = Math.max(minFloorY, this.currentBaseY + this.bobY);
+        this.camera.position.set(
+          this.posX + this.tmpRight.x * this.bobX,
+          safeEyeY,
+          this.posZ + this.tmpRight.z * this.bobX
+        );
+        return;
+      }
+    }
+
+    // Grounded walking & shallow wading (waterDepth < SWIM_ENTER_DEPTH)
+    this.velY = 0;
+    this.wasUnderwater = false;
     const baseSpeed = input.stroll
       ? STROLL_SPEED
       : input.brisk
         ? BRISK_SPEED
         : WALK_SPEED;
 
-    const currentDepth = terrain.sampleWaterDepth(this.posX, this.posZ);
-    const depthNorm = clamp(currentDepth / WALKABLE_WATER_MAX_DEPTH, 0.0, 1.0);
+    const depthNorm = clamp(currentDepth / SWIM_ENTER_DEPTH, 0.0, 1.0);
     const waterSpeedFactor =
       currentDepth > 0.0
         ? 1.0 - (1.0 - WATER_MIN_SPEED_FACTOR) * smoothstep(0.02, 1.0, depthNorm)
@@ -410,13 +648,13 @@ export class FirstPersonController {
     this.velX += (targetVx - this.velX) * velAlpha;
     this.velZ += (targetVz - this.velZ) * velAlpha;
 
-    if (!hasMoveInput && Math.hypot(this.velX, this.velZ) < 1e-3) {
+    if (dirLen <= 1e-4 && Math.hypot(this.velX, this.velZ) < 1e-3) {
       this.velX = 0;
       this.velZ = 0;
     }
 
-    // Integrate candidate XZ with organic rim, cliff slope, and shallow water clamps
-    const resolved = this.resolveMovement(safeDt, terrain);
+    // Integrate candidate XZ with organic rim and cliff slope clamps
+    const resolved = this.resolveMovement(safeDt, terrain, false);
     this.posX = resolved.x;
     this.posZ = resolved.z;
 
@@ -490,23 +728,37 @@ export class FirstPersonController {
     const groundHeight = terrain ? terrain.sampleHeight(this.posX, this.posZ) : 0;
     const waterDepth = terrain ? terrain.sampleWaterDepth(this.posX, this.posZ) : 0;
     const slope = terrain ? terrain.sampleSlope(this.posX, this.posZ) : 0;
-    const surface = terrain
-      ? this.detectSurface(groundHeight, slope, waterDepth, terrain)
-      : 'grass';
+    const camY = this.camera.position.y;
+    const isUnderwater = camY < WATER_LEVEL;
+    const submersionDepth = isUnderwater ? Math.max(0.0, WATER_LEVEL - camY) : 0.0;
+    const isSwimming =
+      this.swimming ||
+      isUnderwater ||
+      (waterDepth >= SWIM_ENTER_DEPTH && camY <= WATER_LEVEL + SURFACE_EYE_OFFSET + 0.8);
+    const surface: FootstepSurface = isSwimming
+      ? 'swim'
+      : terrain
+        ? this.detectSurface(groundHeight, slope, waterDepth, terrain)
+        : 'grass';
     return {
       enabled: this.enabled,
       menuOpen: this.menuOpen,
       locked: this.locked,
-      grounded: !this.customCameraOverride,
+      grounded: !this.customCameraOverride && !isSwimming,
+      cameraSensitivity: this.lookSensitivity,
+      isSwimming,
+      isUnderwater,
+      submersionDepth,
       position: {
         x: this.camera.position.x,
-        y: this.camera.position.y,
+        y: camY,
         z: this.camera.position.z
       },
       velocity: {
         x: this.velX,
+        y: this.velY,
         z: this.velZ,
-        speed: Math.hypot(this.velX, this.velZ)
+        speed: Math.hypot(this.velX, this.velY, this.velZ)
       },
       groundHeight,
       waterDepth,
@@ -542,7 +794,8 @@ export class FirstPersonController {
 
   private resolveMovement(
     dt: number,
-    terrain: TerrainData
+    terrain: TerrainData,
+    isSwimming: boolean
   ): { x: number; z: number } {
     // 1. Soft horizon-mist perimeter damping (720..758m): calm deceleration along outward normal,
     // full unconstrained tangential sliding parallel to the mist, zero jarring bounce or teleport.
@@ -580,11 +833,16 @@ export class FirstPersonController {
       }
     }
 
-    // 2. Steep cliff blocking (slope > 0.66 uphill) with tangential contour slide
+    // 2. Steep cliff blocking (slope > 0.66 uphill) with tangential contour slide.
+    // While swimming/diving, underwater slopes can be swum over freely; only dry cliffs above water block.
     const currHeight = terrain.sampleHeight(this.posX, this.posZ);
     const nextHeight = terrain.sampleHeight(nx, nz);
     const nextSlope = terrain.sampleSlope(nx, nz);
-    if (nextSlope > SLOPE_LIMIT && nextHeight > currHeight) {
+    const blockedByCliff =
+      nextSlope > SLOPE_LIMIT &&
+      nextHeight > currHeight &&
+      (!isSwimming || nextHeight > WATER_LEVEL);
+    if (blockedByCliff) {
       const eps = 1.0;
       const dhx =
         (terrain.sampleHeight(nx + eps, nz) - terrain.sampleHeight(nx - eps, nz)) /
@@ -604,9 +862,11 @@ export class FirstPersonController {
         nx = this.posX + this.velX * dt;
         nz = this.posZ + this.velZ * dt;
       }
+      const postHeight = terrain.sampleHeight(nx, nz);
       if (
         terrain.sampleSlope(nx, nz) > SLOPE_LIMIT &&
-        terrain.sampleHeight(nx, nz) > currHeight
+        postHeight > currHeight &&
+        (!isSwimming || postHeight > WATER_LEVEL)
       ) {
         nx = this.posX;
         nz = this.posZ;
@@ -615,58 +875,7 @@ export class FirstPersonController {
       }
     }
 
-    // 3. Soft walkable shallow water clamp (depth <= 0.75m) with contour slide
-    const currDepth = terrain.sampleWaterDepth(this.posX, this.posZ);
-    const nextDepth = terrain.sampleWaterDepth(nx, nz);
-    if (
-      nextDepth > WALKABLE_WATER_MAX_DEPTH &&
-      nextDepth >= currDepth
-    ) {
-      const eps = 0.75;
-      const ddx =
-        (terrain.sampleWaterDepth(nx + eps, nz) -
-          terrain.sampleWaterDepth(nx - eps, nz)) /
-        (2.0 * eps);
-      const ddz =
-        (terrain.sampleWaterDepth(nx, nz + eps) -
-          terrain.sampleWaterDepth(nx, nz - eps)) /
-        (2.0 * eps);
-      const gradLen = Math.hypot(ddx, ddz);
-      if (gradLen > 1e-5) {
-        const gx = ddx / gradLen;
-        const gz = ddz / gradLen;
-        const deeperDot = this.velX * gx + this.velZ * gz;
-        if (deeperDot > 0) {
-          this.velX -= deeperDot * gx;
-          this.velZ -= deeperDot * gz;
-        }
-        nx = this.posX + this.velX * dt;
-        nz = this.posZ + this.velZ * dt;
-
-        // Gently ease back along -grad if candidate still nudged over 0.75m
-        const slideDepth = terrain.sampleWaterDepth(nx, nz);
-        if (slideDepth > WALKABLE_WATER_MAX_DEPTH) {
-          const excess = slideDepth - WALKABLE_WATER_MAX_DEPTH;
-          const pushDist = Math.min(0.45, excess / Math.max(gradLen, 0.25));
-          const pushedX = nx - gx * pushDist;
-          const pushedZ = nz - gz * pushDist;
-          if (terrain.sampleWaterDepth(pushedX, pushedZ) <= slideDepth) {
-            nx = pushedX;
-            nz = pushedZ;
-          } else {
-            nx = this.posX;
-            nz = this.posZ;
-          }
-        }
-      } else {
-        nx = this.posX;
-        nz = this.posZ;
-        this.velX = 0;
-        this.velZ = 0;
-      }
-    }
-
-    // 4. Smooth radial trunk + inner buttress root collision around central World Tree
+    // 3. Smooth radial trunk + inner buttress root collision around central World Tree
     if (this.worldTreeAnchor) {
       const wt = this.worldTreeAnchor;
       const tdx = nx - wt.x;
@@ -787,8 +996,16 @@ export class FirstPersonController {
       (this.pressedKeys.has('ControlLeft') ||
         this.pressedKeys.has('ControlRight') ||
         this.pressedKeys.has('KeyC'));
+    const ascend = !this.menuOpen && this.pressedKeys.has('Space');
+    const dive =
+      !this.menuOpen &&
+      (this.pressedKeys.has('ControlLeft') ||
+        this.pressedKeys.has('ControlRight') ||
+        this.pressedKeys.has('KeyC') ||
+        this.pressedKeys.has('AltLeft') ||
+        this.pressedKeys.has('AltRight'));
 
-    return { forward, right, brisk, stroll, turn, pitch };
+    return { forward, right, brisk, stroll, ascend, dive, turn, pitch };
   }
 
   private applyLookDelta(deltaYawRad: number, deltaPitchRad: number): void {
@@ -820,7 +1037,8 @@ export class FirstPersonController {
       code === 'ArrowLeft' ||
       code === 'ArrowRight' ||
       code === 'PageUp' ||
-      code === 'PageDown'
+      code === 'PageDown' ||
+      code === 'Space'
     ) {
       event.preventDefault();
     }
@@ -851,7 +1069,8 @@ export class FirstPersonController {
       const mx = Number.isFinite(event.movementX) ? event.movementX : 0;
       const my = Number.isFinite(event.movementY) ? event.movementY : 0;
       if (mx !== 0 || my !== 0) {
-        const sens = LOCKED_MOVE_SENSITIVITY * this.currentPointerSpeed;
+        const sens =
+          LOCKED_MOVE_SENSITIVITY * this.currentPointerSpeed * this.lookSensitivity;
         this.applyLookDelta(mx * sens, my * sens);
       }
       return;
@@ -867,7 +1086,8 @@ export class FirstPersonController {
       this.dragLastY = event.clientY;
       if (dx !== 0 || dy !== 0) {
         this.dragTravelPx += Math.hypot(dx, dy);
-        const sens = UNLOCKED_DRAG_SENSITIVITY * this.currentPointerSpeed;
+        const sens =
+          UNLOCKED_DRAG_SENSITIVITY * this.currentPointerSpeed * this.lookSensitivity;
         this.applyLookDelta(dx * sens, dy * sens);
       }
     }

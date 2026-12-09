@@ -13,7 +13,7 @@ export interface AudioVolumes {
   colossals: number;
 }
 
-export type FootstepSurface = 'grass' | 'earth' | 'rock' | 'water';
+export type FootstepSurface = 'grass' | 'earth' | 'rock' | 'water' | 'swim';
 
 export type ShimmerMode = 'uninitialized' | 'worklet' | 'quadrature-fallback';
 
@@ -70,6 +70,7 @@ export interface AudioStateSnapshot {
   finiteParamsValid: boolean;
   listenerPosition: { x: number; y: number; z: number };
   nearestWaterDistance: number | null;
+  underwaterFilterHz: number;
   focusTargetId: string | null;
   focused: boolean;
   musicInBreathOfSilence: boolean;

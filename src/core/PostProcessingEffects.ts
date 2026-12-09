@@ -18,6 +18,8 @@ uniform vec3 uCamRight;
 uniform vec3 uCamUp;
 uniform float uTanHalfFov;
 uniform float uNumSteps;
+uniform float uUnderwater;
+uniform float uSubmersionDepth;
 
 float godRayJitter(const in vec2 fragPixel) {
   return fract(52.9829189 * fract(dot(fragPixel, vec2(0.06711056, 0.00583715))));
@@ -140,6 +142,22 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth,
   vec3 moonShaftTint = vec3(0.56, 0.78, 1.0);
   vec3 finalRayColor = mix(dayShaftTint, moonShaftTint, uLightIsMoon);
 
+  // Subtle serene underwater light-ray shimmer curtains streaming downward when submerged
+  float uw = clamp(uUnderwater, 0.0, 1.0);
+  if (uw > 0.001) {
+    float uwShimmer1 = godRayNoise1D(across * 9.5 + uTime * 0.24 + uv.y * 1.8);
+    float uwShimmer2 = godRayNoise1D(across * 19.0 - uTime * 0.31 + 4.2);
+    float uwCurtain = smoothstep(0.32, 0.88, uwShimmer1 * 0.58 + uwShimmer2 * 0.42);
+    float uwUpperMask = smoothstep(-0.35, 0.65, uv.y) * smoothstep(2.0, 42.0, viewDist);
+    float uwDepthAtten = exp(-clamp(uSubmersionDepth, 0.0, 24.0) * 0.085);
+    float uwRayEnergy = uwCurtain * uwUpperMask * uwDepthAtten * (0.055 + 0.075 * elevGate) * mix(1.0, 0.48, uLightIsMoon);
+    vec3 uwTint = mix(vec3(0.28, 0.86, 0.88), vec3(0.54, 0.96, 0.84), highSun * 0.55);
+    vec3 airScatter = max(finalRayColor * shapedEnergy, vec3(0.0));
+    vec3 uwScatter = max(uwTint * (shapedEnergy * 0.45 + uwRayEnergy), vec3(0.0));
+    outputColor = vec4(mix(airScatter, uwScatter, uw), inputColor.a);
+    return;
+  }
+
   vec3 scatter = max(finalRayColor * shapedEnergy, vec3(0.0));
   outputColor = vec4(scatter, inputColor.a);
 }
@@ -149,6 +167,9 @@ const PAINTERLY_GRADING_FRAGMENT_SHADER = `
 uniform vec3 uSunDir;
 uniform float uBioluminescence;
 uniform float uFocusAmount;
+uniform float uUnderwater;
+uniform float uSubmersionDepth;
+uniform float uTime;
 
 void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
   vec3 col = max(inputColor.rgb, vec3(0.0));
@@ -186,6 +207,18 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
   float vigStrength = mix(0.14, 0.38, clamp(uFocusAmount, 0.0, 1.0));
   vec3 vigCoolEdge = vec3(0.76, 0.84, 0.98);
   graded *= mix(vec3(1.0), vigCoolEdge * (1.0 - vigStrength), vigMask);
+
+  // Serene translucent underwater color harmony & gentle depth veil when submerged
+  float uw = clamp(uUnderwater, 0.0, 1.0);
+  if (uw > 0.001) {
+    float depthFactor = clamp(uSubmersionDepth / 10.0, 0.0, 1.0);
+    vec3 uwHarmony = mix(vec3(0.88, 1.03, 1.05), vec3(0.78, 0.99, 1.06), depthFactor);
+    float waveBreath = 0.5 + 0.5 * sin(uv.x * 11.0 + uTime * 0.85) * cos(uv.y * 7.5 - uTime * 0.65);
+    vec3 uwCausticSheen = vec3(0.008, 0.024, 0.028) * waveBreath * smoothstep(0.15, 0.95, uv.y) * (1.0 - depthFactor * 0.55);
+    vec3 uwEdgeTint = mix(vec3(1.0), vec3(0.70, 0.92, 0.96), vigMask * (0.24 + 0.16 * depthFactor));
+    vec3 uwGraded = graded * uwHarmony * uwEdgeTint + uwCausticSheen;
+    graded = mix(graded, uwGraded, uw);
+  }
 
   outputColor = vec4(max(graded, vec3(0.0)), inputColor.a);
 }
@@ -228,7 +261,9 @@ export class VolumetricGodRaysEffect extends Effect {
         ['uCamRight', new THREE.Uniform(new THREE.Vector3(1.0, 0.0, 0.0))],
         ['uCamUp', new THREE.Uniform(new THREE.Vector3(0.0, 1.0, 0.0))],
         ['uTanHalfFov', new THREE.Uniform(Math.tan(THREE.MathUtils.degToRad(32.5)))],
-        ['uNumSteps', new THREE.Uniform(initialSteps)]
+        ['uNumSteps', new THREE.Uniform(initialSteps)],
+        ['uUnderwater', new THREE.Uniform(0.0)],
+        ['uSubmersionDepth', new THREE.Uniform(0.0)]
       ])
     });
 
@@ -254,6 +289,12 @@ export class VolumetricGodRaysEffect extends Effect {
     const u = shared.uniforms;
     this.setNumSteps(preset.name === 'Ultra' ? 20 : 12);
     this.uniforms.get('uTime')!.value = Number.isFinite(u.uTime.value) ? u.uTime.value : 0.0;
+    this.uniforms.get('uUnderwater')!.value = Number.isFinite(u.uUnderwater.value)
+      ? clamp(u.uUnderwater.value, 0.0, 1.0)
+      : 0.0;
+    this.uniforms.get('uSubmersionDepth')!.value = Number.isFinite(u.uSubmersionDepth.value)
+      ? Math.max(0.0, u.uSubmersionDepth.value)
+      : 0.0;
 
     const sunDir = u.uSunDir.value;
     const moonDir = u.uMoonDir.value;
@@ -336,7 +377,10 @@ export class PainterlyGradingEffect extends Effect {
       uniforms: new Map<string, THREE.Uniform<unknown>>([
         ['uSunDir', new THREE.Uniform(new THREE.Vector3(0.0, 0.3, -1.0))],
         ['uBioluminescence', new THREE.Uniform(0.0)],
-        ['uFocusAmount', new THREE.Uniform(0.0)]
+        ['uFocusAmount', new THREE.Uniform(0.0)],
+        ['uUnderwater', new THREE.Uniform(0.0)],
+        ['uSubmersionDepth', new THREE.Uniform(0.0)],
+        ['uTime', new THREE.Uniform(0.0)]
       ])
     });
     this.uSunDir = this.uniforms.get('uSunDir')!.value as THREE.Vector3;
@@ -353,5 +397,12 @@ export class PainterlyGradingEffect extends Effect {
     this.uniforms.get('uFocusAmount')!.value = Number.isFinite(focusAmount)
       ? clamp(focusAmount, 0.0, 1.0)
       : 0.0;
+    this.uniforms.get('uUnderwater')!.value = Number.isFinite(u.uUnderwater.value)
+      ? clamp(u.uUnderwater.value, 0.0, 1.0)
+      : 0.0;
+    this.uniforms.get('uSubmersionDepth')!.value = Number.isFinite(u.uSubmersionDepth.value)
+      ? Math.max(0.0, u.uSubmersionDepth.value)
+      : 0.0;
+    this.uniforms.get('uTime')!.value = Number.isFinite(u.uTime.value) ? u.uTime.value : 0.0;
   }
 }

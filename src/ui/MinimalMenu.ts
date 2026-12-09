@@ -4,6 +4,53 @@ import { generateReadableSeed } from '../core/SeedRNG';
 
 const STORAGE_KEY_VOLUMES = 'lumyns:audioVolumes';
 const STORAGE_KEY_QUALITY = 'lumyns:qualityPreset';
+const STORAGE_KEY_CAMERA_SENSITIVITY = 'lumyns:cameraSensitivity';
+
+export const MIN_CAMERA_SENSITIVITY = 0.25;
+export const MAX_CAMERA_SENSITIVITY = 2.5;
+export const DEFAULT_CAMERA_SENSITIVITY = 1.0;
+
+export function clampCameraSensitivity(value: number): number {
+  if (!Number.isFinite(value)) {
+    return DEFAULT_CAMERA_SENSITIVITY;
+  }
+  const clamped = Math.max(
+    MIN_CAMERA_SENSITIVITY,
+    Math.min(MAX_CAMERA_SENSITIVITY, value)
+  );
+  return Math.round(clamped * 20) / 20;
+}
+
+export function loadPersistedCameraSensitivity(): number | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return null;
+    }
+    const raw = window.localStorage.getItem(STORAGE_KEY_CAMERA_SENSITIVITY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) {
+      return null;
+    }
+    return clampCameraSensitivity(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export function savePersistedCameraSensitivity(value: number): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return;
+    }
+    const clamped = clampCameraSensitivity(value);
+    window.localStorage.setItem(STORAGE_KEY_CAMERA_SENSITIVITY, clamped.toFixed(2));
+  } catch {
+    // Ignore storage quota / privacy restrictions
+  }
+}
 
 export function loadPersistedVolumes(): Partial<AudioVolumes> | null {
   try {
@@ -87,11 +134,13 @@ export interface MinimalMenuOptions {
   initialTimeFormatted: string;
   initialTimePaused: boolean;
   initialVolumes: AudioVolumes;
+  initialCameraSensitivity: number;
   onResume: () => void;
   onTimeOfDayChange: (value: number) => void;
   onToggleTimePause: () => boolean;
   onGenerateValley: (seed: string) => Promise<boolean>;
   onQualityChange: (quality: QualityPresetName) => void;
+  onCameraSensitivityChange: (value: number) => void;
   onVolumesChange: (volumes: Partial<AudioVolumes>) => void;
 }
 
@@ -170,6 +219,9 @@ export class MinimalMenu {
   private readonly altoBtn: HTMLButtonElement;
   private readonly ultraBtn: HTMLButtonElement;
 
+  private readonly sensitivitySlider: HTMLInputElement;
+  private readonly sensitivityValueEl: HTMLSpanElement;
+
   private readonly masterSlider: HTMLInputElement;
   private readonly masterPctEl: HTMLSpanElement;
   private readonly musicSlider: HTMLInputElement;
@@ -181,6 +233,7 @@ export class MinimalMenu {
 
   private currentSeed: string;
   private lastVolumes: AudioVolumes;
+  private lastCameraSensitivity: number;
   private open = false;
   private closing = false;
   private uiHidden = false;
@@ -198,6 +251,9 @@ export class MinimalMenu {
       options.container ?? document.getElementById('app') ?? document.body;
     this.currentSeed = options.initialSeed;
     this.lastVolumes = { ...options.initialVolumes };
+    this.lastCameraSensitivity = clampCameraSensitivity(
+      options.initialCameraSensitivity
+    );
 
     this.styleEl = document.createElement('style');
     this.styleEl.textContent = `
@@ -617,6 +673,42 @@ export class MinimalMenu {
     this.panelEl.appendChild(qualitySection);
     this.setQualityPreset(options.initialQuality);
 
+    // Section 3b: Sensibilidade da Camera
+    const sensSection = document.createElement('div');
+    sensSection.className = 'lumyns-menu-section';
+
+    const sensHead = document.createElement('div');
+    sensHead.className = 'lumyns-section-head';
+
+    const sensLabel = document.createElement('span');
+    sensLabel.className = 'lumyns-section-label';
+    sensLabel.textContent = 'Sensibilidade da Camera';
+
+    this.sensitivityValueEl = document.createElement('span');
+    this.sensitivityValueEl.className = 'lumyns-vol-pct';
+    this.sensitivityValueEl.textContent = `${this.lastCameraSensitivity.toFixed(2)}x`;
+
+    sensHead.appendChild(sensLabel);
+    sensHead.appendChild(this.sensitivityValueEl);
+
+    const sensRow = document.createElement('div');
+    sensRow.className = 'lumyns-row';
+
+    this.sensitivitySlider = document.createElement('input');
+    this.sensitivitySlider.type = 'range';
+    this.sensitivitySlider.className = 'lumyns-slider';
+    this.sensitivitySlider.min = MIN_CAMERA_SENSITIVITY.toFixed(2);
+    this.sensitivitySlider.max = MAX_CAMERA_SENSITIVITY.toFixed(2);
+    this.sensitivitySlider.step = '0.05';
+    this.sensitivitySlider.value = this.lastCameraSensitivity.toFixed(2);
+    this.sensitivitySlider.dataset.setting = 'camera-sensitivity';
+    this.sensitivitySlider.setAttribute('aria-label', 'Sensibilidade da Camera');
+
+    sensRow.appendChild(this.sensitivitySlider);
+    sensSection.appendChild(sensHead);
+    sensSection.appendChild(sensRow);
+    this.panelEl.appendChild(sensSection);
+
     // Section 4: Volumes
     const volSection = document.createElement('div');
     volSection.className = 'lumyns-menu-section';
@@ -660,7 +752,7 @@ export class MinimalMenu {
     const footerEl = document.createElement('div');
     footerEl.className = 'lumyns-menu-footer';
     footerEl.textContent =
-      'WASD Mover · Mouse/QE Olhar · Shift Acelerar · C/Ctrl Contemplar · Botão Direito/F Focar · H Ocultar Interface';
+      'WASD Mover · Mouse/QE Olhar · Shift Acelerar · Espaço Subir (Água) · C/Ctrl Contemplar / Mergulhar · Botão Direito/F Focar · H Ocultar Interface';
     this.panelEl.appendChild(footerEl);
 
     this.container.appendChild(this.rootEl);
@@ -702,6 +794,7 @@ export class MinimalMenu {
 
     if (this.open) {
       this.flushSliderVolumesIfChanged();
+      this.flushSensitivityIfChanged();
     }
     this.open = false;
 
@@ -783,6 +876,14 @@ export class MinimalMenu {
     if (!this.scrubbingTime) {
       this.timeSlider.value = Math.max(0, Math.min(0.999, timeOfDay)).toFixed(3);
     }
+  }
+
+  public setCameraSensitivity(value: number): void {
+    if (this.disposed) return;
+    const clamped = clampCameraSensitivity(value);
+    this.lastCameraSensitivity = clamped;
+    this.sensitivitySlider.value = clamped.toFixed(2);
+    this.sensitivityValueEl.textContent = `${clamped.toFixed(2)}x`;
   }
 
   public setVolumes(volumes: AudioVolumes): void {
@@ -983,6 +1084,18 @@ export class MinimalMenu {
       this.options.onQualityChange('Ultra');
     });
 
+    const applySensitivityValue = (): void => {
+      const val = Number(this.sensitivitySlider.value);
+      if (!Number.isFinite(val)) return;
+      const clamped = clampCameraSensitivity(val);
+      this.lastCameraSensitivity = clamped;
+      this.sensitivityValueEl.textContent = `${clamped.toFixed(2)}x`;
+      savePersistedCameraSensitivity(clamped);
+      this.options.onCameraSensitivityChange(clamped);
+    };
+    this.addListener(this.sensitivitySlider, 'input', applySensitivityValue);
+    this.addListener(this.sensitivitySlider, 'change', applySensitivityValue);
+
     const bindVolumeSlider = (
       slider: HTMLInputElement,
       pctEl: HTMLSpanElement,
@@ -1030,6 +1143,18 @@ export class MinimalMenu {
     if (hasDiff) {
       savePersistedVolumes(this.lastVolumes);
       this.options.onVolumesChange(diff);
+    }
+  }
+
+  private flushSensitivityIfChanged(): void {
+    const val = Number(this.sensitivitySlider.value);
+    if (!Number.isFinite(val)) return;
+    const clamped = clampCameraSensitivity(val);
+    if (Math.abs(clamped - this.lastCameraSensitivity) > 0.002) {
+      this.lastCameraSensitivity = clamped;
+      this.sensitivityValueEl.textContent = `${clamped.toFixed(2)}x`;
+      savePersistedCameraSensitivity(clamped);
+      this.options.onCameraSensitivityChange(clamped);
     }
   }
 }

@@ -310,6 +310,7 @@ export class Engine {
     this.colossalFocus.setEnabled(true);
     this.colossalFocus.reset();
     this.shared.uniforms.uPlayerPos.value.copy(this.camera.position);
+    this.syncUnderwaterUniforms();
 
     if (requestPointerLock) {
       this.playerController.lock();
@@ -439,9 +440,20 @@ export class Engine {
     return this.mainFrustum;
   }
 
+  public syncUnderwaterUniforms(): void {
+    const camY = this.camera.position.y;
+    const waterY = this.shared.uniforms.uWaterLevel.value;
+    const submerged = Number.isFinite(camY) && camY < waterY;
+    this.shared.uniforms.uUnderwater.value = submerged ? 1.0 : 0.0;
+    this.shared.uniforms.uSubmersionDepth.value = submerged
+      ? Math.max(0.0, waterY - camY)
+      : 0.0;
+  }
+
   public syncCameraDiagnostics(): void {
     const frustum = this.updateMainFrustum();
     const pos = this.camera.position;
+    this.syncUnderwaterUniforms();
     this.terrain?.update(pos, frustum);
     this.worldTree?.update(pos, frustum);
     this.foliage?.update(pos, true, frustum);
@@ -536,6 +548,7 @@ export class Engine {
               this.updateTitleCamera();
             }
             this.shared.uniforms.uPlayerPos.value.copy(this.camera.position);
+            this.syncUnderwaterUniforms();
 
             this.renderer.getDrawingBufferSize(this.drawingSize);
             const drawW = Math.max(1, this.drawingSize.x);
@@ -769,6 +782,7 @@ export class Engine {
 
     const frustum = this.updateMainFrustum();
     u.uPlayerPos.value.copy(this.camera.position);
+    this.syncUnderwaterUniforms();
     this.terrain?.update(this.camera.position, frustum);
     this.worldTree?.update(this.camera.position, frustum);
     this.foliage?.update(this.camera.position, false, frustum);

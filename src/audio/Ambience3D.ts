@@ -383,13 +383,16 @@ export class Ambience3D {
     sunElevationY: number,
     terrainData: TerrainData | null,
     listenerForward?: THREE.Vector3,
-    listenerUp?: THREE.Vector3
+    listenerUp?: THREE.Vector3,
+    submersionDepth = 0.0
   ): void {
     if (this.disposed) {
       return;
     }
 
     const safeDt = clampFinite(dt, 0.0, 0.1, 1 / 60);
+    const safeSubmersion = clampFinite(submersionDepth, 0.0, 128.0, 0.0);
+    const isSubmerged = safeSubmersion > 1e-3;
     const now = this.ctx.currentTime;
     this.sweepRetiringBatches(now);
     const px = clampFinite(playerPos.x, -4096, 4096, 0);
@@ -450,8 +453,10 @@ export class Ambience3D {
         0.78
       );
       const waterRearMult = 1.0 - 0.14 * waterCues.rearFactor;
-      setTargetSafe(this.waterEarGainL.gain, waterCues.earGainL * waterRearMult, now, 0.03, 1.0);
-      setTargetSafe(this.waterEarGainR.gain, waterCues.earGainR * waterRearMult, now, 0.03, 1.0);
+      const targetEarL = isSubmerged ? 1.0 : waterCues.earGainL * waterRearMult;
+      const targetEarR = isSubmerged ? 1.0 : waterCues.earGainR * waterRearMult;
+      setTargetSafe(this.waterEarGainL.gain, targetEarL, now, 0.05, 1.0);
+      setTargetSafe(this.waterEarGainR.gain, targetEarR, now, 0.05, 1.0);
 
       const flow = terrainData.sampleRiverFlow(targetX, targetZ);
       const flowSpeed = clampFinite(Math.hypot(flow.x, flow.z), 0.0, 1.6, 0.35);
@@ -462,55 +467,76 @@ export class Ambience3D {
         2650,
         960
       );
-      const lpfCutoff = clampFinite(
-        baseLpf * (1.0 - 0.38 * waterCues.rearFactor),
-        220,
-        2650,
-        960
-      );
-      setTargetSafe(this.waterDistLpf.frequency, lpfCutoff, now, 0.08, 960);
+      const lpfCutoff = isSubmerged
+        ? clampFinite(560.0 - 90.0 * smoothstep(0.0, 5.0, safeSubmersion), 420, 640, 520)
+        : clampFinite(
+            baseLpf * (1.0 - 0.38 * waterCues.rearFactor),
+            220,
+            2650,
+            960
+          );
+      setTargetSafe(this.waterDistLpf.frequency, lpfCutoff, now, 0.10, 960);
 
       const proximity = 1.0 / (1.0 + Math.pow(dist / 34.0, 1.38));
-      const targetWaterGain = clampFinite(
-        proximity * (0.65 + 0.35 * flowSpeed) * 0.21,
-        0.0001,
-        0.30,
-        0.02
-      );
+      const targetWaterGain = isSubmerged
+        ? 0.19
+        : clampFinite(
+            proximity * (0.65 + 0.35 * flowSpeed) * 0.21,
+            0.0001,
+            0.30,
+            0.02
+          );
       setTargetSafe(this.waterMasterGain.gain, targetWaterGain, now, 0.18, 0.02);
     } else {
       this.nearestWaterDistance = null;
       setTargetSafe(this.waterMasterGain.gain, 0.0001, now, 0.2, 0.0001);
     }
 
-    // 2. Update Altitude & Gust Wind
+    // 2. Update Altitude & Gust Wind (quietly damped into warm stillness when submerged)
     const safeWind = clampFinite(windStrength, 0.15, 1.4, 0.52);
     const gustNorm = clampFinite((safeWind - 0.15) / 1.25, 0.0, 1.0, 0.3);
     const altitude = Math.max(0.0, py - WATER_LEVEL);
     const altNorm = clampFinite((altitude - 4.0) / 140.0, 0.0, 1.0, 0.0);
+    const airOpenScale = isSubmerged ? 0.18 : 1.0;
 
-    const lowGain = clampFinite(0.034 + 0.11 * gustNorm + 0.055 * altNorm, 0.01, 0.26, 0.06);
-    const lowFreq = clampFinite(145 + 175 * gustNorm + 75 * altNorm, 100, 480, 195);
-    setTargetSafe(this.windLowGain.gain, lowGain, now, 0.32, 0.06);
-    setTargetSafe(this.windLowFilter.frequency, lowFreq, now, 0.32, 195);
+    const lowGain = clampFinite(
+      (0.034 + 0.11 * gustNorm + 0.055 * altNorm) * (isSubmerged ? 0.55 : 1.0),
+      0.01,
+      0.26,
+      0.06
+    );
+    const lowFreq = clampFinite(
+      isSubmerged ? 120 : 145 + 175 * gustNorm + 75 * altNorm,
+      100,
+      480,
+      195
+    );
+    setTargetSafe(this.windLowGain.gain, lowGain, now, 0.24, 0.06);
+    setTargetSafe(this.windLowFilter.frequency, lowFreq, now, 0.24, 195);
 
     const airGain = clampFinite(
-      0.010 + 0.055 * gustNorm * (0.45 + 0.55 * altNorm),
-      0.004,
+      (0.010 + 0.055 * gustNorm * (0.45 + 0.55 * altNorm)) * airOpenScale,
+      0.0005,
       0.15,
       0.022
     );
     const airFreq = clampFinite(390 + 460 * gustNorm + 190 * altNorm, 280, 1280, 540);
-    setTargetSafe(this.windAirGain.gain, airGain, now, 0.32, 0.022);
-    setTargetSafe(this.windAirFilter.frequency, airFreq, now, 0.32, 540);
+    setTargetSafe(this.windAirGain.gain, airGain, now, 0.24, 0.022);
+    setTargetSafe(this.windAirFilter.frequency, airFreq, now, 0.24, 540);
 
-    // 3. Time-of-Day Wildlife
+    // 3. Time-of-Day Wildlife (paused quietly while underwater)
     const dayFactor = smoothstep(-0.08, 0.16, sunElevationY);
     const nightFactor = 1.0 - dayFactor;
 
     // Continuous nocturnal insects swell
-    const insectTarget = clampFinite(nightFactor * nightFactor * 0.022, 0.0001, 0.032, 0.0001);
-    setTargetSafe(this.insectOutGain.gain, insectTarget, now, 0.35, 0.0001);
+    const insectTarget = isSubmerged
+      ? 0.0001
+      : clampFinite(nightFactor * nightFactor * 0.022, 0.0001, 0.032, 0.0001);
+    setTargetSafe(this.insectOutGain.gain, insectTarget, now, 0.25, 0.0001);
+
+    if (isSubmerged) {
+      return;
+    }
 
     // Day birdsong
     if (dayFactor > 0.18) {

@@ -142,6 +142,9 @@ export class Footsteps {
       case 'water':
         this.playWaterStep(now, spd, depth, pitchVar, pan);
         break;
+      case 'swim':
+        this.playSwimStroke(now, spd, pitchVar, pan);
+        break;
     }
 
     return true;
@@ -505,6 +508,78 @@ export class Footsteps {
         dropOsc.stop(t0 + dropDur + 0.015);
       }
     }
+  }
+
+  private playSwimStroke(
+    now: number,
+    spd: number,
+    pitchVar: number,
+    pan: number
+  ): void {
+    const batch = this.currentBatch;
+    const dur = 0.42;
+    const offset = this.rng.range(0, Math.max(0.4, this.pinkNoiseBuffer.duration - 0.6));
+
+    const swooshNoise = this.trackSource(batch, this.ctx.createBufferSource());
+    swooshNoise.buffer = this.pinkNoiseBuffer;
+
+    const swooshLpf = this.trackNode(batch, this.ctx.createBiquadFilter());
+    swooshLpf.type = 'lowpass';
+    initParam(swooshLpf.frequency, 580 * pitchVar, now);
+    initParam(swooshLpf.Q, 0.9, now);
+    expRampSafe(swooshLpf.frequency, 210 * pitchVar, now + dur, 140);
+
+    const swooshEnv = this.trackNode(batch, this.ctx.createGain());
+    const swooshPeak = clampFinite(0.115 * spd, 0.025, 0.22, 0.085);
+    initParam(swooshEnv.gain, 0.0001, now);
+    linearRampSafe(swooshEnv.gain, swooshPeak, now + 0.095, swooshPeak);
+    expRampSafe(swooshEnv.gain, 0.0001, now + dur, 0.0001);
+
+    const swellOsc = this.trackSource(batch, this.ctx.createOscillator());
+    swellOsc.type = 'sine';
+    initParam(swellOsc.frequency, 96 * pitchVar, now);
+    expRampSafe(swellOsc.frequency, 52, now + 0.26, 36);
+
+    const swellEnv = this.trackNode(batch, this.ctx.createGain());
+    const swellPeak = clampFinite(0.068 * spd, 0.015, 0.14, 0.05);
+    initParam(swellEnv.gain, 0.0001, now);
+    linearRampSafe(swellEnv.gain, swellPeak, now + 0.065, swellPeak);
+    expRampSafe(swellEnv.gain, 0.0001, now + 0.28, 0.0001);
+
+    const panner = this.trackNode(batch, this.ctx.createStereoPanner());
+    initParam(panner.pan, clampFinite(pan * 1.4, -0.35, 0.35, 0), now);
+
+    swooshNoise.connect(swooshLpf);
+    swooshLpf.connect(swooshEnv);
+    swooshEnv.connect(panner);
+    swellOsc.connect(swellEnv);
+    swellEnv.connect(panner);
+    panner.connect(batch.gainNode);
+
+    batch.activeVoices++;
+    let cleaned = false;
+    const cleanup = (): void => {
+      if (cleaned) return;
+      cleaned = true;
+      batch.activeVoices = Math.max(0, batch.activeVoices - 1);
+      safeDisconnect(swooshNoise);
+      safeDisconnect(swooshLpf);
+      safeDisconnect(swooshEnv);
+      safeDisconnect(swellOsc);
+      safeDisconnect(swellEnv);
+      safeDisconnect(panner);
+      this.untrackSource(batch, swooshNoise);
+      this.untrackSource(batch, swellOsc);
+      this.untrackNode(batch, swooshLpf);
+      this.untrackNode(batch, swooshEnv);
+      this.untrackNode(batch, swellEnv);
+      this.untrackNode(batch, panner);
+    };
+
+    swooshNoise.onended = cleanup;
+    swooshNoise.start(now, offset, dur + 0.03);
+    swellOsc.start(now);
+    swellOsc.stop(now + 0.30);
   }
 
   public reset(nextRng: SeedRNG): void {

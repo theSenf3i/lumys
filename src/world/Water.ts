@@ -163,7 +163,7 @@ export class Water {
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
-      side: THREE.FrontSide
+      side: THREE.DoubleSide
     });
 
     this.mesh = new THREE.Mesh(this.geometry, this.material);
@@ -277,9 +277,17 @@ export class Water {
     const waterY = this.shared.uniforms.uWaterLevel.value;
     this.mesh.position.y = waterY;
 
+    // When camera is submerged below WATER_LEVEL, skip the planar reflection pass to save GPU
+    // while keeping the DoubleSide water mesh visible so the rippled underside / Snell's window renders cleanly.
+    if (this.camWorldPos.y < waterY) {
+      this.lastReflectionSkipped = true;
+      this.mesh.visible = true;
+      return;
+    }
+
     if (this.camWorldPos.y <= waterY + 1e-3) {
       this.lastReflectionSkipped = true;
-      this.mesh.visible = false;
+      this.mesh.visible = true;
       return;
     }
 
