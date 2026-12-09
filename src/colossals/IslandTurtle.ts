@@ -75,6 +75,14 @@ function evalCarapaceHeight(lx: number, lz: number): number {
   const scute = 1.35 * Math.cos(theta * 12.0) * smoothstepNum(0.32, 0.92, r);
   const rimTuck = 1.0 - smoothstepNum(0.89, 1.0, r) * 0.82;
 
+  // Stepped vertebral & costal carapace scute relief with raised perimeter ridges
+  const vertBand = Math.abs(Math.sin(rz * Math.PI * 3.2));
+  const vertShield = (1.0 - smoothstepNum(0.24, 0.42, Math.abs(rx))) * smoothstepNum(0.16, 0.78, vertBand) * 0.92;
+  const costalBand = Math.abs(Math.sin(rz * Math.PI * 2.6 + 0.55));
+  const costalMask = smoothstepNum(0.28, 0.44, Math.abs(rx)) * (1.0 - smoothstepNum(0.74, 0.90, Math.abs(rx)));
+  const costalShield = costalMask * smoothstepNum(0.18, 0.74, costalBand) * 0.82;
+  const scuteRelief = (vertShield + costalShield) * (1.0 - smoothstepNum(0.82, 0.96, r));
+
   // Upturned anterior nuchal eave flaring proudly above the elongated neck socket (turtle_t400s / turtle_t428s)
   const foreAlign = smoothstepNum(0.48, 0.98, rz) * (1.0 - smoothstepNum(0.0, 0.60, Math.abs(rx)));
   const nuchalFlare = foreAlign * smoothstepNum(0.66, 1.0, r) * 8.8;
@@ -85,7 +93,7 @@ function evalCarapaceHeight(lx: number, lz: number): number {
 
   return Math.max(
     -0.4,
-    (terraced + mainPeak + foreShoulder + aftCrag + scute) * rimTuck + nuchalFlare + pygalFlare
+    (terraced + mainPeak + foreShoulder + aftCrag + scute + scuteRelief) * rimTuck + nuchalFlare + pygalFlare
   );
 }
 
@@ -331,8 +339,8 @@ export class IslandTurtle extends ColossalBase {
       let scaleR = rNorm;
       let bridgeY = 0.0;
       if (rIdx === radSegs + 1) {
-        scaleR = 1.028;
-        bridgeY = -1.15;
+        scaleR = 1.036;
+        bridgeY = -1.25;
       } else if (rIdx === radSegs + 2) {
         scaleR = 0.94;
         bridgeY = -2.65;
@@ -344,7 +352,8 @@ export class IslandTurtle extends ColossalBase {
       for (let aIdx = 0; aIdx <= angSegs; aIdx++) {
         const u = aIdx / angSegs;
         const theta = u * Math.PI * 2.0;
-        const scallop = 1.0 + 0.032 * Math.cos(theta * 12.0) * smoothstepNum(0.62, 1.0, rNorm);
+        const rimScallopAmp = rIdx === radSegs + 1 ? 0.046 : 0.032;
+        const scallop = 1.0 + rimScallopAmp * Math.cos(theta * 12.0) * smoothstepNum(0.62, 1.0, rNorm);
         const lx = Math.cos(theta) * CARAPACE_RX * scaleR * scallop;
         const lz = Math.sin(theta) * CARAPACE_RZ * scaleR * scallop;
         const scuteGroove = Math.abs(Math.sin(theta * 6.0));
@@ -357,17 +366,22 @@ export class IslandTurtle extends ColossalBase {
             smoothstepNum(0.55, 0.98, Math.sin(theta)) *
             (1.0 - smoothstepNum(0.0, 0.52, Math.abs(Math.cos(theta)))) *
             archHeight;
-          ly = bridgeY + foreArch + (rIdx === radSegs + 1 ? 0.42 * scuteGroove : 0.0);
+          ly = bridgeY + foreArch + (rIdx === radSegs + 1 ? 0.58 * scuteGroove : 0.0);
         } else {
           ly = evalCarapaceHeight(lx, lz);
         }
 
         const ao = isBridge
-          ? clampNum(0.40 + (0.20 * (totalRings - rIdx)) / bridgeRings, 0.36, 0.68)
+          ? clampNum(
+              (rIdx === radSegs + 1 ? 0.30 + 0.42 * scuteGroove : 0.38 + (0.20 * (totalRings - rIdx)) / bridgeRings),
+              0.28,
+              0.74
+            )
           : clampNum(0.60 + 0.36 * (1.0 - rNorm * 0.58) + 0.07 * scuteGroove, 0.44, 1.0);
+        const rimZone = isBridge && rIdx === radSegs + 1 && scuteGroove < 0.32 ? 0.60 : 0.0;
         const bio = isBridge ? 0.0 : smoothstepNum(0.14, 0.88, rNorm) * 0.58;
         const vUvCoord = isBridge ? 1.0 : rNorm;
-        builder.addVertex(lx, ly, lz, u, vUvCoord, 0.0, bio, ao, 0.0);
+        builder.addVertex(lx, ly, lz, u, vUvCoord, rimZone, bio, ao, 0.0);
       }
     }
 
@@ -813,11 +827,11 @@ export class IslandTurtle extends ColossalBase {
   private buildNeckAndHeadGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
 
-    // Unified C2-continuous 78-ring loft from thick muscular cervical socket (z = -3.0m) through
-    // mosaic-armored neck (z = 0..68.0m) into a solid, blunt-snouted Kappa chelonian cranium,
-    // supraorbital brow & cheek shields, and closed hooked beak over a tucked lower jaw (z = 68.0..85.0m).
-    const totalRings = 78;
-    const radSegs = 28;
+    // Unified C2-continuous 84-ring loft from articulated cervical skin folds (z = -3.0m) through
+    // mosaic-armored neck (z = 0..68.0m) into an ancient wise chelonian cranium,
+    // benevolent rounded brow arches, serene half-lidded eyes, nostrils, cheek scutes & mossy beard (z = 68.0..85.0m).
+    const totalRings = 84;
+    const radSegs = 32;
     const baseVert = builder.positions.length / 3;
     const stride = radSegs + 1;
     const zStart = -3.0;
@@ -836,8 +850,14 @@ export class IslandTurtle extends ColossalBase {
 
       // Thick, weighty dorsoventral neck mass matching Nohu in turtle_t400s / turtle_t428s
       const baseFlare = Math.exp(-neckT * 4.6) * 1.65;
-      let rx = 5.65 * (1.0 - 0.24 * Math.pow(neckT, 0.82)) + baseFlare;
-      let ry = 5.35 * (1.0 - 0.24 * Math.pow(neckT, 0.82)) + baseFlare * 0.88;
+      // 3 weighty articulated cervical collar folds near shell socket
+      const collarFolds =
+        smoothstepNum(0.0, 0.04, neckT) *
+        (1.0 - smoothstepNum(0.18, 0.28, neckT)) *
+        0.52 *
+        Math.pow(Math.abs(Math.sin(neckT * Math.PI * 13.0)), 1.4);
+      let rx = 5.65 * (1.0 - 0.24 * Math.pow(neckT, 0.82)) + baseFlare + collarFolds;
+      let ry = 5.35 * (1.0 - 0.24 * Math.pow(neckT, 0.82)) + baseFlare * 0.88 + collarFolds * 0.85;
       let centerY = 0.0;
 
       if (headT > 0.0) {
@@ -871,8 +891,12 @@ export class IslandTurtle extends ColossalBase {
       const bandRowIdx = Math.floor(neckT * 15.0);
       const neckArmorEnv = 1.0 - smoothstepNum(0.04, 0.28, headT);
 
+      // Serene faintly upturned posterior beak corner ("ancient gentle smile")
+      const gentleCornerSmile =
+        0.09 * Math.exp(-Math.pow((headT - 0.36) / 0.14, 2.0));
       const mouthNy =
         -0.18 +
+        gentleCornerSmile +
         0.10 * Math.sin(clampNum((headT - 0.34) / 0.48, 0.0, 1.0) * Math.PI) -
         0.22 * smoothstepNum(0.76, 1.0, headT);
 
@@ -897,27 +921,27 @@ export class IslandTurtle extends ColossalBase {
         const scuteRelief = scutePlate * (0.46 - 0.10 * neckT);
         const scuteGrooveAO = dorsalMask * neckArmorEnv * (1.0 - bandCrown * plateTile) * 0.24;
 
-        const throatFold =
+        const dewlapFolds =
           (1.0 - dorsalMask) *
           neckArmorEnv *
-          Math.cos(nx * 5.0) *
-          0.14 *
-          (1.0 - 0.35 * neckT);
+          (0.16 * Math.cos(nx * 5.0) * (1.0 - 0.35 * neckT) +
+            0.28 * smoothstepNum(0.68, 0.96, neckT) * Math.sin(neckT * 42.0));
 
-        // Angular supraorbital brow shields overhanging calm recessed orbital sockets (overview_t215s)
+        // Soft benevolent rounded brow arches curving gently downward at outer temples (wise calm gaze)
+        const outerDroop = smoothstepNum(0.28, 0.56, headT) * (0.56 - headT);
         const browRidge =
-          headT > 0.28 && headT < 0.74 && ny > 0.16
-            ? 0.92 *
-              Math.exp(-Math.pow((headT - 0.50) / 0.17, 2.0)) *
-              smoothstepNum(0.28, 0.78, absNx) *
-              smoothstepNum(0.16, 0.48, ny)
+          headT > 0.28 && headT < 0.74 && ny > 0.14
+            ? 0.96 *
+              Math.exp(-Math.pow((headT - 0.51) / 0.18, 2.0)) *
+              smoothstepNum(0.24, 0.76, absNx) *
+              smoothstepNum(0.14, 0.48, ny)
             : 0.0;
 
         const eyeSocketIndent =
-          headT > 0.36 && headT < 0.68 && absNx > 0.62 && ny > -0.18 && ny < 0.32
-            ? 0.62 *
-              Math.exp(-Math.pow((headT - 0.52) / 0.11, 2.0)) *
-              Math.exp(-Math.pow((ny - 0.10) / 0.16, 2.0))
+          headT > 0.34 && headT < 0.70 && absNx > 0.58 && ny > -0.22 && ny < 0.32
+            ? 0.82 *
+              Math.exp(-Math.pow((headT - 0.52) / 0.12, 2.0)) *
+              Math.exp(-Math.pow((ny - 0.08) / 0.17, 2.0))
             : 0.0;
 
         // Stepped jugal/cheek dermal scutes framing rear jaw (kept clear of orbital hollow)
@@ -972,12 +996,12 @@ export class IslandTurtle extends ColossalBase {
 
         const radScale = (1.0 + skullFacet - 0.075 * mouthCrease) * lowerJawInset;
         const vx =
-          nx * (rx * radScale + scuteRelief * 0.68 + throatFold + tomiumOverhang - eyeSocketIndent) +
-          Math.sign(nx) * (cheekScute + browRidge * 0.38);
+          nx * (rx * radScale + scuteRelief * 0.68 + dewlapFolds + tomiumOverhang - eyeSocketIndent) +
+          Math.sign(nx) * (cheekScute + browRidge * 0.42);
         const vy =
           centerY +
           ny * (ry * (1.0 + skullFacet * 0.7 - 0.05 * mouthCrease) + scuteRelief) +
-          browRidge * 0.65 +
+          browRidge * (0.68 + outerDroop * 0.25) +
           nasalCrest +
           beakHookDrop +
           solidChinDepth -
@@ -989,7 +1013,8 @@ export class IslandTurtle extends ColossalBase {
             0.40 * (ny * 0.5 + 0.5) +
             (scuteRelief + browRidge) * 0.16 -
             scuteGrooveAO -
-            eyeSocketIndent * 0.62,
+            eyeSocketIndent * 0.66 -
+            collarFolds * 0.22,
           0.16,
           0.98
         );
@@ -1021,27 +1046,120 @@ export class IslandTurtle extends ColossalBase {
       builder.addTriangle(lastRingBase + s, tipCenterIdx, lastRingBase + s + 1);
     }
 
-    // Serene recessed lateral-forward amber-gold eyes nestled cleanly inside orbital socket under brow ridge
+    // 1. Expressive Sculpted Wise Half-Lidded Eyes nestled under rounded brow arches
     for (const side of [-1, 1]) {
+      builder.appendExpressiveEye({
+        cx: side * 4.38,
+        cy: 1.06,
+        cz: 76.60,
+        gazeDirX: side * 0.72,
+        gazeDirY: -0.04,
+        gazeDirZ: 0.69,
+        radiusX: 1.42,
+        radiusY: 1.15,
+        depth: 0.74,
+        lidZone: 0.32,
+        upperLidCover: 0.44,
+        lowerLidCover: 0.24,
+        browTilt: side * -0.16,
+        lidThickness: 0.24,
+        socketRimScale: 1.32,
+        bioMask: 0.94
+      });
+
+      // Sculpted supraorbital brow ridge crest arching softly over the eye toward outer temple
+      builder.appendLoftedTube(10, 7, (t) => {
+        const arc = Math.sin(t * Math.PI);
+        const bx = side * (2.55 + t * 2.27 + arc * 0.46);
+        const by = 2.38 * (1.0 - t) + 1.62 * t + arc * 0.52;
+        const bz = 79.0 * (1.0 - t) + 73.2 * t;
+        const rad = 0.54 * (0.38 + 0.62 * arc);
+        return {
+          x: bx,
+          y: by,
+          z: bz,
+          rx: rad,
+          rz: rad * 0.86,
+          zone: 0.32,
+          bio: 0.08 * arc,
+          ao: 0.56 + 0.30 * arc,
+          wave: 0.0
+        };
+      });
+
+      // 2. Gentle sculpted nostrils resting cleanly on the anterior rostral bridge
       builder.appendSculptedEllipsoid(
-        side * 4.08,
-        1.12,
-        76.90,
-        0.58,
-        0.52,
-        0.88,
+        side * 1.02,
+        1.44,
+        84.22,
+        0.36,
+        0.25,
+        0.34,
+        6,
         8,
-        10,
-        (_nx, _ny, _nz, px, py, pz) => ({
+        (_nx, ny, nz, px, py, pz) => ({
           x: px,
           y: py,
           z: pz,
-          zone: 3.0,
-          bio: 0.94,
-          ao: 0.96,
+          zone: 0.38,
+          bio: 0.0,
+          ao: nz > 0.30 && ny > -0.15 ? 0.16 : 0.76,
           wave: 0.0
         })
       );
+
+      // 3. Flush layered cheek/temporal armor scute shields integrated along jaw contour
+      const cheekSpecs: Array<[number, number, number, number, number, number]> = [
+        [side * 4.45, -0.55, 74.2, 0.42, 0.85, 1.65],
+        [side * 4.68, -1.20, 72.1, 0.48, 0.95, 1.85],
+        [side * 4.55, -0.20, 70.6, 0.44, 0.98, 1.75]
+      ];
+      for (const [cx, cy, cz, rx, ry, rz] of cheekSpecs) {
+        builder.appendSculptedEllipsoid(cx, cy, cz, rx, ry, rz, 6, 8, (nx, ny, _nz, px, py, pz) => {
+          const outerSign = Math.sign(nx) === side ? 1.0 : 0.55;
+          return {
+            x: cx + (px - cx) * outerSign,
+            y: py,
+            z: pz,
+            zone: 0.32,
+            bio: 0.0,
+            ao: clampNum(0.42 + 0.48 * (ny * 0.5 + 0.5), 0.28, 0.90),
+            wave: 0.0
+          };
+        });
+      }
+    }
+
+    // 4. Soft Rounded Mossy Beard / Chin Tufts hugging gently beneath the lower mandible
+    const beardTufts: Array<[number, number, number, number, number]> = [
+      [0.0, -3.45, 78.6, 1.55, 0.62],
+      [-0.95, -3.38, 77.8, 1.40, 0.56],
+      [0.95, -3.38, 77.8, 1.40, 0.56],
+      [-1.85, -3.26, 76.6, 1.25, 0.50],
+      [1.85, -3.26, 76.6, 1.25, 0.50],
+      [-2.55, -3.14, 75.2, 1.05, 0.44],
+      [2.55, -3.14, 75.2, 1.05, 0.44],
+      [-0.48, -3.50, 79.8, 1.20, 0.48],
+      [0.48, -3.50, 79.8, 1.20, 0.48]
+    ];
+    for (let b = 0; b < beardTufts.length; b++) {
+      const [bx, by, bz, len, rTop] = beardTufts[b];
+      builder.appendLoftedTube(6, 7, (t) => {
+        const puff = Math.sin(t * Math.PI * 0.85);
+        return {
+          x: bx + Math.sin(t * 2.2 + b) * 0.10,
+          y: by - t * len,
+          z: bz - t * t * 1.85,
+          rx: rTop * (0.65 + 0.35 * puff) * (1.0 - t * 0.58),
+          rz: rTop * 0.85 * (0.65 + 0.35 * puff) * (1.0 - t * 0.56),
+          zone: 0.96,
+          bio: 0.14 + t * 0.14,
+          ao: clampNum(0.68 - t * 0.14, 0.46, 0.82),
+          wave: 0.12 + t * 0.24,
+          ridgeAmp: 0.16,
+          ridgeFreq: 4.0
+        };
+      });
     }
 
     const geom = builder.toBufferGeometry();
@@ -1055,18 +1173,51 @@ export class IslandTurtle extends ColossalBase {
 
   private buildTailGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    builder.appendLoftedTube(14, 12, (t) => ({
-      x: 0,
-      y: -Math.pow(t, 0.85) * 4.4 + Math.sin(t * Math.PI) * 0.65,
-      z: -t * 22.0,
-      rx: 4.4 * (1.0 - t * 0.85),
-      rz: 3.7 * (1.0 - t * 0.85),
-      zone: 0.22,
-      bio: 0.15 * (1.0 - t),
-      ao: 0.58 + 0.30 * (1.0 - t),
-      ridgeAmp: 0.18,
-      ridgeFreq: 5.0
+    builder.appendLoftedTube(16, 12, (t) => {
+      const segWave = Math.abs(Math.sin(t * Math.PI * 6.0));
+      const plateMod = 1.0 + 0.12 * smoothstepNum(0.25, 0.75, segWave) * (1.0 - t * 0.5);
+      return {
+        x: 0,
+        y: -Math.pow(t, 0.85) * 4.4 + Math.sin(t * Math.PI) * 0.65,
+        z: -t * 22.0,
+        rx: 4.4 * (1.0 - t * 0.85) * plateMod,
+        rz: 3.7 * (1.0 - t * 0.85) * plateMod,
+        zone: t > 0.82 ? 0.38 : 0.22,
+        bio: 0.15 * (1.0 - t),
+        ao: 0.54 + 0.30 * (1.0 - t) - (1.0 - segWave) * 0.14,
+        ridgeAmp: 0.18,
+        ridgeFreq: 5.0
+      };
+    });
+
+    // 6 Overlapping dorsal caudal armor plate ridges along tapering tail
+    for (let p = 0; p < 6; p++) {
+      const t = (p + 0.5) / 6.5;
+      const py = -Math.pow(t, 0.85) * 4.4 + Math.sin(t * Math.PI) * 0.65 + (3.2 * (1.0 - t * 0.82));
+      const pz = -t * 22.0;
+      const s = 1.0 - t * 0.68;
+      builder.appendSculptedEllipsoid(0, py, pz, 2.0 * s, 0.82 * s, 1.85 * s, 5, 7, (_nx, ny, _nz, px, py2, pz2) => ({
+        x: px,
+        y: py2,
+        z: pz2,
+        zone: 0.22,
+        bio: ny > 0.3 ? 0.14 : 0.0,
+        ao: clampNum(0.46 + 0.44 * (ny * 0.5 + 0.5), 0.34, 0.92),
+        wave: 0.0
+      }));
+    }
+
+    // Small mossy tuft at dorsal tail root
+    builder.appendSculptedEllipsoid(0, 3.3, -2.5, 2.4, 1.25, 2.4, 5, 7, (_nx, ny, _nz, px, py, pz) => ({
+      x: px,
+      y: py,
+      z: pz,
+      zone: 1.0,
+      bio: ny > 0.2 ? 0.18 : 0.0,
+      ao: clampNum(0.48 + 0.44 * (ny * 0.5 + 0.5), 0.38, 0.94),
+      wave: 0.12
     }));
+
     return builder.toBufferGeometry();
   }
 
@@ -1096,18 +1247,41 @@ export class IslandTurtle extends ColossalBase {
       ao: clampNum(0.50 + 0.44 * (ny * 0.5 + 0.5), 0.40, 0.96),
       wave: 0.14
     }));
-    builder.appendLoftedTube(12, 14, (t) => ({
-      x: 0,
-      y: -t * rawUpperLen,
-      z: 0,
-      rx: 5.5 - 0.80 * t,
-      rz: 5.2 - 0.65 * t,
-      zone: 0.22,
-      bio: 0.0,
-      ao: 0.62 + 0.24 * (1.0 - t),
-      ridgeAmp: 0.15,
-      ridgeFreq: 6.0
-    }));
+    // Elephantine skin-fold rings along pillar upper leg
+    builder.appendLoftedTube(16, 14, (t) => {
+      const skinFold = Math.sin(t * Math.PI * 5.0) * 0.28 * Math.sin(t * Math.PI);
+      return {
+        x: 0,
+        y: -t * rawUpperLen,
+        z: 0,
+        rx: 5.5 - 0.80 * t + skinFold,
+        rz: 5.2 - 0.65 * t + skinFold,
+        zone: 0.22,
+        bio: 0.0,
+        ao: clampNum(0.60 + 0.24 * (1.0 - t) + skinFold * 0.22, 0.38, 0.92),
+        ridgeAmp: 0.15,
+        ridgeFreq: 6.0
+      };
+    });
+    // 2 Staggered tiers of overlapping anterior/outer dermal armor scute plates (protrusion <= 0.55m local)
+    for (let tier = 0; tier < 2; tier++) {
+      const py = -rawUpperLen * (0.34 + tier * 0.34);
+      for (let p = 0; p < 3; p++) {
+        const ang = (p - 1) * 0.72 + (tier % 2) * 0.28;
+        const rad = 4.95 - tier * 0.38;
+        const px = Math.sin(ang) * rad;
+        const pz = Math.cos(ang) * rad;
+        builder.appendSculptedEllipsoid(px, py, pz, 1.45, 1.75, 0.55, 5, 6, (_nx, ny, _nz, x, y, z) => ({
+          x,
+          y,
+          z,
+          zone: 0.22,
+          bio: 0.0,
+          ao: clampNum(0.46 + 0.40 * (ny * 0.5 + 0.5), 0.34, 0.88),
+          wave: 0.0
+        }));
+      }
+    }
     return builder.toBufferGeometry();
   }
 
@@ -1127,43 +1301,118 @@ export class IslandTurtle extends ColossalBase {
         wave: 0.0
       };
     });
-    builder.appendLoftedTube(12, 14, (t) => {
+    // 3 Overlapping sculpted knee/elbow buckler plates
+    for (let k = 0; k < 3; k++) {
+      const ang = (k - 1) * 0.55;
+      builder.appendSculptedEllipsoid(
+        Math.sin(ang) * 3.1,
+        0.55 - Math.abs(k - 1) * 0.45,
+        Math.cos(ang) * 4.85,
+        1.75,
+        1.95,
+        0.65,
+        5,
+        6,
+        (_nx, ny, _nz, x, y, z) => ({
+          x,
+          y,
+          z,
+          zone: 0.22,
+          bio: 0.0,
+          ao: clampNum(0.48 + 0.40 * (ny * 0.5 + 0.5), 0.36, 0.90),
+          wave: 0.0
+        })
+      );
+    }
+    builder.appendLoftedTube(14, 14, (t) => {
       const flare = smoothstepNum(0.60, 1.0, t) * 2.05;
+      const ankleCuff = Math.exp(-Math.pow((t - 0.72) / 0.09, 2.0)) * 0.45;
       return {
         x: 0,
         y: -t * rawLowerLen,
         z: 0,
-        rx: 4.9 - 0.58 * t + flare,
-        rz: 4.7 - 0.48 * t + flare * 1.10,
+        rx: 4.9 - 0.58 * t + flare + ankleCuff,
+        rz: 4.7 - 0.48 * t + flare * 1.10 + ankleCuff,
         zone: 0.22,
         bio: 0.0,
-        ao: 0.54 + 0.28 * (1.0 - t),
+        ao: clampNum(0.54 + 0.28 * (1.0 - t) - ankleCuff * 0.20, 0.36, 0.88),
         ridgeAmp: 0.17,
         ridgeFreq: 5.0
       };
     });
-    // 4 broad stone-keratin toes anchored around the weighty pillar footpad (+Z forward)
-    for (let toe = 0; toe < 4; toe++) {
-      const a = -0.78 + (toe / 3) * 1.56;
+    // 3 Staggered tiers of tortoise shin armor scales down anterior/outer column
+    for (let tier = 0; tier < 3; tier++) {
+      const py = -rawLowerLen * (0.24 + tier * 0.21);
+      for (let p = 0; p < 3; p++) {
+        const ang = (p - 1) * 0.68 + (tier % 2) * 0.26;
+        const rad = 4.55 - tier * 0.12;
+        builder.appendSculptedEllipsoid(
+          Math.sin(ang) * rad,
+          py,
+          Math.cos(ang) * rad,
+          1.45,
+          1.40,
+          0.55,
+          5,
+          6,
+          (_nx, ny, _nz, x, y, z) => ({
+            x,
+            y,
+            z,
+            zone: 0.22,
+            bio: 0.0,
+            ao: clampNum(0.46 + 0.40 * (ny * 0.5 + 0.5), 0.34, 0.88),
+            wave: 0.0
+          })
+        );
+      }
+    }
+    // Solid cushioned sole pad
+    builder.appendSculptedEllipsoid(0, -rawLowerLen + 0.65, 0.25, 6.2, 1.35, 6.4, 6, 10, (_nx, ny, _nz, x, y, z) => ({
+      x,
+      y,
+      z,
+      zone: 0.22,
+      bio: 0.0,
+      ao: clampNum(0.36 + 0.36 * (ny * 0.5 + 0.5), 0.30, 0.78),
+      wave: 0.0
+    }));
+    // 5 broad articulated toe pads with sculpted blunt curved stone-keratin claws (+Z forward)
+    for (let toe = 0; toe < 5; toe++) {
+      const a = -0.92 + (toe / 4) * 1.84;
+      const sinA = Math.sin(a);
+      const cosA = Math.cos(a);
+      // Toe knuckle pad
       builder.appendSculptedEllipsoid(
-        Math.sin(a) * 5.2,
-        -rawLowerLen + 1.15,
-        Math.cos(a) * 5.5,
-        1.72,
-        1.28,
-        2.65,
+        sinA * 5.25,
+        -rawLowerLen + 1.25,
+        cosA * 5.45,
+        1.55,
+        1.30,
+        1.95,
         6,
         8,
         (_nx, ny, _nz, px, py, pz) => ({
           x: px,
           y: py,
           z: pz,
-          zone: 0.38,
+          zone: 0.22,
           bio: 0.0,
-          ao: clampNum(0.46 + 0.34 * (ny * 0.5 + 0.5), 0.38, 0.84),
+          ao: clampNum(0.46 + 0.34 * (ny * 0.5 + 0.5), 0.36, 0.84),
           wave: 0.0
         })
       );
+      // Blunt curved stone-keratin claw extending gently downward & forward
+      builder.appendLoftedTube(5, 7, (t) => ({
+        x: sinA * (6.2 + t * 2.0),
+        y: -rawLowerLen + 1.18 - t * 0.72,
+        z: cosA * (6.4 + t * 2.2),
+        rx: 1.05 * (1.0 - t * 0.66),
+        rz: 0.92 * (1.0 - t * 0.64),
+        zone: 0.38,
+        bio: 0.0,
+        ao: clampNum(0.52 + 0.28 * (1.0 - t), 0.42, 0.86)
+      }));
     }
     return builder.toBufferGeometry();
   }
@@ -1381,6 +1630,13 @@ export class IslandTurtle extends ColossalBase {
     this.root.rotation.set(this.currentPitch, this.currentYaw, this.currentRoll, 'YXZ');
     this.bodyPivot.position.y = TURTLE_BELLY_CLEARANCE;
     this.updateNeckSpine();
+    this.updateEyeStateUniform(this.neckUniforms, 0.0, {
+      phaseOffset: 1.3,
+      blinkPeriod: 7.8,
+      blinkDuration: 0.48,
+      upperLidRest: 0.44,
+      pulseRate: 0.72
+    });
     this.root.updateMatrixWorld(true);
 
     const initialLead = this.computeStrideLead(this.currentSpeed) * 0.65;
@@ -1542,13 +1798,20 @@ export class IslandTurtle extends ColossalBase {
 
   protected onUpdateSpecies(
     dt: number,
-    _elapsedTime: number,
+    elapsedTime: number,
     _playerPos: THREE.Vector3
   ): void {
     this.strideClock += dt;
     this.bodyUniforms.uAnimPhase.value = this.strideClock;
     this.neckUniforms.uAnimPhase.value = this.strideClock;
     this.floraUniforms.uAnimPhase.value = this.strideClock;
+    this.updateEyeStateUniform(this.neckUniforms, elapsedTime, {
+      phaseOffset: 1.3,
+      blinkPeriod: 7.8,
+      blinkDuration: 0.48,
+      upperLidRest: 0.44,
+      pulseRate: 0.72
+    });
 
     const speedFactor = this.state === 'gazing' ? 0.30 : 1.0;
     const targetSpeed = TURTLE_SPEED * speedFactor;

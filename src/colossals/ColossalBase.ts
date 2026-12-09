@@ -80,6 +80,9 @@ export interface ColossalUniforms extends SharedUniformsMap {
   uMistVeil: THREE.IUniform<number>;
   uGlowHueMix: THREE.IUniform<number>;
   uNeckGaze: THREE.IUniform<THREE.Vector4>;
+  uEyeState: THREE.IUniform<THREE.Vector4>;
+  uShaderMaskA: THREE.IUniform<THREE.Vector4>;
+  uShaderMaskB: THREE.IUniform<THREE.Vector4>;
   uUseSpineSkin: THREE.IUniform<number>;
   uSpinePos: THREE.IUniform<THREE.Vector3[]>;
   uSpineQuat: THREE.IUniform<THREE.Vector4[]>;
@@ -119,6 +122,58 @@ export function wrapAngleRad(angle: number): number {
 
 export function lerpAngleRad(from: number, to: number, alpha: number): number {
   return from + wrapAngleRad(to - from) * alpha;
+}
+
+export function evaluateNaturalBlink(
+  timeSeconds: number,
+  phaseOffset: number,
+  basePeriod = 7.6,
+  blinkDuration = 0.42
+): number {
+  if (!Number.isFinite(timeSeconds) || !Number.isFinite(phaseOffset)) {
+    return 0.0;
+  }
+  const safePeriod = Math.max(2.0, basePeriod);
+  const safeDuration = clampNum(blinkDuration, 0.16, safePeriod * 0.4);
+  const tWarp = timeSeconds + phaseOffset + Math.sin(timeSeconds * 0.23 + phaseOffset) * 1.15;
+  const p = ((tWarp % safePeriod) + safePeriod) % safePeriod;
+
+  let blink = 0.0;
+  if (p >= 0.0 && p <= safeDuration) {
+    blink = Math.pow(Math.sin((p / safeDuration) * Math.PI), 1.4);
+  } else {
+    const cycleIdx = Math.floor(tWarp / safePeriod);
+    const doubleTrigger = Math.sin(cycleIdx * 2.17 + phaseOffset);
+    const secondStart = safeDuration + 0.22;
+    const secondEnd = secondStart + safeDuration;
+    if (doubleTrigger > 0.72 && p >= secondStart && p <= secondEnd) {
+      blink = Math.pow(Math.sin(((p - secondStart) / safeDuration) * Math.PI), 1.4) * 0.92;
+    }
+  }
+  return clampNum(blink, 0.0, 1.0);
+}
+
+export interface ExpressiveEyeOptions {
+  cx: number;
+  cy: number;
+  cz: number;
+  gazeDirX: number;
+  gazeDirY: number;
+  gazeDirZ: number;
+  upHintX?: number;
+  upHintY?: number;
+  upHintZ?: number;
+  radiusX: number;
+  radiusY: number;
+  depth: number;
+  lidZone: number;
+  upperLidCover: number;
+  lowerLidCover: number;
+  browTilt: number;
+  lidThickness: number;
+  socketRimScale?: number;
+  bioMask?: number;
+  waveCoord?: number;
 }
 
 export interface TubeSample {
@@ -367,6 +422,224 @@ export class ColossalMeshBuilder {
     }
   }
 
+  public appendExpressiveEye(opts: ExpressiveEyeOptions): void {
+    const fwd = new THREE.Vector3(opts.gazeDirX, opts.gazeDirY, opts.gazeDirZ);
+    if (fwd.lengthSq() < 1e-6) {
+      fwd.set(1, 0, 0);
+    } else {
+      fwd.normalize();
+    }
+
+    const upHint = new THREE.Vector3(
+      opts.upHintX ?? 0.0,
+      opts.upHintY ?? 1.0,
+      opts.upHintZ ?? 0.0
+    );
+    if (upHint.lengthSq() < 1e-6) {
+      upHint.set(0, 1, 0);
+    } else {
+      upHint.normalize();
+    }
+    if (Math.abs(fwd.dot(upHint)) > 0.96) {
+      upHint.set(Math.abs(fwd.z) < 0.9 ? 0 : 1, 0, Math.abs(fwd.z) < 0.9 ? 1 : 0);
+    }
+
+    const rawRight = new THREE.Vector3().crossVectors(upHint, fwd).normalize();
+    const rawUp = new THREE.Vector3().crossVectors(fwd, rawRight).normalize();
+
+    const cosT = Math.cos(opts.browTilt);
+    const sinT = Math.sin(opts.browTilt);
+    const rightAxis = new THREE.Vector3()
+      .addScaledVector(rawRight, cosT)
+      .addScaledVector(rawUp, sinT)
+      .normalize();
+    const upAxis = new THREE.Vector3()
+      .addScaledVector(rawUp, cosT)
+      .addScaledVector(rawRight, -sinT)
+      .normalize();
+
+    const rx = Math.max(0.08, opts.radiusX);
+    const ry = Math.max(0.08, opts.radiusY);
+    const depth = Math.max(0.08, opts.depth);
+    const lidThick = Math.max(0.06, opts.lidThickness);
+    const bioMask = clampNum(opts.bioMask ?? 0.95, 0.0, 1.0);
+    const waveCoord = opts.waveCoord ?? 0.0;
+    const upperCover = clampNum(opts.upperLidCover, 0.12, 0.60);
+    const lowerCover = clampNum(opts.lowerLidCover, 0.08, 0.42);
+    const socketScale = clampNum(opts.socketRimScale ?? 1.28, 1.08, 1.65);
+
+    const emitEyePoint = (
+      lx: number,
+      ly: number,
+      lz: number,
+      u: number,
+      v: number,
+      zone: number,
+      bio: number,
+      ao: number
+    ): number => {
+      const px = opts.cx + rightAxis.x * lx + upAxis.x * ly + fwd.x * lz;
+      const py = opts.cy + rightAxis.y * lx + upAxis.y * ly + fwd.y * lz;
+      const pz = opts.cz + rightAxis.z * lx + upAxis.z * ly + fwd.z * lz;
+      return this.addVertex(px, py, pz, u, v, zone, bio, ao, waveCoord);
+    };
+
+    // 1. Corneal eyeball dome (matZone = 3.2, planar corneal UVs centered at (0.5, 0.5))
+    const latSegs = 10;
+    const lonSegs = 12;
+    const eyeBase = this.positions.length / 3;
+    const eyeStride = lonSegs + 1;
+    const maxPhi = Math.PI * 0.58;
+
+    for (let lat = 0; lat <= latSegs; lat++) {
+      const phi = (lat / latSegs) * maxPhi;
+      const sinPhi = Math.sin(phi);
+      const cosPhi = Math.cos(phi);
+
+      for (let lon = 0; lon <= lonSegs; lon++) {
+        const theta = (lon / lonSegs) * Math.PI * 2.0;
+        const nxEye = sinPhi * Math.cos(theta);
+        const nyEye = sinPhi * Math.sin(theta);
+        const nzEye = cosPhi;
+
+        const u = clampNum(0.5 + nxEye * 0.5, 0.0, 1.0);
+        const v = clampNum(0.5 + nyEye * 0.5, 0.0, 1.0);
+        const ao = clampNum(0.76 + 0.24 * Math.max(0.0, nzEye), 0.70, 1.0);
+        emitEyePoint(nxEye * rx, nyEye * ry, nzEye * depth, u, v, 3.2, bioMask, ao);
+      }
+    }
+
+    for (let lat = 0; lat < latSegs; lat++) {
+      for (let lon = 0; lon < lonSegs; lon++) {
+        const i0 = eyeBase + lat * eyeStride + lon;
+        const i1 = i0 + 1;
+        const i2 = i0 + eyeStride;
+        const i3 = i2 + 1;
+        if (lat > 0) {
+          this.addTriangle(i0, i2, i1);
+        }
+        this.addTriangle(i1, i2, i3);
+      }
+    }
+
+    // 2. Sculpted 3D Upper Eyelid Hood (radial gap >= 0.075 prevents normal-welding bleed with cornea)
+    const upperArcSegs = 12;
+    const upperProfRings = 4;
+    const upperBase = this.positions.length / 3;
+    const upperStride = upperArcSegs + 1;
+    const radialGap = Math.max(0.075, lidThick * 0.55);
+    const upperZProfile = [0.14, 0.34, 0.22, -0.02, -0.34];
+    const upperExpand = [0.0, 0.68, 1.15, 1.48, 1.72];
+    const upperAO = [0.22, 0.86, 0.88, 0.68, 0.44];
+
+    for (let pIdx = 0; pIdx <= upperProfRings; pIdx++) {
+      const pFrac = pIdx / upperProfRings;
+      const lidOffsetZ = upperZProfile[pIdx] * depth;
+      const rimExpand = radialGap + lidThick * upperExpand[pIdx];
+      const ao = upperAO[pIdx];
+
+      for (let aIdx = 0; aIdx <= upperArcSegs; aIdx++) {
+        const aFrac = aIdx / upperArcSegs;
+        const ang = -0.14 + aFrac * (Math.PI + 0.28);
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
+        const archDrop = upperCover * 1.28 * (1.0 - 0.62 * cosA * cosA);
+        const yEdge = Math.max(-0.26 * ry, sinA * ry - archDrop * ry);
+        const yOuter = sinA * (ry + rimExpand) + (1.0 - Math.abs(cosA)) * rimExpand * 0.35;
+        const lx = cosA * (rx + pFrac * rimExpand);
+        const ly = yEdge + (yOuter - yEdge) * pFrac;
+        const domeZ = Math.sqrt(Math.max(0.02, 1.0 - clampNum(cosA * cosA * 0.55 + (ly / (ry + rimExpand)) * (ly / (ry + rimExpand)) * 0.45, 0.0, 0.96))) * depth;
+        const lz = domeZ + lidOffsetZ * (0.45 + 0.55 * Math.sin(aFrac * Math.PI));
+        emitEyePoint(lx, ly, lz, aFrac, pFrac, opts.lidZone, 0.0, ao);
+      }
+    }
+
+    for (let pIdx = 0; pIdx < upperProfRings; pIdx++) {
+      for (let aIdx = 0; aIdx < upperArcSegs; aIdx++) {
+        const i0 = upperBase + pIdx * upperStride + aIdx;
+        const i1 = i0 + 1;
+        const i2 = i0 + upperStride;
+        const i3 = i2 + 1;
+        this.addTriangle(i0, i2, i1);
+        this.addTriangle(i1, i2, i3);
+      }
+    }
+
+    // 3. Sculpted 3D Lower Eyelid Cushion
+    const lowerArcSegs = 10;
+    const lowerProfRings = 3;
+    const lowerBase = this.positions.length / 3;
+    const lowerStride = lowerArcSegs + 1;
+    const lowerZProfile = [0.08, 0.20, 0.04, -0.26];
+    const lowerExpand = [0.0, 0.56, 0.96, 1.28];
+    const lowerAO = [0.28, 0.78, 0.66, 0.42];
+
+    for (let pIdx = 0; pIdx <= lowerProfRings; pIdx++) {
+      const pFrac = pIdx / lowerProfRings;
+      const lidOffsetZ = lowerZProfile[pIdx] * depth;
+      const rimExpand = radialGap + lidThick * lowerExpand[pIdx];
+      const ao = lowerAO[pIdx];
+
+      for (let aIdx = 0; aIdx <= lowerArcSegs; aIdx++) {
+        const aFrac = aIdx / lowerArcSegs;
+        const ang = Math.PI - 0.12 + aFrac * (Math.PI + 0.24);
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
+        const gentleLift = lowerCover * (1.0 - 0.50 * cosA * cosA);
+        const yEdge = Math.min(0.18 * ry, sinA * ry + gentleLift * ry);
+        const yOuter = sinA * (ry + rimExpand) - (1.0 - Math.abs(cosA)) * rimExpand * 0.25;
+        const lx = cosA * (rx + pFrac * rimExpand);
+        const ly = yEdge + (yOuter - yEdge) * pFrac;
+        const domeZ = Math.sqrt(Math.max(0.02, 1.0 - clampNum(cosA * cosA * 0.55 + (ly / (ry + rimExpand)) * (ly / (ry + rimExpand)) * 0.45, 0.0, 0.96))) * depth;
+        const lz = domeZ + lidOffsetZ * (0.45 + 0.55 * Math.sin(aFrac * Math.PI));
+        emitEyePoint(lx, ly, lz, aFrac, pFrac, opts.lidZone, 0.0, ao);
+      }
+    }
+
+    for (let pIdx = 0; pIdx < lowerProfRings; pIdx++) {
+      for (let aIdx = 0; aIdx < lowerArcSegs; aIdx++) {
+        const i0 = lowerBase + pIdx * lowerStride + aIdx;
+        const i1 = i0 + 1;
+        const i2 = i0 + lowerStride;
+        const i3 = i2 + 1;
+        this.addTriangle(i0, i2, i1);
+        this.addTriangle(i1, i2, i3);
+      }
+    }
+
+    // 4. Orbital Socket Collar Rim
+    const rimSegs = 14;
+    const rimRings = 2;
+    const rimBase = this.positions.length / 3;
+    const rimStride = rimSegs + 1;
+
+    for (let rIdx = 0; rIdx <= rimRings; rIdx++) {
+      const rFrac = rIdx / rimRings;
+      const scaleMul = 1.06 + rFrac * (socketScale - 1.06);
+      const lz = rIdx === 0 ? -0.14 * depth : rIdx === 1 ? 0.06 * depth : -0.30 * depth;
+      const ao = rIdx === 0 ? 0.30 : rIdx === 1 ? 0.76 : 0.62;
+
+      for (let sIdx = 0; sIdx <= rimSegs; sIdx++) {
+        const u = sIdx / rimSegs;
+        const theta = u * Math.PI * 2.0;
+        const lx = Math.cos(theta) * (rx + radialGap) * scaleMul;
+        const ly = Math.sin(theta) * (ry + radialGap) * scaleMul;
+        emitEyePoint(lx, ly, lz, u, rFrac, opts.lidZone, 0.0, ao);
+      }
+    }
+
+    for (let rIdx = 0; rIdx < rimRings; rIdx++) {
+      for (let sIdx = 0; sIdx < rimSegs; sIdx++) {
+        const i0 = rimBase + rIdx * rimStride + sIdx;
+        const i1 = i0 + 1;
+        const i2 = i0 + rimStride;
+        const i3 = i2 + 1;
+        this.addTriangle(i0, i2, i1);
+        this.addTriangle(i1, i2, i3);
+      }
+    }
+  }
+
   public toBufferGeometry(): THREE.BufferGeometry {
     const vertCount = this.positions.length / 3;
     const posArr = new Float32Array(this.positions);
@@ -567,6 +840,9 @@ export function createColossalMaterial(
     uMistVeil: { value: 0.0 },
     uGlowHueMix: { value: config.glowHueMix ?? 0.0 },
     uNeckGaze: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uEyeState: { value: new THREE.Vector4(0.0, 0.0, 0.5, 0.28) },
+    uShaderMaskA: { value: new THREE.Vector4(1.0, 1.0, 1.0, 1.0) },
+    uShaderMaskB: { value: new THREE.Vector4(1.0, 1.0, 1.0, 1.0) },
     uUseSpineSkin: { value: 0.0 },
     uSpinePos: { value: defaultSpinePos },
     uSpineQuat: { value: defaultSpineQuat }
@@ -771,6 +1047,31 @@ export abstract class ColossalBase {
 
   protected getBodyForwardPitch(): number {
     return 0.0;
+  }
+
+  protected updateEyeStateUniform(
+    uniforms: ColossalUniforms,
+    elapsedTime: number,
+    opts: {
+      phaseOffset: number;
+      blinkPeriod?: number;
+      blinkDuration?: number;
+      upperLidRest: number;
+      pulseRate?: number;
+    }
+  ): void {
+    const blink = evaluateNaturalBlink(
+      elapsedTime,
+      opts.phaseOffset,
+      opts.blinkPeriod ?? 7.6,
+      opts.blinkDuration ?? 0.42
+    );
+    const gazeActive = this.canGaze ? clampNum(this.gazeWeight, 0.0, 1.0) : 0.0;
+    const pulseRate = opts.pulseRate ?? 0.85;
+    const safeTime = Number.isFinite(elapsedTime) ? elapsedTime : 0.0;
+    const lifePulse = 0.5 + 0.5 * Math.sin(safeTime * pulseRate + opts.phaseOffset);
+    const upperLidRest = clampNum(opts.upperLidRest, 0.0, 1.0);
+    uniforms.uEyeState.value.set(blink, gazeActive, lifePulse, upperLidRest);
   }
 
   public triggerGaze(playerPos: THREE.Vector3, holdSeconds?: number): boolean {

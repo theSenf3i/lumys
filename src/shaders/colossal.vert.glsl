@@ -3,6 +3,7 @@
 uniform float uSpecies;
 uniform float uAnimPhase;
 uniform vec4 uNeckGaze;
+uniform vec4 uShaderMaskA;
 uniform float uUseSpineSkin;
 uniform vec3 uSpinePos[8];
 uniform vec4 uSpineQuat[8];
@@ -54,8 +55,9 @@ void main() {
   vec3 nrm = normal;
   float matZone = aColossalData.x;
   float waveCoord = aColossalData.w;
+  float deformEnabled = step(0.5, uShaderMaskA.x);
 
-  if (uSpecies < 0.5 && uUseSpineSkin > 0.5) {
+  if (deformEnabled > 0.5 && uSpecies < 0.5 && uUseSpineSkin > 0.5) {
     // IslandTurtle: continuous 8-node sinuous neck + ancient head spine skinning (restZ in [0..73.5]m)
     float spineT = clamp(pos.z / 73.5, 0.0, 1.0);
     float fIdx = spineT * 7.0;
@@ -81,15 +83,22 @@ void main() {
       float snLen = length(skinNrm);
       nrm = snLen > 1e-4 ? skinNrm / snLen : nrm;
     }
-  } else if (uSpecies > 0.5 && uSpecies < 1.5) {
+  } else if (deformEnabled > 0.5 && uSpecies > 0.5 && uSpecies < 1.5) {
     // SkyRay: uv.y > 1.5 marks trailing whip tail and wing streamers
     if (uv.y > 1.5) {
       float tailAlong = clamp(waveCoord, 0.0, 1.0);
       float tailWeight = tailAlong * tailAlong;
-      float swayX = sin(uAnimPhase * 1.15 - tailAlong * 5.2) * 4.6 * tailWeight;
-      float swayY = cos(uAnimPhase * 0.90 - tailAlong * 4.4) * 2.4 * tailWeight;
+      float phaseSpread = pos.x * 0.045;
+      float swayX = sin(uAnimPhase * 1.15 - tailAlong * 5.2 + phaseSpread) * 4.6 * tailWeight;
+      float swayY = cos(uAnimPhase * 0.90 - tailAlong * 4.4 + phaseSpread * 0.7) * 2.4 * tailWeight;
       pos.x += swayX;
       pos.y += swayY;
+    } else if (matZone > 2.28 && matZone < 2.48 && waveCoord > 0.001) {
+      // Nephele delicate head sensory barbels & cheek whiskers rippling gently in sky breeze
+      float bT = clamp(waveCoord, 0.0, 1.0);
+      float bW = bT * bT;
+      pos.x += sin(uAnimPhase * 1.45 - bT * 3.6 + pos.x * 0.35) * 0.34 * bW;
+      pos.y += cos(uAnimPhase * 1.15 - bT * 3.0) * 0.22 * bW;
     } else if (waveCoord > 0.001) {
       float span = clamp(waveCoord, 0.0, 1.0);
       float dy = skyRayWingWave(span, pos.z, uAnimPhase);
@@ -114,7 +123,7 @@ void main() {
       float tLen = length(tilted);
       nrm = tLen > 1e-4 ? tilted / tLen : nrm;
     }
-  } else if (uSpecies > 2.5) {
+  } else if (deformEnabled > 0.5 && uSpecies > 2.5) {
     // DeepLeviathan (Thaumas): continuous 8-node spine skinning + expressive sail/fin/barbel waves
     if (uUseSpineSkin > 0.5) {
       if (matZone > 1.5 && matZone < 2.5 && waveCoord > 0.001) {
@@ -165,7 +174,7 @@ void main() {
       float tLen = length(tilted);
       nrm = tLen > 1e-4 ? tilted / tLen : nrm;
     }
-  } else if (uSpecies > 1.5 && uSpecies < 2.5) {
+  } else if (deformEnabled > 0.5 && uSpecies > 1.5 && uSpecies < 2.5) {
     // TallStrider (Penthos): continuous GPU neck bend + graceful weeping-willow mourning ribbons
     if (matZone > 1.5 && matZone < 2.5 && waveCoord > 0.001) {
       float plumeT = clamp(waveCoord, 0.0, 1.0);
@@ -220,7 +229,7 @@ void main() {
   vec4 worldPos = modelMatrix * vec4(pos, 1.0);
 
   // IslandTurtle: carapace miniature trees, cliff ferns, wildflowers & hanging rim vines sway gently in valley wind
-  if (uSpecies < 0.5 && matZone > 0.75 && matZone < 1.65 && waveCoord > 0.001) {
+  if (deformEnabled > 0.5 && uSpecies < 0.5 && matZone > 0.75 && matZone < 1.65 && waveCoord > 0.001) {
     vec2 gustUv = localWorldOrigin.xz * 0.018 - uWindDir * (uTime * 0.32);
     float gust = noise2D(gustUv) * 0.68 + noise2D(gustUv * 2.1 + vec2(4.7, 8.3)) * 0.32;
     float sway = (gust * 0.7 + 0.3) * uWindStrength;

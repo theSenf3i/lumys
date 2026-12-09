@@ -15,6 +15,27 @@ const SKYRAY_SCALE = 4.30;
 const SKYRAY_SPEED = 11.2;
 const SKYRAY_WAVE_RATE = 0.85;
 
+function evalWingSurface(
+  signedS: number,
+  chordNorm: number
+): { x: number; z: number; yDorsal: number; yVentral: number; s: number } {
+  const s = Math.abs(signedS);
+  const x = signedS * SKYRAY_HALF_SPAN;
+  const zLead = 19.2 - 25.5 * Math.pow(s, 1.52);
+  const zTrail = -17.0 - 5.2 * Math.sin(s * Math.PI * 1.15) + 7.8 * Math.pow(s, 2.2);
+  const chordLen = Math.max(2.6, zLead - zTrail);
+  const z = zLead - chordNorm * chordLen;
+
+  const coreHeight = 2.65 * Math.exp(-s * s * 14.0) + 0.55 * (1.0 - s * 0.88);
+  const dorsalCrest = 1.25 * Math.exp(-s * s * 65.0);
+  const thicknessProfile =
+    Math.sin(Math.pow(chordNorm, 0.58) * Math.PI) * (1.0 - chordNorm * 0.55);
+  const halfThick = Math.max(0.06, coreHeight * thicknessProfile);
+  const yDorsal = halfThick + dorsalCrest * Math.sin(chordNorm * Math.PI);
+  const yVentral = -halfThick * 0.65;
+  return { x, z, yDorsal, yVentral, s };
+}
+
 export class SkyRay extends ColossalBase {
   private readonly uniforms: ColossalUniforms;
   private readonly bodyPivot: THREE.Group;
@@ -117,33 +138,19 @@ export class SkyRay extends ColossalBase {
 
   private buildWingAndBodyGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    const spanSteps = 44; // -22 .. +22 mirrored cleanly across x = 0
-    const chordSteps = 18;
+    const spanSteps = 52; // -26 .. +26 mirrored cleanly across x = 0
+    const chordSteps = 22;
     const baseVert = builder.positions.length / 3;
     const stride = chordSteps + 1;
 
     for (let ix = 0; ix <= spanSteps; ix++) {
       const signedS = (ix / spanSteps) * 2.0 - 1.0; // -1..+1
       const s = Math.abs(signedS);
-      const x = signedS * SKYRAY_HALF_SPAN;
-
-      const zLead = 19.2 - 25.5 * Math.pow(s, 1.52);
-      const zTrail = -17.0 - 5.2 * Math.sin(s * Math.PI * 1.15) + 7.8 * Math.pow(s, 2.2);
-      const chordLen = Math.max(2.6, zLead - zTrail);
-
-      const coreHeight = 2.65 * Math.exp(-s * s * 14.0) + 0.55 * (1.0 - s * 0.88);
-      const dorsalCrest = 1.25 * Math.exp(-s * s * 65.0);
 
       for (let iz = 0; iz <= chordSteps; iz++) {
         const chordNorm = iz / chordSteps; // 0 = leading edge, 1 = trailing edge
-        const z = zLead - chordNorm * chordLen;
-
-        // Smooth manta airfoil camber: rounded leading edge tapering to razor-thin translucent trailing membrane
-        const thicknessProfile =
-          Math.sin(Math.pow(chordNorm, 0.58) * Math.PI) * (1.0 - chordNorm * 0.55);
-        const halfThick = Math.max(0.06, coreHeight * thicknessProfile);
-        const yDorsal = halfThick + dorsalCrest * Math.sin(chordNorm * Math.PI);
-        const yVentral = -halfThick * 0.65;
+        const surf = evalWingSurface(signedS, chordNorm);
+        const { x, z, yDorsal, yVentral } = surf;
 
         // Smooth continuous translucent outer & trailing membrane gradient (Kappa material harmony)
         const membraneMask =
@@ -222,30 +229,163 @@ export class SkyRay extends ColossalBase {
       builder.addTriangle(vTrail0, dTrail1, vTrail1);
     }
 
-    // Subtle sculpted dorsal spine crest accents preserving sleek manta silhouette
-    const crestSegs = 22;
-    const crestBase = builder.positions.length / 3;
-    for (let i = 0; i <= crestSegs; i++) {
-      const t = i / crestSegs;
-      const z = 13.8 - t * 29.8;
-      const arch = Math.sin(t * Math.PI);
-      const scalloped = 0.82 + 0.18 * Math.sin(t * Math.PI * 7.0);
-      const yBase = 2.6 * arch + 0.42;
-      const yTop = yBase + (1.35 * arch * scalloped);
-      const halfW = 0.38 * (1.0 - t * 0.52);
-      const zoneTop = 1.75;
-      const bio = clampNum(0.28 + 0.58 * arch, 0.0, 1.0);
-      builder.addVertex(-halfW, yBase, z, 0.0, t, 0.5, bio * 0.35, 0.78, 0.0);
-      builder.addVertex(0.0, yTop, z, 0.5, t, zoneTop, bio, 0.96, 0.0);
-      builder.addVertex(halfW, yBase, z, 1.0, t, 0.5, bio * 0.35, 0.78, 0.0);
+    // 1. 11 Overlapping Sculpted Aerodynamic Dorsal Spine Ridge Plates + Paraspinal Ridges
+    for (let p = 0; p < 11; p++) {
+      const pFrac = p / 10;
+      const cz = 14.2 - pFrac * 29.0;
+      const arch = Math.sin(clampNum(0.14 + pFrac * 0.72, 0.0, 1.0) * Math.PI);
+      const chordNorm = clampNum((19.2 - cz) / 36.2, 0.08, 0.90);
+      const surfCenter = evalWingSurface(0.0, chordNorm);
+      const scaleLen = 1.65 - pFrac * 0.45;
+      const scaleH = 0.82 * (0.55 + 0.65 * arch);
+      const scaleW = 0.68 * (1.0 - pFrac * 0.35);
+      builder.appendSculptedEllipsoid(
+        0.0,
+        surfCenter.yDorsal + scaleH * 0.35,
+        cz,
+        scaleW,
+        scaleH,
+        scaleLen,
+        6,
+        8,
+        (nx, ny, nz, px, py, pz) => {
+          const sweptZ = pz - Math.max(0.0, ny) * 0.42;
+          const crest = ny > 0.45 && Math.abs(nx) < 0.45;
+          return {
+            x: px,
+            y: py + (crest ? 0.25 * (1.0 - Math.abs(nz)) : 0.0),
+            z: sweptZ,
+            zone: crest ? 2.18 : 0.35,
+            bio: crest ? 0.88 : 0.32,
+            ao: clampNum(0.62 + 0.34 * (ny * 0.5 + 0.5), 0.46, 0.98),
+            wave: 0.0
+          };
+        }
+      );
     }
-    for (let i = 0; i < crestSegs; i++) {
-      const a0 = crestBase + i * 3;
-      const a1 = a0 + 3;
-      builder.addTriangle(a0, a0 + 1, a1);
-      builder.addTriangle(a1, a0 + 1, a1 + 1);
-      builder.addTriangle(a0 + 1, a0 + 2, a1 + 1);
-      builder.addTriangle(a1 + 1, a0 + 2, a1 + 2);
+
+    // Subtle paraspinal ridges flanking central spine
+    for (const side of [-1, 1]) {
+      builder.appendLoftedTube(14, 6, (t) => {
+        const sPos = side * 0.036;
+        const surf = evalWingSurface(sPos, 0.14 + t * 0.70);
+        return {
+          x: surf.x,
+          y: surf.yDorsal + 0.14,
+          z: surf.z,
+          rx: 0.32 * (1.0 - t * 0.45),
+          rz: 0.22 * (1.0 - t * 0.45),
+          zone: 0.55,
+          bio: 0.38 * Math.sin(t * Math.PI),
+          ao: 0.82,
+          wave: Math.abs(sPos)
+        };
+      });
+    }
+
+    // 2. 7 Radial Cartilage Wing Ribs per wing (riding identically on wing wave surface)
+    for (const side of [-1, 1]) {
+      for (let rib = 0; rib < 7; rib++) {
+        const chordStart = 0.22 + rib * 0.082;
+        const chordEnd = Math.min(0.88, chordStart + 0.20 + rib * 0.015);
+        const sStart = 0.10 + rib * 0.014;
+        const sEnd = 0.88 - rib * 0.025;
+        builder.appendLoftedTube(14, 6, (t) => {
+          const sCurr = sStart + t * (sEnd - sStart);
+          const cCurr = chordStart + t * (chordEnd - chordStart) + Math.sin(t * Math.PI) * 0.04;
+          const surf = evalWingSurface(side * sCurr, cCurr);
+          const taper = (1.0 - t * 0.68) * Math.sin(0.15 + t * 0.85 * Math.PI);
+          const ribRadius = Math.max(0.06, 0.28 * (0.45 + 0.55 * taper));
+          return {
+            x: surf.x,
+            y: surf.yVentral - ribRadius * 0.52,
+            z: surf.z,
+            rx: ribRadius * 1.15,
+            rz: ribRadius * 0.72,
+            zone: clampNum(0.32 + t * 1.15, 0.0, 1.85),
+            bio: clampNum(0.34 + t * 0.44, 0.0, 1.0),
+            ao: 0.72,
+            wave: Math.abs(side * sCurr)
+          };
+        });
+      }
+
+      // 3. 5 Sculpted Ventral Gill-Vent Ribs with soft inner luminescence along ventral thorax
+      for (let g = 0; g < 5; g++) {
+        const gFrac = g / 4;
+        const sBase = 0.055 + gFrac * 0.042;
+        const chordBase = 0.22 + gFrac * 0.105;
+        // Outer sculpted gill arch rib
+        builder.appendLoftedTube(8, 6, (t) => {
+          const sCurr = sBase + Math.sin(t * Math.PI) * 0.018;
+          const cCurr = chordBase + (t - 0.5) * 0.075;
+          const surf = evalWingSurface(side * sCurr, cCurr);
+          return {
+            x: surf.x,
+            y: surf.yVentral - 0.24,
+            z: surf.z,
+            rx: 0.22 * (0.55 + 0.45 * Math.sin(t * Math.PI)),
+            rz: 0.16 * (0.55 + 0.45 * Math.sin(t * Math.PI)),
+            zone: 0.0,
+            bio: 0.18,
+            ao: 0.44,
+            wave: Math.abs(side * sCurr)
+          };
+        });
+        // Soft glowing inner gill lumen slit
+        builder.appendLoftedTube(6, 5, (t) => {
+          const sCurr = sBase + 0.008 + Math.sin(t * Math.PI) * 0.014;
+          const cCurr = chordBase + (t - 0.5) * 0.058;
+          const surf = evalWingSurface(side * sCurr, cCurr);
+          return {
+            x: surf.x,
+            y: surf.yVentral - 0.14,
+            z: surf.z,
+            rx: 0.11 * Math.sin(0.15 + t * 0.70 * Math.PI),
+            rz: 0.09,
+            zone: 2.22,
+            bio: 0.92,
+            ao: 0.95,
+            wave: Math.abs(side * sCurr)
+          };
+        });
+      }
+
+      // 4. 9 Glowing Constellation-Like Wingtip Nodes glued to outer wing membrane
+      const nodeSpecs: Array<[number, number, number]> = [
+        [0.68, 0.34, 0.42],
+        [0.73, 0.52, 0.38],
+        [0.77, 0.24, 0.36],
+        [0.80, 0.66, 0.36],
+        [0.83, 0.42, 0.44],
+        [0.87, 0.28, 0.34],
+        [0.89, 0.58, 0.38],
+        [0.93, 0.44, 0.40],
+        [0.96, 0.50, 0.32]
+      ];
+      for (const [ns, nc, nr] of nodeSpecs) {
+        const surf = evalWingSurface(side * ns, nc);
+        const yMid = (surf.yDorsal + surf.yVentral) * 0.5;
+        builder.appendSculptedEllipsoid(
+          surf.x,
+          yMid,
+          surf.z,
+          nr * 1.15,
+          nr * 0.48,
+          nr * 1.45,
+          5,
+          6,
+          (_nx, _ny, _nz, px, py, pz) => ({
+            x: px,
+            y: py,
+            z: pz,
+            zone: 2.20,
+            bio: 0.96,
+            ao: 0.95,
+            wave: ns
+          })
+        );
+      }
     }
 
     return builder.toBufferGeometry();
@@ -262,15 +402,17 @@ export class SkyRay extends ColossalBase {
       spreadX: number;
       flatness: number;
     }> = [
-      { x0: 0.0, y0: 0.0, z0: -16.8, len: 66.0, r0: 1.08, spreadX: 0.0, flatness: 0.58 },
-      { x0: -15.5, y0: -0.08, z0: -16.2, len: 42.0, r0: 0.62, spreadX: -3.6, flatness: 0.32 },
-      { x0: 15.5, y0: -0.08, z0: -16.2, len: 42.0, r0: 0.62, spreadX: 3.6, flatness: 0.32 },
-      { x0: -30.5, y0: -0.05, z0: -14.2, len: 27.0, r0: 0.44, spreadX: -4.2, flatness: 0.24 },
-      { x0: 30.5, y0: -0.05, z0: -14.2, len: 27.0, r0: 0.44, spreadX: 4.2, flatness: 0.24 }
+      { x0: 0.0, y0: 0.0, z0: -16.8, len: 68.0, r0: 1.08, spreadX: 0.0, flatness: 0.58 },
+      { x0: -11.5, y0: -0.04, z0: -16.8, len: 48.0, r0: 0.68, spreadX: -2.4, flatness: 0.28 },
+      { x0: 11.5, y0: -0.04, z0: -16.8, len: 48.0, r0: 0.68, spreadX: 2.4, flatness: 0.28 },
+      { x0: -22.5, y0: -0.08, z0: -15.8, len: 36.0, r0: 0.54, spreadX: -3.8, flatness: 0.24 },
+      { x0: 22.5, y0: -0.08, z0: -15.8, len: 36.0, r0: 0.54, spreadX: 3.8, flatness: 0.24 },
+      { x0: -34.0, y0: -0.05, z0: -13.6, len: 25.0, r0: 0.40, spreadX: -4.4, flatness: 0.22 },
+      { x0: 34.0, y0: -0.05, z0: -13.6, len: 25.0, r0: 0.40, spreadX: 4.4, flatness: 0.22 }
     ];
 
     for (const f of filaments) {
-      const rings = 26;
+      const rings = 28;
       const radialSegs = 6;
       const baseVert = builder.positions.length / 3;
       const ringStride = radialSegs + 1;
@@ -280,14 +422,14 @@ export class SkyRay extends ColossalBase {
         const cx = f.x0 + f.spreadX * along * along;
         const cy = f.y0 - Math.sin(along * Math.PI) * 1.45;
         const cz = f.z0 - along * f.len;
-        const ribbonFlare = 1.0 + 0.24 * Math.sin(along * Math.PI * 2.0);
+        const ribbonFlare = 1.0 + 0.28 * Math.sin(along * Math.PI * 2.2);
         const rad = Math.max(0.05, f.r0 * (1.0 - along * 0.88) * ribbonFlare);
         const bio = clampNum(0.32 + 0.68 * along, 0.0, 1.0);
         const zone = clampNum(smoothstepNum(0.12, 0.58, along) * 2.0, 0.0, 2.0);
 
         for (let s = 0; s <= radialSegs; s++) {
           const theta = (s / radialSegs) * Math.PI * 2.0;
-          const vx = cx + Math.cos(theta) * rad * 1.25;
+          const vx = cx + Math.cos(theta) * rad * 1.28;
           const vy = cy + Math.sin(theta) * rad * f.flatness;
           // uv.y = 2.0 + along triggers tail/streamer wave in colossal.vert.glsl
           builder.addVertex(vx, vy, cz, s / radialSegs, 2.0 + along, zone, bio, 0.84, along);
@@ -306,56 +448,145 @@ export class SkyRay extends ColossalBase {
       }
     }
 
+    // Subtle glowing silk node pearls along central whip-tail
+    for (let n = 1; n <= 4; n++) {
+      const along = n * 0.20;
+      const cz = -16.8 - along * 68.0;
+      const cy = -Math.sin(along * Math.PI) * 1.45;
+      const r = 0.56 * (1.0 - along * 0.45);
+      builder.appendSculptedEllipsoid(0.0, cy, cz, r * 1.1, r * 0.72, r * 1.6, 5, 6, (_nx, _ny, _nz, px, py, pz) => ({
+        x: px,
+        y: py,
+        z: pz,
+        zone: 2.20,
+        bio: 0.95,
+        ao: 0.96,
+        wave: along
+      }));
+      // Override uv.y > 1.5 for tail pearl vertices so they follow the whip-tail wave seamlessly
+      const addedCount = 6 * 7;
+      const startUv = builder.uvs.length - addedCount * 2;
+      for (let k = 0; k < addedCount; k++) {
+        builder.uvs[startUv + k * 2 + 1] = 2.0 + along;
+      }
+    }
+
     return builder.toBufferGeometry();
   }
 
   private buildHeadAndCephalicLobesGeometry(): THREE.BufferGeometry {
     const builder = new ColossalMeshBuilder();
-    // Wide serene manta head fairing (continuous with leading edge)
-    builder.appendSculptedEllipsoid(0, 0.1, 0.8, 5.2, 1.65, 3.8, 10, 14, (_nx, ny, _nz, px, py, pz) => ({
-      x: px,
-      y: py,
-      z: pz,
-      zone: 0.0,
-      bio: ny < 0.0 ? 0.35 : 0.14,
-      ao: clampNum(0.66 + 0.28 * (ny * 0.5 + 0.5), 0.5, 0.98),
-      wave: 0.0
-    }));
+    // Wide serene manta head fairing with smooth tapered aerodynamic snout, orbital socket hollows & gentle dorsal forehead keel
+    builder.appendSculptedEllipsoid(0, 0.1, 0.8, 5.2, 1.68, 4.0, 14, 18, (nx, ny, nz, px, py, pz) => {
+      const snoutTaper = nz > 0.2 ? 1.0 - 0.14 * nz * nz : 1.0;
+      const foreheadKeel = ny > 0.3 ? Math.exp(-nx * nx * 8.0) * 0.26 * ny : 0.0;
+      const absNx = Math.abs(nx);
+      const eyeHollow =
+        absNx > 0.68 && nz > 0.08 && nz < 0.60 && ny > -0.20 && ny < 0.50
+          ? smoothstepNum(0.68, 0.90, absNx) *
+            Math.exp(-Math.pow((nz - 0.34) / 0.16, 2.0)) *
+            Math.exp(-Math.pow((ny - 0.16) / 0.22, 2.0)) *
+            0.42
+          : 0.0;
+      return {
+        x: px * snoutTaper * (1.0 - eyeHollow * 0.12),
+        y: py + foreheadKeel,
+        z: pz,
+        zone: 0.0,
+        bio: ny < 0.0 ? 0.35 : 0.14,
+        ao: clampNum(0.66 + 0.28 * (ny * 0.5 + 0.5) - eyeHollow * 0.34, 0.42, 0.98),
+        wave: 0.0
+      };
+    });
 
-    // Twin forward-curling 8.5m cephalic lobes with smooth translucent inner edges
+    // Delicate curved ventral snout/lip contour framing the serene manta visage
+    builder.appendLoftedTube(12, 6, (t) => {
+      const ang = (t - 0.5) * Math.PI * 0.88;
+      const arc = Math.cos(ang);
+      return {
+        x: Math.sin(ang) * 3.85,
+        y: -0.62 - 0.18 * (1.0 - arc),
+        z: 1.55 + arc * 2.85,
+        rx: 0.22 * (0.55 + 0.45 * arc),
+        rz: 0.16 * (0.55 + 0.45 * arc),
+        zone: 0.0,
+        bio: 0.28 * arc,
+        ao: 0.54 + 0.24 * arc,
+        wave: 0.0
+      };
+    });
+
     for (const side of [-1, 1]) {
-      builder.appendLoftedTube(12, 8, (t) => ({
+      // 1. Sleek flowing supraorbital brow arch sweeping gracefully back into anterior wing shoulder
+      builder.appendLoftedTube(14, 8, (t) => ({
+        x: side * (2.2 + t * 4.2 + Math.sin(t * Math.PI) * 0.35),
+        y: 1.08 + Math.sin(t * Math.PI * 0.85) * 0.28 - t * 0.22,
+        z: 3.8 - t * 5.4,
+        rx: 0.72 * (1.0 - t * 0.38),
+        rz: 0.42 * (1.0 - t * 0.35),
+        zone: clampNum(t * 0.45, 0.0, 0.5),
+        bio: 0.22 * (1.0 - t * 0.4),
+        ao: 0.84,
+        wave: 0.0
+      }));
+
+      // 2. Twin forward-curling 8.5m cephalic lobes with smooth translucent inner edges
+      builder.appendLoftedTube(16, 10, (t) => ({
         x: side * (3.8 + Math.sin(t * Math.PI * 0.85) * 1.4 - t * 0.9),
         y: -0.35 - Math.sin(t * Math.PI) * 0.65,
         z: 1.5 + t * 8.2,
         rx: 1.15 * (1.0 - t * 0.72),
-        rz: 0.62 * (1.0 - t * 0.68),
-        zone: clampNum(smoothstepNum(0.28, 0.82, t) * 2.0, 0.0, 2.0),
-        bio: 0.52 * t,
+        rz: 0.56 * (1.0 - t * 0.68),
+        zone: clampNum(smoothstepNum(0.24, 0.82, t) * 2.0, 0.0, 2.0),
+        bio: 0.75 * t,
         ao: 0.76,
         wave: 0.0
       }));
 
-      // Serene luminous lateral eyes nestled at the outer base of each cephalic lobe
-      builder.appendSculptedEllipsoid(
-        side * 4.55,
-        0.18,
-        1.85,
-        0.42,
-        0.34,
-        0.56,
-        6,
-        8,
-        (_nx, _ny, _nz, px, py, pz) => ({
-          x: px,
-          y: py,
-          z: pz,
-          zone: 3.0,
-          bio: 0.90,
-          ao: 0.95,
-          wave: 0.0
-        })
-      );
+      // 3. Serene upward-curved peaceful sky-blue/pearl eyes nestled gracefully under brow arch
+      builder.appendExpressiveEye({
+        cx: side * 4.86,
+        cy: 0.42,
+        cz: 2.15,
+        gazeDirX: side * 0.76,
+        gazeDirY: -0.02,
+        gazeDirZ: 0.65,
+        radiusX: 0.90,
+        radiusY: 0.62,
+        depth: 0.46,
+        lidZone: 0.0,
+        upperLidCover: 0.24,
+        lowerLidCover: 0.26,
+        browTilt: side * 0.22,
+        lidThickness: 0.13,
+        socketRimScale: 1.28,
+        bioMask: 0.94
+      });
+
+      // 4. Delicate curved sensory barbels / whiskers framing tapered snout (gentle breeze ripple)
+      builder.appendLoftedTube(12, 6, (t) => ({
+        x: side * (3.6 + t * 5.0 + Math.sin(t * Math.PI) * 0.7),
+        y: -0.15 - Math.sin(t * Math.PI * 0.7) * 0.35,
+        z: 3.6 - t * 6.4,
+        rx: 0.20 * (1.0 - t * 0.78),
+        rz: 0.16 * (1.0 - t * 0.78),
+        zone: 2.34,
+        bio: 0.25 + 0.65 * t,
+        ao: 0.84,
+        wave: t
+      }));
+
+      builder.appendLoftedTube(10, 5, (t) => ({
+        x: side * (2.4 + t * 3.0 + Math.sin(t * Math.PI) * 0.4),
+        y: -0.78 - t * 0.38,
+        z: 2.6 - t * 4.0,
+        rx: 0.14 * (1.0 - t * 0.80),
+        rz: 0.12 * (1.0 - t * 0.80),
+        zone: 2.34,
+        bio: 0.30 + 0.58 * t,
+        ao: 0.78,
+        wave: t
+      }));
     }
 
     return builder.toBufferGeometry();
@@ -461,6 +692,13 @@ export class SkyRay extends ColossalBase {
 
     this.root.position.copy(this.tmpPos);
     this.root.rotation.set(this.currentPitch, this.currentYaw, this.currentRoll, 'YXZ');
+    this.updateEyeStateUniform(this.uniforms, 0.0, {
+      phaseOffset: 4.1,
+      blinkPeriod: 9.2,
+      blinkDuration: 0.44,
+      upperLidRest: 0.22,
+      pulseRate: 0.65
+    });
     this.root.updateMatrixWorld(true);
   }
 
@@ -474,11 +712,18 @@ export class SkyRay extends ColossalBase {
 
   protected onUpdateSpecies(
     dt: number,
-    _elapsedTime: number,
+    elapsedTime: number,
     _playerPos: THREE.Vector3
   ): void {
     this.animPhase += dt * SKYRAY_WAVE_RATE;
     this.uniforms.uAnimPhase.value = this.animPhase;
+    this.updateEyeStateUniform(this.uniforms, elapsedTime, {
+      phaseOffset: 4.1,
+      blinkPeriod: 9.2,
+      blinkDuration: 0.44,
+      upperLidRest: 0.22,
+      pulseRate: 0.65
+    });
 
     const speed = SKYRAY_SPEED;
     this.routeDistance += speed * dt;

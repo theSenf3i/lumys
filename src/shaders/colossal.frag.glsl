@@ -6,6 +6,9 @@ uniform float uAnimPhase;
 uniform float uFadeAlpha;
 uniform float uMistVeil;
 uniform float uGlowHueMix;
+uniform vec4 uEyeState;
+uniform vec4 uShaderMaskA;
+uniform vec4 uShaderMaskB;
 
 varying vec3 vWorldPos;
 varying vec3 vNormal;
@@ -33,8 +36,11 @@ float triplanarBrush(vec3 p, vec3 n) {
   return res;
 }
 
-float evalSkyRayWingBio(vec2 uvCoord, vec3 N, float vertexBio) {
+float evalSkyRayWingBio(vec2 uvCoord, vec3 N, float vertexBio, float matZone) {
   float res = vertexBio;
+  if (matZone >= 2.10 || vertexBio > 0.72) {
+    return vertexBio;
+  }
   if (uvCoord.y <= 1.5) {
     float s = clamp(uvCoord.x, 0.0, 1.0);
     float chord = clamp(uvCoord.y, 0.0, 1.0);
@@ -81,6 +87,7 @@ vec3 evalTurtleAlbedo(vec3 localPos, vec3 N, float matZone, float waveCoord, vec
 
   float strata = kappaBrushPatch(vec2((localPos.x + localPos.z) * 0.08, localPos.y * 0.26));
   float brush = triplanarBrush(localPos * 0.15, N);
+  float fineGrain = fbm2DPainterly(vec2(localPos.x * 0.36 + localPos.z * 0.22, localPos.y * 0.44));
 
   if (matZone >= 2.5) {
     float irisRing = smoothstep(0.45, 0.90, abs(N.x));
@@ -106,7 +113,7 @@ vec3 evalTurtleAlbedo(vec3 localPos, vec3 N, float matZone, float waveCoord, vec
 
   if (matZone > 0.75 && matZone <= 1.18) {
     if (matZone < 0.90) {
-      // Shaded hanging mossy rim draperies with subtle epiphyte leaf accents beneath carapace overhang (turtle_t400s)
+      // Shaded hanging mossy rim draperies & mossy beard tufts with subtle epiphyte accents
       vec3 deepDrape = mix(colScuteCrease * 0.92, colShadowTeal * 1.28, smoothstep(0.20, 0.74, brush));
       vec3 leafVeil = mix(colShadowTeal * 1.38, colEmerald * 0.92, smoothstep(0.38, 0.80, strata));
       vec3 epiphyteWarm = mix(leafVeil, colSandstoneOchre * 0.78, smoothstep(0.68, 0.90, brush * 0.6 + strata * 0.4) * 0.28);
@@ -128,20 +135,24 @@ vec3 evalTurtleAlbedo(vec3 localPos, vec3 N, float matZone, float waveCoord, vec
   }
 
   if (matZone > 0.34 && matZone <= 0.45) {
-    vec3 keratin = mix(colBeakKeratin, colBeakRidge, smoothstep(0.30, 0.72, brush * 0.65 + strata * 0.35));
-    keratin = mix(keratin, colScuteMoss * 0.92, smoothstep(0.35, 0.78, N.y) * 0.40);
+    // Fibrous keratin growth striations & weathered horn ridges on beak & claws
+    float growthRing = 0.5 + 0.5 * sin(localPos.z * 2.4 + localPos.y * 1.6 + fineGrain * 3.0);
+    vec3 keratin = mix(colBeakKeratin, colBeakRidge, smoothstep(0.28, 0.74, brush * 0.55 + strata * 0.25 + growthRing * 0.20));
+    keratin = mix(keratin, colSandstoneOchre * 0.78, smoothstep(0.58, 0.88, growthRing) * 0.24);
+    keratin = mix(keratin, colScuteMoss * 0.92, smoothstep(0.35, 0.78, N.y) * 0.36);
     float mouthSeamMask = 1.0 - smoothstep(0.18, 0.42, vertAO);
-    return mix(keratin, colScuteCrease * 0.55, mouthSeamMask * 0.88);
+    return mix(keratin, colScuteCrease * 0.50, mouthSeamMask * 0.90);
   }
 
   if (matZone > 0.31 && matZone <= 0.345) {
     float dorsalMask = smoothstep(-0.24, 0.38, N.y + (brush - 0.5) * 0.18);
-    float plaque = smoothstep(0.24, 0.74, brush * 0.60 + strata * 0.40);
+    float plaque = smoothstep(0.24, 0.74, brush * 0.55 + strata * 0.30 + fineGrain * 0.15);
     vec3 cranialFace = mix(colScuteSlate, colScuteMoss, plaque);
     cranialFace = mix(cranialFace, colScuteHighlight, smoothstep(0.54, 0.84, brush) * dorsalMask * 0.52);
-    float grooveAO = smoothstep(0.20, 0.58, vertAO);
-    vec3 armoredSkull = mix(colScuteCrease * 0.85, cranialFace, 0.24 + 0.76 * grooveAO);
-    vec3 jawUnderside = mix(colThroatSlate, colScuteSlate * 0.76, smoothstep(0.28, 0.72, brush) * 0.42);
+    cranialFace = mix(cranialFace, colSandstoneOchre * 0.86, smoothstep(0.64, 0.90, fineGrain) * 0.18);
+    float grooveAO = smoothstep(0.18, 0.62, vertAO);
+    vec3 armoredSkull = mix(colScuteCrease * 0.80, cranialFace, 0.22 + 0.78 * grooveAO);
+    vec3 jawUnderside = mix(colThroatSlate, colScuteSlate * 0.78, smoothstep(0.28, 0.72, brush) * 0.44);
     return mix(jawUnderside, armoredSkull, dorsalMask);
   }
 
@@ -164,31 +175,43 @@ vec3 evalTurtleAlbedo(vec3 localPos, vec3 N, float matZone, float waveCoord, vec
   }
 
   if (matZone > 0.15 && matZone <= 0.26) {
-    // Bold gouache-dappled limbs & tail with mossy shoulder/elbow weathering (turtle_t400s)
-    float lRowIdx = floor(localPos.y * 0.42 + (brush - 0.5) * 0.22);
-    float lRowFrac = abs(fract(localPos.y * 0.42 + (brush - 0.5) * 0.22) - 0.5) * 2.0;
-    float lColFrac = abs(fract(uvCoord.x * 6.0 + mod(lRowIdx, 2.0) * 0.5 + (strata - 0.5) * 0.20) - 0.5) * 2.0;
-    float limbTile = (1.0 - smoothstep(0.64, 0.90, lRowFrac)) * (1.0 - smoothstep(0.62, 0.88, lColFrac));
+    // Bold gouache-dappled limbs & tail with overlapping tortoise scale plates & mossy weathering
+    float lRowCoord = localPos.y * 0.48 + (brush - 0.5) * 0.20;
+    float lRowIdx = floor(lRowCoord);
+    float lRowFrac = abs(fract(lRowCoord) - 0.5) * 2.0;
+    float lColFrac = abs(fract(uvCoord.x * 6.0 + mod(lRowIdx, 2.0) * 0.5 + (strata - 0.5) * 0.18) - 0.5) * 2.0;
+    float limbTile = (1.0 - smoothstep(0.60, 0.88, lRowFrac)) * (1.0 - smoothstep(0.58, 0.86, lColFrac));
+    float plateEdgeLight = smoothstep(0.42, 0.74, lRowFrac) * limbTile * 0.24;
     float outerMask = smoothstep(-0.35, 0.35, N.y + 0.35);
     vec3 limbPlate = mix(colScuteSlate, colScuteMoss, smoothstep(0.24, 0.68, brush));
     limbPlate = mix(limbPlate, colChartreuse * 0.88, smoothstep(0.50, 0.82, strata * 0.55 + brush * 0.45) * 0.58);
+    limbPlate = mix(limbPlate, colBeakRidge * 0.85, plateEdgeLight);
     float shoulderMoss = smoothstep(0.16, 0.58, N.y + (brush - 0.45) * 0.36);
     limbPlate = mix(limbPlate, colEmerald * 1.05, shoulderMoss * 0.55);
-    vec3 platedLimb = mix(colScuteCrease, limbPlate, 0.18 + 0.82 * limbTile);
+    vec3 platedLimb = mix(colScuteCrease * 0.82, limbPlate, 0.16 + 0.84 * limbTile);
+    float recessAO = smoothstep(0.24, 0.70, vertAO);
+    platedLimb = mix(colScuteCrease * 0.85, platedLimb, 0.32 + 0.68 * recessAO);
     return mix(colThroatSlate, platedLimb, outerMask);
   }
 
-  // Terraced island carapace rock facets + lush velvety emerald-chartreuse mossy upper plateaus (turtle_t400s)
+  // Terraced island carapace scutes + stone patina + lush velvety emerald-chartreuse mossy upper plateaus
   float strataStep = smoothstep(0.38, 0.56, strata);
   float facetStep = smoothstep(0.34, 0.60, brush);
   vec3 cliffStone = mix(colIndigoDeep, colCobaltSlate * 1.15, facetStep);
-  cliffStone = mix(cliffStone, colSandstoneOchre, strataStep * smoothstep(0.02, 0.52, N.y) * 0.36);
+  cliffStone = mix(cliffStone, colSandstoneOchre, strataStep * smoothstep(0.02, 0.52, N.y) * 0.40);
+
+  // Subtle polygonal scute crease accents across rocky slope & marginal shell
+  float scuteGridX = abs(fract(localPos.x * 0.068 + (fineGrain - 0.5) * 0.22) - 0.5) * 2.0;
+  float scuteGridZ = abs(fract(localPos.z * 0.056 + (strata - 0.5) * 0.22) - 0.5) * 2.0;
+  float scuteSeam = max(smoothstep(0.84, 0.97, scuteGridX), smoothstep(0.84, 0.97, scuteGridZ));
+  cliffStone = mix(cliffStone, colScuteCrease * 0.86, scuteSeam * 0.48);
 
   float mossNoise = kappaBrushPatch(localPos.xz * 0.085 + vec2(4.2, 9.7));
   float mossUp = smoothstep(0.06, 0.40, N.y + (mossNoise - 0.34) * 0.44);
   vec3 mossPatch = mix(colShadowTeal * 1.38, colEmerald * 1.06, smoothstep(0.18, 0.62, brush));
   mossPatch = mix(mossPatch, colChartreuse * 0.98, smoothstep(0.46, 0.78, mossNoise * 0.55 + brush * 0.45) * 0.64);
-  return mix(cliffStone, mossPatch, mossUp * 0.96);
+  vec3 carapaceCol = mix(cliffStone, mossPatch, mossUp * 0.95);
+  return mix(colScuteCrease * 0.78, carapaceCol, 0.35 + 0.65 * smoothstep(0.28, 0.68, vertAO));
 }
 
 vec3 evalSkyRayAlbedo(vec3 localPos, vec3 N, float matZone, vec2 uvCoord, float bioMask) {
@@ -216,11 +239,27 @@ vec3 evalSkyRayAlbedo(vec3 localPos, vec3 N, float matZone, vec2 uvCoord, float 
   float spotMask = smoothstep(0.56, 0.80, spotNoise) * dorsalWeight * (1.0 - smoothstep(0.58, 0.96, uvCoord.x));
   baseCol = mix(baseCol, colTurquoiseEdge * 0.98, spotMask * 0.52);
 
+  // Subtle radial cartilage wing ribs shimmering underneath translucent membrane
+  if (uvCoord.y <= 1.5 && matZone < 2.10) {
+    float wingSpanEnv = smoothstep(0.08, 0.24, uvCoord.x) * (1.0 - smoothstep(0.84, 0.98, uvCoord.x));
+    float ribArc = abs(sin((uvCoord.x * 7.2 - uvCoord.y * 1.35) * PI));
+    float ribLine = (1.0 - smoothstep(0.03, 0.15, ribArc)) * wingSpanEnv * smoothstep(0.08, 0.36, uvCoord.y);
+    vec3 ribTint = mix(colVentralPearl, colTurquoiseEdge * 1.08, dorsalWeight * 0.45);
+    baseCol = mix(baseCol, ribTint, ribLine * 0.36);
+  }
+
   // Smooth continuous membrane & trailing ribbon gradient
   float memMix = smoothstep(0.45, 1.92, matZone);
   vec3 membraneCol = mix(colCeruleanSlate * 1.12, colTurquoiseEdge, 0.64 + 0.20 * smoothstep(0.4, 0.95, uvCoord.y));
   membraneCol = mix(membraneCol, colCrestGold, smoothstep(0.76, 0.98, uvCoord.y) * 0.24);
   vec3 res = mix(baseCol, membraneCol, memMix);
+
+  // Dedicated luminous pearl-aqua accent zone (constellation wingtip nodes, gill lumens, barbel tips)
+  if (matZone >= 2.10 && matZone < 2.50) {
+    vec3 pearlAqua = mix(colTurquoiseEdge * 1.06, colVentralPearl * 1.08, 0.45 + 0.35 * bioMask);
+    res = mix(res, pearlAqua, smoothstep(2.08, 2.24, matZone) * 0.84);
+  }
+
   res = mix(res, colTurquoiseEdge * 1.12, bioMask * 0.28);
   return res;
 }
@@ -313,6 +352,113 @@ vec3 evalLeviathanAlbedo(vec3 localPos, vec3 N, float matZone, float bioMask, fl
   return res;
 }
 
+vec3 evalExpressiveEye(
+  vec2 uvCoord,
+  vec3 N,
+  vec3 V,
+  vec3 sunDir,
+  vec3 moonDir,
+  float sunVis,
+  float species,
+  vec4 eyeState,
+  out float outIrisEmit,
+  out vec3 outSpecGlow
+) {
+  vec2 p = (uvCoord - 0.5) * 2.0;
+  float r = length(p);
+
+  float lidArch = -0.14 * p.x * p.x;
+  float openEdgeY = 0.78 - eyeState.w * 0.78 + 0.06 * eyeState.y + lidArch;
+  float lidY = mix(openEdgeY, -0.85, clamp(eyeState.x, 0.0, 1.0));
+  float upperLidMask = smoothstep(lidY - 0.05, lidY + 0.04, p.y);
+  float lowerLidY = -0.78 + (species > 0.5 && species < 1.5 ? 0.22 : 0.10) * p.x * p.x;
+  float lowerMask = smoothstep(lowerLidY + 0.05, lowerLidY - 0.04, p.y);
+  float lidMask = max(upperLidMask, lowerMask);
+  float lidShadow = 1.0 - smoothstep(lidY - 0.30, lidY + 0.02, p.y) * 0.56;
+  float lashLine = smoothstep(0.065, 0.015, abs(p.y - lidY));
+
+  float ang = atan(p.y, p.x);
+  float fiber = 0.5 + 0.5 * noise2D(vec2(cos(ang) * 4.5 + r * 6.0, sin(ang) * 4.5 + species * 3.1));
+  float spoke = 0.5 + 0.5 * sin(ang * 14.0 + fiber * 3.5);
+
+  vec3 colOuterIris;
+  vec3 colMidIris;
+  vec3 colInnerIris;
+  vec3 colPupil;
+  vec3 colLimbal;
+  vec3 colSclera;
+  vec3 colLid;
+
+  if (species < 0.5) {
+    colOuterIris = srgbToLinear(vec3(0.9490, 0.7137, 0.2667)); // #F2B644 warm ancient amber
+    colMidIris = srgbToLinear(vec3(0.2471, 0.6588, 0.4706));   // #3FA878 serene mossy emerald
+    colInnerIris = srgbToLinear(vec3(1.0000, 0.8549, 0.4784)); // #FFDA7A honey-gold ring
+    colPupil = srgbToLinear(vec3(0.0706, 0.0824, 0.1098));     // #12151C calm deep pupil
+    colLimbal = srgbToLinear(vec3(0.1137, 0.2314, 0.2275));    // #1D3B3A dark slate limbal
+    colSclera = srgbToLinear(vec3(0.2824, 0.3490, 0.2980));    // #48594C deep soft olive-slate
+    colLid = mix(srgbToLinear(vec3(0.1647, 0.3490, 0.3882)), srgbToLinear(vec3(0.2431, 0.5804, 0.2863)), 0.48);
+  } else if (species < 1.5) {
+    colOuterIris = srgbToLinear(vec3(0.7451, 0.9216, 1.0000)); // #BEEBFF luminous pearl-sky
+    colMidIris = srgbToLinear(vec3(0.2196, 0.8392, 0.8863));   // #38D6E2 serene cerulean-aqua
+    colInnerIris = srgbToLinear(vec3(0.9098, 0.9843, 1.0000)); // #E8FBFF pearlescent inner halo
+    colPupil = srgbToLinear(vec3(0.0706, 0.1294, 0.2745));     // #122146 twilight sapphire pupil
+    colLimbal = srgbToLinear(vec3(0.1020, 0.3059, 0.5412));    // #1A4E8A soft cerulean limbal
+    colSclera = srgbToLinear(vec3(0.3686, 0.4980, 0.6588));    // #5E7FA8 soft sky-slate
+    colLid = mix(srgbToLinear(vec3(0.1569, 0.3373, 0.6353)), srgbToLinear(vec3(0.8157, 0.8824, 0.9608)), 0.55);
+  } else if (species < 2.5) {
+    colOuterIris = srgbToLinear(vec3(0.7216, 0.7686, 0.9098));
+    colMidIris = srgbToLinear(vec3(0.4549, 0.7255, 0.8471));
+    colInnerIris = srgbToLinear(vec3(0.9098, 0.9255, 0.9725));
+    colPupil = srgbToLinear(vec3(0.0824, 0.0941, 0.1882));
+    colLimbal = srgbToLinear(vec3(0.1490, 0.2275, 0.3961));
+    colSclera = srgbToLinear(vec3(0.3608, 0.4157, 0.5490));
+    colLid = srgbToLinear(vec3(0.1490, 0.2275, 0.3961));
+  } else {
+    colOuterIris = srgbToLinear(vec3(0.9490, 0.6510, 0.2863));
+    colMidIris = srgbToLinear(vec3(0.1961, 0.9373, 0.8784));
+    colInnerIris = srgbToLinear(vec3(1.0000, 0.8941, 0.5412));
+    colPupil = srgbToLinear(vec3(0.0314, 0.0941, 0.1490));
+    colLimbal = srgbToLinear(vec3(0.0627, 0.1961, 0.3137));
+    colSclera = srgbToLinear(vec3(0.2431, 0.3882, 0.4706));
+    colLid = srgbToLinear(vec3(0.0314, 0.1490, 0.2353));
+  }
+
+  float irisBand = smoothstep(0.30, 0.72, r);
+  float collarette = smoothstep(0.32, 0.40, r) * (1.0 - smoothstep(0.42, 0.52, r));
+  vec3 irisCol = mix(colInnerIris, colMidIris, smoothstep(0.32, 0.52, r));
+  irisCol = mix(irisCol, colOuterIris, smoothstep(0.46, 0.70, r) * (0.45 + 0.55 * fiber));
+  irisCol = mix(irisCol, colInnerIris * 1.08, collarette * 0.28);
+  irisCol *= 0.84 + 0.28 * mix(fiber, spoke, 0.45) * irisBand;
+
+  float irisMask = (1.0 - smoothstep(0.68, 0.76, r)) * smoothstep(0.28, 0.36, r);
+  float pupilMask = 1.0 - smoothstep(0.28, 0.36, r);
+  float limbalMask = smoothstep(0.64, 0.72, r) * (1.0 - smoothstep(0.74, 0.82, r));
+
+  vec3 scleraShaded = mix(colSclera * 0.72, colSclera, smoothstep(0.98, 0.62, r));
+  vec3 eyeSurface = mix(scleraShaded, irisCol, irisMask);
+  eyeSurface = mix(eyeSurface, colLimbal, limbalMask * 0.82);
+  eyeSurface = mix(eyeSurface, colPupil, pupilMask);
+  eyeSurface *= lidShadow;
+
+  vec3 rawKey = mix(moonDir, sunDir, sunVis);
+  float keyLen = length(rawKey);
+  vec3 keyDir = keyLen > 1e-4 ? rawKey / keyLen : vec3(0.0, 1.0, 0.0);
+  vec3 halfRaw = keyDir + V;
+  float halfLen = length(halfRaw);
+  vec3 halfVec = halfLen > 1e-4 ? halfRaw / halfLen : vec3(0.0, 1.0, 0.0);
+  float corSpec = safePow(saturate(dot(N, halfVec)), 76.0) * (1.0 - lidMask);
+  float corFresnel = safePow(1.0 - saturate(dot(N, V)), 3.2) * 0.22 * (1.0 - lidMask);
+  float catch1 = 1.0 - smoothstep(0.05, 0.14, length(p - vec2(0.18, 0.16)));
+  float catch2 = (1.0 - smoothstep(0.03, 0.08, length(p - vec2(-0.18, -0.18)))) * 0.55;
+  vec3 catchTint = mix(srgbToLinear(vec3(0.78, 0.88, 1.0)), srgbToLinear(vec3(1.0, 0.96, 0.88)), sunVis);
+  outSpecGlow = catchTint * (corSpec * 0.95 + corFresnel + (catch1 + catch2) * 0.72) * (1.0 - lidMask);
+
+  outIrisEmit = (0.24 + 0.20 * eyeState.y + 0.08 * eyeState.z) * (1.0 - lidMask) * irisMask;
+
+  vec3 closedCol = mix(colLid, colLimbal * 0.65, lashLine * 0.75);
+  return mix(eyeSurface, closedCol, lidMask);
+}
+
 void main() {
   if (uFadeAlpha <= 0.005) {
     discard;
@@ -337,11 +483,15 @@ void main() {
   float waveCoord = saturate(vColossalData.w);
 
   float skyRayBio = uSpecies > 0.5 && uSpecies < 1.5
-    ? evalSkyRayWingBio(vUv, localN, rawBioMask)
+    ? evalSkyRayWingBio(vUv, localN, rawBioMask, matZone)
     : rawBioMask;
 
+  float eyeIrisEmit = 0.0;
+  vec3 eyeSpecGlow = vec3(0.0);
   vec3 albedo = vec3(0.5);
-  if (uSpecies < 0.5) {
+  if (matZone >= 3.15) {
+    albedo = evalExpressiveEye(vUv, N, V, uSunDir, uMoonDir, smoothstep(-0.08, 0.03, uSunDir.y), uSpecies, uEyeState, eyeIrisEmit, eyeSpecGlow);
+  } else if (uSpecies < 0.5) {
     albedo = evalTurtleAlbedo(vLocalPos, localN, matZone, waveCoord, vUv, ao);
   } else if (uSpecies < 1.5) {
     albedo = evalSkyRayAlbedo(vLocalPos, localN, matZone, vUv, skyRayBio);
@@ -351,12 +501,27 @@ void main() {
     albedo = evalLeviathanAlbedo(vLocalPos, localN, matZone, rawBioMask, waveCoord, ao);
   }
 
-  // Broad painted brushstroke relief (replaces high-freq CG noise)
+  // Broad painted brushstroke relief + near-field micro-relief (suppressed on glass-smooth cornea)
   float brushPatch = triplanarBrush(vLocalPos * 0.18, localN);
-  float reliefScale = uSpecies < 0.5 ? 0.14 : 0.08;
-  vec3 perturbedN = N + vec3(brushPatch - 0.5, 0.0, (1.0 - brushPatch) - 0.5) * reliefScale;
+  float nearDetail = smoothstep(280.0, 40.0, camDist);
+  float fineRelief = fbm2DPainterly(vLocalPos.xz * 0.52 + vLocalPos.yy * 0.38);
+  float reliefHeight = mix(brushPatch, fineRelief, nearDetail * 0.45);
+  float reliefScale = (matZone >= 3.15 ? 0.0 : (uSpecies < 0.5 ? 0.14 + 0.05 * nearDetail : 0.08 + 0.04 * nearDetail)) * uShaderMaskA.w;
+  vec3 perturbedN = N + vec3(reliefHeight - 0.5, (fineRelief - 0.5) * 0.35, (1.0 - reliefHeight) - 0.5) * reliefScale;
   float pLen = length(perturbedN);
   N = pLen > 1e-4 ? perturbedN / pLen : N;
+
+  float useAlbedo = step(0.5, uShaderMaskA.y);
+  float useCel = step(0.5, uShaderMaskA.z);
+  float useSSS = saturate(uShaderMaskB.x);
+  float useRim = saturate(uShaderMaskB.y);
+  float useBio = saturate(uShaderMaskB.z);
+  float useFog = step(0.5, uShaderMaskB.w);
+
+  vec3 clayAlbedo = srgbToLinear(vec3(0.54, 0.55, 0.58));
+  albedo = mix(clayAlbedo, albedo, useAlbedo);
+  eyeIrisEmit *= useAlbedo;
+  eyeSpecGlow *= useAlbedo;
 
   // Deep velvety chiaroscuro shadow palette (#0D2229 / #132642 / #1C1B45)
   vec3 colShadowTeal = srgbToLinear(vec3(0.0510, 0.1333, 0.1608));   // #0D2229
@@ -369,7 +534,7 @@ void main() {
   float lowSun = 1.0 - smoothstep(0.06, 0.46, uSunDir.y);
 
   float ndl = dot(N, uSunDir);
-  float celSun = kappaCelRamp(ndl + 0.06, brushPatch);
+  float celSun = mix(saturate(ndl * 0.55 + 0.45), kappaCelRamp(ndl + 0.06, brushPatch), useCel);
 
   float isCarapaceFoliage = step(uSpecies, 0.5) * smoothstep(0.90, 1.05, matZone) * (1.0 - smoothstep(1.55, 1.75, matZone));
   float sunLuma = max(luma(uSunColor), 1e-4);
@@ -436,7 +601,9 @@ void main() {
   }
 
   vec3 litColor = shadowAlbedo * (directSun * mix(0.74, 1.0, ao) + directMoon * ao + ambientLight * ao)
-    + albedo * sssGlow * ao
+    + albedo * sssGlow * ao * useSSS
+    + albedo * eyeIrisEmit
+    + eyeSpecGlow
     + wetSpec;
 
   // Daytime luma guard BEFORE luminous Kappa rim-outline and nocturnal bioluminescence
@@ -446,10 +613,10 @@ void main() {
   }
 
   // Add signature Kappa crisp silhouette rim-outline
-  litColor += kappaOutlineGlow * mix(0.55, 1.0, ao);
+  litColor += kappaOutlineGlow * mix(0.55, 1.0, ao) * useRim;
 
   // Nocturnal per-fragment uBioluminescence (#49E6D4 cyan / #C2C8FA lavender-silver / #F2A649 amber HDR markings)
-  float bioAct = smoothstep(0.16, 0.85, uBioluminescence);
+  float bioAct = smoothstep(0.16, 0.85, uBioluminescence) * useBio;
   if (bioAct > 0.001) {
     vec3 colBioCyan = srgbToLinear(vec3(0.2863, 0.9020, 0.8314));     // #49E6D4
     vec3 colBioTurq = srgbToLinear(vec3(0.1804, 0.7216, 0.6745));     // #2EB8AC
@@ -467,10 +634,12 @@ void main() {
       float treeFleck = step(0.75, matZone) * step(matZone, 1.65)
         * smoothstep(0.58, 0.86, noise3D(vLocalPos * 1.25));
       float carapaceBio = rawBioMask * (lichenPatch * 0.16 + lichenFleck * 0.42) + treeFleck * 0.30;
-      effectiveBio = mix(carapaceBio, rawBioMask, step(2.5, matZone));
+      float eyeBlinkOpen = matZone >= 3.15 ? (1.0 - uEyeState.x) * (0.75 + 0.25 * uEyeState.y + 0.12 * uEyeState.z) : 1.0;
+      effectiveBio = mix(carapaceBio, rawBioMask * eyeBlinkOpen, step(2.5, matZone));
       amberShift = max(step(2.5, matZone), step(1.36, matZone) * step(matZone, 1.65) * 0.75);
     } else if (uSpecies < 1.5) {
-      effectiveBio = skyRayBio;
+      float eyeBlinkOpen = matZone >= 3.15 ? (1.0 - uEyeState.x) * (0.80 + 0.14 * uEyeState.z) : 1.0;
+      effectiveBio = skyRayBio * eyeBlinkOpen;
     } else if (uSpecies < 2.5) {
       // Penthos: delicate teardrop pale cyan & lavender-silver veining along neck, crown & weeping willow tendrils
       float tearDrop = smoothstep(0.60, 0.84, noise3D(vec3(vLocalPos.x * 1.8, vLocalPos.y * 0.24 - uTime * 0.08, vLocalPos.z * 1.4)));
@@ -510,7 +679,7 @@ void main() {
     litColor += bioTint * effectiveBio * bioAct * bioPulse * hdrBoost;
   }
 
-  vec3 fogged = applyAtmosphericFog(litColor, vWorldPos, cameraPosition);
+  vec3 fogged = useFog > 0.5 ? applyAtmosphericFog(litColor, vWorldPos, cameraPosition) : litColor;
 
   if (uMistVeil > 0.001) {
     vec3 ray = vWorldPos - cameraPosition;
